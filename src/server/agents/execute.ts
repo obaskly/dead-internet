@@ -7,6 +7,7 @@ import { rng } from "../util/rng";
 import { getSettings } from "../settings";
 import { getCharacter, getCharacterByUsername, usernameOf } from "../world/characters";
 import { createClaim, getClaim, investigateClaim, setBelief } from "../world/claims";
+import { plantRumour } from "../world/rumours";
 import { recordEvent } from "../world/events";
 import { addMemory } from "../world/memory";
 import { addPersonFact } from "../world/ledger";
@@ -397,6 +398,14 @@ function applyAction(db: DB, ctx: TurnContext, d: Decision, job: Job): { resultR
       need(!recent, "you founded a community recently");
       const id = createCommunity(db, { name, description: d.text, createdBy: char.id, simTime });
       return { resultRef: id, eventId: null };
+    }
+
+    case "plant_rumour": {
+      need(d.text, "a rumour needs text");
+      // "anonymous" in the target is how the resident asks for no name on it. A resident who wrote "anonymous please" or "yes, anonymous" meant it,
+      // and the safe way to be wrong is towards hiding them, so anything that says "anon" counts; any other target (a handle, a slug) is ignored.
+      const r = plantRumour(db, { planterId: char.id, text: d.text, anonymous: /anon/i.test(d.target) });
+      return { resultRef: r.claimId, eventId: r.eventId };
     }
 
     case "start_project": {

@@ -173,7 +173,7 @@ export function RumourSpread({ spread, followLive = true }: { spread: Spread; fo
                 <g className="node-pop" key={`${p.u}-${appear.get(p.u)}`}>
                   {newest ? <circle r={r + 9} fill={c} opacity=".16" /> : null}
                   {debunkedBy.includes(p.u) ? <circle r={r + 5} fill="none" stroke="#ffffff" strokeWidth="1.5" strokeDasharray="3 3" /> : null}
-                  <circle r={r} fill="#05090c" stroke={n.isHuman ? "#ffb020" : c} strokeWidth={isRoot ? 2.4 : 1.6} />
+                  <circle r={r} fill="#05090c" stroke={n.isHuman ? "#ffb020" : c} strokeWidth={isRoot ? 2.4 : 1.6} strokeDasharray={n.anonymous ? "3 3" : undefined} />
                   <circle r={r * 0.46} fill={isRoot ? "#3dffa0" : c} />
                   {retold.has(p.u) ? <rect x={r * 0.55} y={-r - 3} width="7" height="7" fill="#e8efe9" /> : null}
                   {showNames || focus === p.u || newest ? <text y={r + 14} textAnchor="middle" fontSize="11" fill="#c9d6cf" fontFamily="var(--font-sans)">{first(n.name)}</text> : null}
@@ -205,7 +205,7 @@ export function RumourSpread({ spread, followLive = true }: { spread: Spread; fo
 
       {fn ? (
         <div className="mt-3 hud p-3 text-[13px]">
-          <div><Link className="text-signal hover:underline" href={`/u/${fn.username}`}>{fn.name}</Link> <span className="text-dim">{stanceOf(fn.username) ? WORD[stanceOf(fn.username)!] : ""}{fn.changedMind ? ` · changed their mind ${fn.changedMind} time${fn.changedMind > 1 ? "s" : ""}` : ""}</span></div>
+          <div>{fn.anonymous ? <span className="text-signal">{fn.name}</span> : <Link className="text-signal hover:underline" href={`/u/${fn.username}`}>{fn.name}</Link>} <span className="text-dim">{stanceOf(fn.username) ? WORD[stanceOf(fn.username)!] : ""}{fn.changedMind ? ` · changed their mind ${fn.changedMind} time${fn.changedMind > 1 ? "s" : ""}` : ""}</span></div>
           {fn.versions.slice(0, 2).map((v) => <div key={v.postId} className="italic text-dim mt-1">“{v.text}”</div>)}
         </div>
       ) : null}

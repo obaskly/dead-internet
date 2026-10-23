@@ -9,6 +9,7 @@ import { imageSafe, reportReceipt, rumourReceipt, siteReceipt, spotterReceipt, t
 import { fitHeadline, receiptImage, receiptPng, renderStats } from "@/server/og/render";
 import { setRng } from "@/server/util/rng";
 import { firstName } from "@/lib/names";
+import { claimHeadline } from "@/lib/claims";
 import { blankDb, idOf } from "./helpers";
 
 type Tone = "supportive" | "neutral" | "disagree" | "hostile" | "playful" | "dismissive";
@@ -20,6 +21,37 @@ function thread(db: ReturnType<typeof blankDb>, o: { by: string; text: string; t
   for (const r of o.replies) for (let k = 0; k < r.n; k++) createPost(db, { authorId: idOf(db, REPLIERS[i++ % REPLIERS.length]), text: `reply ${i} about it`, parentId: root.postId, tone: r.tone, source: "seed", quiet: true });
   return root.postId;
 }
+
+describe("a claim's headline", () => {
+  it("leaves a short claim alone", () => {
+    expect(claimHeadline("The harbour cafe is quietly closing at the end of the month")).toEqual({ head: "The harbour cafe is quietly closing at the end of the month", full: null });
+    expect(claimHeadline("  spaced \n out  ")).toEqual({ head: "spaced out", full: null });
+  });
+  it("takes the first sentence of a long post, and keeps the whole thing", () => {
+    const long = "Right, I've been telling everyone the station's fine and it isn't quite. There's a letter on my desk about the funding and I've been sitting on it like a coward. The volunteers are giving up their Fridays.";
+    const h = claimHeadline(long);
+    expect(h.head).toBe("Right, I've been telling everyone the station's fine and it isn't quite.");
+    expect(h.full).toBe(long);
+  });
+  it("cuts a long run-on at a word, with an ellipsis, when there is no sentence to take", () => {
+    const run = "pier didn't go thursday cause the swell backed off a bit at the wrong hour that's on the tide not the sums new one tuesday high tide plus a sw gust move your cars off the front road mark my words";
+    const h = claimHeadline(run, 100);
+    expect(h.head.length).toBeLessThanOrEqual(101);
+    expect(h.head.endsWith("…")).toBe(true);
+    expect(h.head).not.toMatch(/\s…$/);
+    expect(run.startsWith(h.head.slice(0, -1))).toBe(true);
+    expect(h.full).toBe(run);
+  });
+  it("won't make a headline out of a tiny first sentence", () => {
+    const t = "Ok. " + "this is the actual thing worth reading and it goes on for a good long while so that it is well over the limit ".repeat(2);
+    expect(claimHeadline(t, 120).head.length).toBeGreaterThan(30);
+  });
+  it("copes with nothing and with junk", () => {
+    expect(claimHeadline("")).toEqual({ head: "", full: null });
+    expect(claimHeadline(null as unknown as string).head).toBe("");
+    expect(claimHeadline("x".repeat(500), 100).head.length).toBeLessThanOrEqual(101);
+  });
+});
 
 describe("first names", () => {
   it("skips a title, so nobody is called 'Dr.'", () => {
@@ -90,7 +122,55 @@ describe("the drama headline of a thread", () => {
     expect(warm.stamp).toBe("WHOLESOME");
     const none = threadReceipt(db, thread(db, { by: "bea_okoye", text: "Is anyone there", replies: [] }))!;
     expect(none.mood).toBe("quiet");
-    expect(none.headline).toMatch(/NOBODY ANSWERS|BUSY/);
+    expect(none.headline).toMatch(/NOBODY ANSWERS|BUSY|SHRUGS|NO REPLIES YET/);
+  });
+
+  it("is grammatical: 'on' for talking, 'over' only for fighting, and the verb agrees", () => {
+    for (let i = 0; i < 24; i++) {
+      const quiet = threadReceipt(db, thread(db, { by: "bea_okoye", text: `Thoughts about harbour lighting number ${i} #lighting${i}`, tags: [`lighting${i}`], replies: [] }))!;
+      expect(quiet.headline, quiet.headline).not.toMatch(/ OVER /);
+      const one = threadReceipt(db, thread(db, { by: "bea_okoye", text: `A small note about the tide tables ${i} #tides${i}`, tags: [`tides${i}`], replies: [{ tone: "neutral", n: 1 }] }))!;
+      expect(one.headline, one.headline).not.toMatch(/ OVER /);
+    }
+    // one neighbour answering kindly several times (this is what produced "1 NEIGHBOUR RALLY" on the live site), and a whole street doing it
+    const heads = new Set<string>();
+    for (let i = 0; i < 24; i++) {
+      const root = createPost(db, { authorId: idOf(db, "bea_okoye"), text: `First 10k done ${i} #tenk${i}`, topics: [`tenk${i}`], source: "seed", quiet: true }).postId;
+      for (let k = 0; k < 4; k++) createPost(db, { authorId: idOf(db, "roz_codes"), text: `well done, really ${i}-${k}`, parentId: root, tone: "supportive", source: "seed", quiet: true });
+      const h = threadReceipt(db, root)!.headline;
+      expect(h, h).not.toMatch(/\b1 NEIGHBOUR RALLY\b/);
+      expect(h, h).not.toMatch(/\b1 NEIGHBOURS\b/);
+      heads.add(h.replace(/TENK\d+/g, "T"));
+      const street = thread(db, { by: "bea_okoye", text: `Second 10k done ${i} #tenkb${i}`, tags: [`tenkb${i}`], replies: [{ tone: "supportive", n: 5 }] });
+      const sh = threadReceipt(db, street)!.headline;
+      expect(sh, sh).not.toMatch(/\bNEIGHBOUR RALLY\b/);
+      if (/RALL/.test(sh)) expect(sh).toMatch(/\b\d+ NEIGHBOURS RALLY AROUND\b/);
+    }
+    expect([...heads].some((h) => /1 NEIGHBOUR RALLIES AROUND|POST WARMS/.test(h))).toBe(true);
+  });
+
+  it("gives silent posts more than two ways of being ignored", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 40; i++) seen.add(threadReceipt(db, thread(db, { by: "bea_okoye", text: `An idle thought about the pier ${i} #pier${i}`, tags: [`pier${i}`], replies: [] }))!.headline.replace(/PIER\d+/g, "T").replace(/^[A-ZÀ-ÿ']+/, "X"));
+    expect(seen.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it("an ordinary assertion is not a 'rumour': only a claim that has been passed on, ruled on or planted is", () => {
+    const solo = createPost(db, { authorId: idOf(db, "bea_okoye"), text: "Late one tonight and the studio is quiet, which is never good for me.", claimRole: "asserts", source: "seed", quiet: true });
+    createPost(db, { authorId: idOf(db, "roz_codes"), text: "same here honestly", parentId: solo.postId, source: "seed", quiet: true });
+    const plain = threadReceipt(db, solo.postId)!;
+    expect(plain.mood).not.toBe("rumour");
+    expect(plain.headline).not.toMatch(/RUMOUR/);
+    // someone passes it on: now it is going round
+    createPost(db, { authorId: idOf(db, "welder_gus"), text: "heard the studio is shutting down", claimId: solo.claimId!, claimRole: "rumor", source: "seed", quiet: true });
+    const passed = threadReceipt(db, solo.postId)!;
+    expect(passed.mood).toBe("rumour");
+    expect(passed.stamp).toBe("UNVERIFIED");
+    // and a ruling makes it one regardless
+    const other = createPost(db, { authorId: idOf(db, "bea_okoye"), text: "I have decided the ferry is haunted.", claimRole: "asserts", source: "seed", quiet: true });
+    expect(threadReceipt(db, other.postId)!.mood).not.toBe("rumour");
+    db.prepare(`UPDATE claims SET status = 'debunked' WHERE id = ?`).run(other.claimId);
+    expect(threadReceipt(db, other.postId)!.headline).toMatch(/^DEBUNKED/);
   });
 
   it("never names a visitor in a headline, and never draws an anonymous author", () => {
@@ -144,6 +224,25 @@ describe("the other cards", () => {
     expect(r.stats.map((s) => s.label)).toEqual(["MESSAGES", "CLASHES", "DAYS"]);
   });
 
+  it("a rivalry card never names a visitor, in the headline, the preview text, the alt text or the quote credit", () => {
+    const v = registerUser(db, { username: "real_rhea", password: "correct horse battery", name: "Rhea Vale" }).viewer.charId;
+    const w = registerUser(db, { username: "real_wes", password: "correct horse battery", name: "Wesley Quinn" }).viewer.charId;
+    const root = createPost(db, { authorId: v, text: "my pineapple take stands", source: "seed", quiet: true, simTime: T });
+    let parent = root.postId;
+    for (const [i, who] of [idOf(db, "roz_codes"), v, idOf(db, "roz_codes")].entries()) parent = createPost(db, { authorId: who, text: `line ${i}: you are wrong about pineapple`, parentId: parent, tone: "hostile", source: "seed", quiet: true, simTime: T + (i + 1) * 60_000 }).postId;
+    const r = versusReceipt(getPairTimeline(db, "real_rhea", "roz_codes")!);
+    expect(JSON.stringify(r)).not.toMatch(/Rhea|Vale|real_rhea/);
+    expect(r.headline).toMatch(/A VISITOR/);
+    expect(r.headline).toMatch(/ROSALIND|ROZ/i);
+    expect(r.quoteBy).toMatch(/a visitor|Rosalind/);
+    // two visitors: neither is named
+    const root2 = createPost(db, { authorId: v, text: "tabs or spaces", source: "seed", quiet: true, simTime: T });
+    createPost(db, { authorId: w, text: "tabs obviously, you animal", parentId: root2.postId, tone: "hostile", source: "seed", quiet: true, simTime: T + 60_000 });
+    const two = versusReceipt(getPairTimeline(db, "real_rhea", "real_wes")!);
+    expect(JSON.stringify(two)).not.toMatch(/Rhea|Vale|Wesley|Quinn|real_rhea|real_wes/);
+    expect(two.headline).toMatch(/A VISITOR.*ANOTHER VISITOR/);
+  });
+
   it("a rumour card shows how many heard it and the latest retelling", () => {
     const v = registerUser(db, { username: "rhea_v", password: "correct horse battery", name: "Rhea Vale" }).viewer.charId;
     const { claimId } = plantRumour(db, { planterId: v, text: "The harbour cafe is quietly closing at the end of the month" });
@@ -155,6 +254,14 @@ describe("the other cards", () => {
     expect(r.quote).toMatch(/last legs/);
     expect(r.quoteBy).toMatch(/Leila/);
     expect(r.kicker).toMatch(/PLANTED BY A VISITOR/);
+  });
+
+  it("a rumour that began as a long post is headlined by its first sentence", () => {
+    const long = "Right, I've been telling everyone the station's fine and it isn't quite. There's a letter on my desk about the funding and I've been sitting on it like a coward. The volunteers are giving up their Fridays and nobody has asked them why.";
+    const org = createPost(db, { authorId: idOf(db, "wren_wonders"), text: long, claimRole: "rumor", source: "seed", quiet: true });
+    const r = rumourReceipt(getRumourSpread(db, org.claimId!)!);
+    expect(r.headline).toBe("“RIGHT, I'VE BEEN TELLING EVERYONE THE STATION'S FINE AND IT ISN'T QUITE.”");
+    expect(r.kicker).toMatch(/GOING ROUND TOWN/);
   });
 
   it("the report and bot-list cards read sensibly even when nothing has happened", () => {

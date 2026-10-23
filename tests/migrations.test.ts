@@ -15,6 +15,7 @@ const SHIPPED: Record<string, string> = {
   "004_news": "12890a9adc7dc4f230af19551d4a5710adf9568a34e8e888dceb2a607c5f2a3d",
   "005_events_public_index": "8095d20a4cc921a0eb91ee6cd085d64d17d3966c94b2f5b393e5155f615bbb39",
   "006_spotter_rumours": "8987be0a17d20c1c3d7154a50722c9faf6ff4aab215738e3bb63a5a931f956a4",
+  "007_anonymous_rumours": "ec2efbfbdb3a00c568a01aafb398bb17c82313066e99473273a72b1516e49a8f",
 };
 
 describe("migrations are append-only", () => {
@@ -46,9 +47,9 @@ describe("the migration runner", () => {
       db.exec(m.sql);
       db.prepare(`INSERT INTO _migrations (id, applied_real) VALUES (?, 1)`).run(m.id);
     }
-    expect(migrate(db)).toEqual(["005_events_public_index", "006_spotter_rumours"]);
+    expect(migrate(db)).toEqual(["005_events_public_index", "006_spotter_rumours", "007_anonymous_rumours"]);
     const rows = db.prepare(`SELECT id, checksum FROM _migrations ORDER BY id`).all() as { id: string; checksum: string }[];
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(7);
     for (const r of rows) expect(r.checksum, r.id).toBe(SHIPPED[r.id]);
     expect(db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'events_public_seq'`).get()).toBeTruthy();
     expect(migrate(db)).toEqual([]);
@@ -70,5 +71,22 @@ describe("005: the hot live-stream queries use the new index instead of scanning
     const db = openDb(":memory:");
     expect(plan(db, `SELECT COALESCE(MAX(seq),0) AS m FROM events WHERE is_public = 1`)).toMatch(/events_public_seq/);
     expect(plan(db, `SELECT COUNT(*) AS n FROM events WHERE is_public=1`)).toMatch(/events_public_seq/);
+  });
+});
+
+describe("007: anonymous rumours", () => {
+  it("rumours planted before the column existed stay public (anonymous defaults to 0), and new ones can be marked", () => {
+    const db = new Database(":memory:");
+    db.exec(`CREATE TABLE _migrations (id TEXT PRIMARY KEY, applied_real INTEGER NOT NULL)`);
+    for (const m of MIGRATIONS.slice(0, 6)) {
+      db.exec(m.sql);
+      db.prepare(`INSERT INTO _migrations (id, applied_real) VALUES (?, 1)`).run(m.id);
+    }
+    db.pragma("foreign_keys = OFF");
+    db.prepare(`INSERT INTO rumour_seeds (claim_id, planter_id, whisper_to_id, created_sim, created_real) VALUES ('clm_old','chr_a','chr_b',1,1)`).run();
+    expect(migrate(db)).toEqual(["007_anonymous_rumours"]);
+    expect(db.prepare(`SELECT anonymous FROM rumour_seeds WHERE claim_id = 'clm_old'`).get()).toEqual({ anonymous: 0 });
+    db.prepare(`INSERT INTO rumour_seeds (claim_id, planter_id, whisper_to_id, created_sim, created_real, anonymous) VALUES ('clm_new','chr_a','chr_b',2,2,1)`).run();
+    expect(db.prepare(`SELECT anonymous FROM rumour_seeds WHERE claim_id = 'clm_new'`).get()).toEqual({ anonymous: 1 });
   });
 });

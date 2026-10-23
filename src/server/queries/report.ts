@@ -2,6 +2,7 @@ import type { DB } from "../db";
 import { DAY, simNow } from "../clock";
 import { oneLine } from "../util/text";
 import { heatOf } from "./timeline";
+import { plantedByOf, retellings, type PlantedBy } from "../world/rumours";
 
 /**
  * The Dead Internet Report: one month of the town in numbers (most-hated resident, longest grudge, most-spread rumour, friendships that
@@ -23,7 +24,7 @@ export interface Report {
   mostHated: (ReportPerson & { clashes: number; haters: number; worst: { text: string; by: string; postId: string | null } | null })[];
   grudge: { a: ReportPerson; b: ReportPerson; days: number; clashes: number; ongoing: boolean; quote: { text: string; by: string; postId: string | null } | null } | null;
   died: { a: ReportPerson; b: ReportPerson; kindWords: number; diedSim: number; lastKind: { text: string; by: string } | null; turned: { text: string; by: string } | null }[];
-  rumour: { id: string; text: string; status: string; spread: number; heard: number; planted: boolean } | null;
+  rumour: { id: string; text: string; status: string; spread: number; heard: number; planted: boolean; plantedBy: PlantedBy | null } | null;
   mostRepliedPost: { id: string; text: string; replies: number; author: ReportPerson | null } | null;
   busiestHour: { hour: number; posts: number } | null;
   mostActive: (ReportPerson & { posts: number }) | null;
@@ -187,10 +188,10 @@ export function getReport(db: DB, month?: string | null, o: { fresh?: boolean } 
   // ----- the most-spread rumour of the month (never one that began in an anonymous community)
   const rumourRow = db
     .prepare(
-      `SELECT c.id, c.text, c.status, c.spread_count, rs.claim_id AS seeded,
+      `SELECT c.id, c.text, c.status, c.spread_count, rs.claim_id AS seeded, COALESCE(rs.anonymous, 0) AS anon, pl.kind AS pkind,
               (SELECT COUNT(*) FROM beliefs b JOIN characters x ON x.id = b.char_id WHERE b.claim_id = c.id AND x.kind <> 'wire') AS heard
-         FROM claims c LEFT JOIN rumour_seeds rs ON rs.claim_id = c.id
-        WHERE c.spread_count >= 1 AND c.created_sim < ? AND c.updated_sim >= ?
+         FROM claims c LEFT JOIN rumour_seeds rs ON rs.claim_id = c.id LEFT JOIN characters pl ON pl.id = rs.planter_id
+        WHERE ((rs.claim_id IS NOT NULL AND c.spread_count >= 1) OR c.spread_count >= 2) AND c.created_sim < ? AND c.updated_sim >= ?
           AND NOT EXISTS (SELECT 1 FROM posts op JOIN communities oc ON oc.id = op.community_id WHERE op.id = c.origin_post_id AND oc.is_anonymous = 1)
         ORDER BY c.spread_count DESC, heard DESC LIMIT 1`
     )
@@ -222,7 +223,7 @@ export function getReport(db: DB, month?: string | null, o: { fresh?: boolean } 
     mostHated,
     grudge,
     died: died.slice(0, 5),
-    rumour: rumourRow ? { id: rumourRow.id, text: oneLine(rumourRow.text, 200), status: rumourRow.status, spread: rumourRow.spread_count, heard: rumourRow.heard, planted: !!rumourRow.seeded } : null,
+    rumour: rumourRow ? { id: rumourRow.id, text: oneLine(rumourRow.text, 200), status: rumourRow.status, spread: retellings(rumourRow.spread_count, !!rumourRow.seeded), heard: rumourRow.heard, planted: !!rumourRow.seeded, plantedBy: plantedByOf(!!rumourRow.seeded, !!rumourRow.anon, rumourRow.pkind) } : null,
     mostRepliedPost: replied ? { id: replied.id, text: oneLine(replied.text, 220), replies: replied.reply_count, author: person(replied.author_id) } : null,
     busiestHour: hour ? { hour: hour.h, posts: hour.n } : null,
     mostActive: active && activePerson ? { ...activePerson, posts: active.n } : null,

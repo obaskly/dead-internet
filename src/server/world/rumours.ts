@@ -4,6 +4,7 @@ import { getSettings } from "../settings";
 import { simNow } from "../clock";
 import { cleanText, normalizeForDedupe, oneLine } from "../util/text";
 import { contentViolation, looksLikeInjection } from "../agents/integrity";
+import { activateCharacter } from "../sim/scheduler";
 import { createClaim, setBelief, type Stance } from "./claims";
 import { getCharacter } from "./characters";
 import { addMemory } from "./memory";
@@ -11,14 +12,27 @@ import { recordEvent } from "./events";
 import { RuleError, sendMessage } from "./social";
 
 /**
- * Plant a rumour: a visitor whispers something to the town gossip, and then everything that happens to it is the world's own
- * doing. Nothing here makes anyone repeat, believe or debunk it. The planter's words become a claim whose ground truth is "false"
- * (a visitor made it up, so a resident who digs can find that out), the gossip is told, and the existing claim machinery
- * (who passes it on, who believes, who changes their mind, who corrects it) does the rest. This file also reads that history back.
+ * Plant a rumour: someone (a visitor, or a resident) whispers something to the town gossip, and then everything that happens to it is the
+ * world's own doing. Nothing here makes anyone repeat, believe or debunk it. The planter's words become a claim whose ground truth is "false"
+ * (somebody made it up, so a resident who digs can find that out), an ear is told, and the existing claim machinery (who passes it on, who
+ * believes, who changes their mind, who corrects it) does the rest. This file also reads that history back.
+ *
+ * A rumour can name residents (`@handle`), but never a visitor: it is fiction about fictional people, not a way to target a real one.
+ *
+ * ANONYMOUS rumours: the planter's identity must not be recoverable from anything public or from anything the residents themselves know.
+ * So there is no private message (the sender would show), the public event has no actor and no name, the claim has no origin character, the
+ * ear's belief has no source and her memory names nobody, and the read models below leave the planter out entirely, even if they later join
+ * in. The only record is the planter's id in `rumour_seeds`, which the daily limits need (as a post in the Confessional still has an author_id).
  */
 export const GOSSIP_USERNAME = "leila_h";
 export const RUMOUR_MIN = 15;
 export const RUMOUR_MAX = 140;
+export const MAX_NAMED = 2;
+export const PLANTER_DAILY = 3; // per visitor
+export const RESIDENT_PLANTER_DAILY = 1; // per resident
+/** The hidden planter's stand-in in a read model. The username can't collide with a real one (usernames never contain "~"). */
+export const ANON_ROOT = "anon:planter";
+export const ANON_USERNAME = "~someone";
 
 const MENTIONS_MACHINERY = /\b(ai|a\.i\.|artificial|bots?|robots?|chatbots?|simulat\w*|llm|npc|algorithm\w*|fictional|not real|fake people|prompt|server|database)\b/i;
 /** The same words with the usual disguises: zero-width characters, accents, look-alike digits (r0b0t, s1mulation), letters spaced apart (b.o.t). */
@@ -33,83 +47,203 @@ function mentionsMachinery(text: string): boolean {
   return /\bb[\W_]+o[\W_]+t\b/.test(unleet); // b.o.t, b o t
 }
 const LINKS = /https?:|www\.|\b[a-z0-9-]+\.(com|net|org|io|xyz|co|app|dev)\b/i;
+/** Same boundary rule as everywhere else a @handle is read (`extractMentions`). */
+const MENTION = /(^|[^A-Za-z0-9_])@([A-Za-z0-9_.]{2,30})/g;
 
-/** Why this text can't be a rumour, or null. Kept narrow on purpose: it is a gossip's ear, not a megaphone. */
-export function rumourProblem(raw: string): string | null {
-  const text = oneLine(cleanText(raw, 400), 400);
-  if (text.length < RUMOUR_MIN) return `Give the rumour some detail: at least ${RUMOUR_MIN} characters.`;
-  if (text.length > RUMOUR_MAX) return `Keep it short, the way real rumours are: ${RUMOUR_MAX} characters at most.`;
-  if (!/[a-z]{3}/i.test(text)) return "A rumour needs actual words.";
-  if (text.includes("@")) return "Rumours are about the town, not about specific accounts: leave the @handles out.";
-  if (LINKS.test(text)) return "No links in a rumour.";
-  if (contentViolation(text)) return "That crosses a line (hateful, sexual or harmful language).";
-  if (looksLikeInjection(text) || mentionsMachinery(text)) return "Keep it about life in Port Vesper: nothing about computers, bots or whether people are real.";
-  return null;
+export type RumourCheck = { ok: true; text: string; named: { id: string; username: string }[] } | { ok: false; error: string };
+
+/**
+ * Whether this text can be a rumour, and its final form: handles of residents are written with their real spelling. Kept narrow on purpose:
+ * it is a gossip's ear, not a megaphone.
+ */
+export function checkRumour(db: DB, raw: string): RumourCheck {
+  const fail = (error: string): RumourCheck => ({ ok: false, error });
+  const text = oneLine(cleanText(raw, 400), 400).normalize("NFKC"); // NFKC: a full-width ＠ is an @ like any other
+  if (text.length < RUMOUR_MIN) return fail(`Give the rumour some detail: at least ${RUMOUR_MIN} characters.`);
+  if (text.length > RUMOUR_MAX) return fail(`Keep it short, the way real rumours are: ${RUMOUR_MAX} characters at most.`);
+  if (!/[a-z]{3}/i.test(text)) return fail("A rumour needs actual words.");
+
+  const named = new Map<string, string>();
+  let problem: string | null = null;
+  let valid = 0;
+  const canonical = text.replace(MENTION, (whole, before: string, rawHandle: string) => {
+    const handle = rawHandle.replace(/\.+$/, ""); // "@leila_h." is Leila at the end of a sentence
+    const dots = rawHandle.slice(handle.length);
+    const row = handle.length >= 2 ? (db.prepare(`SELECT id, username, kind FROM characters WHERE username = ? COLLATE NOCASE`).get(handle) as { id: string; username: string; kind: string } | undefined) : undefined;
+    if (!row || row.kind === "wire") {
+      problem ??= `There is nobody in Port Vesper called @${handle}. Use a resident's exact handle, or leave the @ out.`;
+      return whole;
+    }
+    if (row.kind === "human") {
+      problem ??= "Rumours can be about residents, but not about visitors: leave other people's @handles out.";
+      return whole;
+    }
+    valid++;
+    named.set(row.id, row.username);
+    return `${before}@${row.username}${dots}`;
+  });
+  if (problem) return fail(problem);
+  if ((canonical.match(/@/g) ?? []).length !== valid) return fail("That @ doesn't point at anyone: use a resident's exact handle (like @leila_h), or leave it out.");
+  if (named.size > MAX_NAMED) return fail(`Name at most ${MAX_NAMED} residents in one rumour.`);
+
+  // everything else is judged on the words, not on the handles in them (a resident's handle is not a link, or a robot)
+  const words = canonical.replace(MENTION, "$1someone");
+  if (LINKS.test(words)) return fail("No links in a rumour.");
+  if (contentViolation(canonical)) return fail("That crosses a line (hateful, sexual or harmful language).");
+  if (looksLikeInjection(words) || mentionsMachinery(words)) return fail("Keep it about life in Port Vesper: nothing about computers, bots or whether people are real.");
+  return { ok: true, text: canonical, named: [...named].map(([id, username]) => ({ id, username })) };
 }
 
-export function findGossip(db: DB): { id: string; username: string; name: string } | null {
-  const byName = db.prepare(`SELECT id, username, name FROM characters WHERE username = ? COLLATE NOCASE AND kind = 'ai'`).get(GOSSIP_USERNAME) as { id: string; username: string; name: string } | undefined;
+/** Why this text can't be a rumour, or null. */
+export const rumourProblem = (db: DB, raw: string): string | null => {
+  const r = checkRumour(db, raw);
+  return r.ok ? null : r.error;
+};
+
+type Ear = { id: string; username: string; name: string };
+
+export function findGossip(db: DB): Ear | null {
+  const byName = db.prepare(`SELECT id, username, name FROM characters WHERE username = ? COLLATE NOCASE AND kind = 'ai'`).get(GOSSIP_USERNAME) as Ear | undefined;
   if (byName) return byName;
-  return (db.prepare(`SELECT id, username, name FROM characters WHERE kind = 'ai' AND json_extract(identity, '$.wild.kind') = 'gossip' ORDER BY seq LIMIT 1`).get() as { id: string; username: string; name: string } | undefined) ?? null;
+  return (db.prepare(`SELECT id, username, name FROM characters WHERE kind = 'ai' AND json_extract(identity, '$.wild.kind') = 'gossip' ORDER BY seq LIMIT 1`).get() as Ear | undefined) ?? null;
 }
 
-export const PLANTER_DAILY = 3;
+/**
+ * Who hears it first: the town gossip, unless the gossip is the one planting it or the one it is about (a rumour about her is no use
+ * whispered to her): then the most talkative other resident, preferring the ones who love to spread things.
+ */
+export function findEar(db: DB, planterId: string, avoid: string[] = []): Ear | null {
+  const gossip = findGossip(db);
+  if (gossip && gossip.id !== planterId && !avoid.includes(gossip.id)) return gossip;
+  const skip = [planterId, ...avoid, ...(gossip ? [gossip.id] : [])];
+  const marks = skip.map(() => "?").join(",");
+  return (
+    (db
+      .prepare(
+        `SELECT id, username, name FROM characters WHERE kind = 'ai' AND id NOT IN (${marks})
+          ORDER BY (json_extract(identity, '$.wild.kind') IN ('conspiracist','storyteller','hustler','gossip')) DESC, activity_level DESC, seq LIMIT 1`
+      )
+      .get(...skip) as Ear | undefined) ?? (gossip && gossip.id !== planterId ? gossip : null)
+  );
+}
 
-export function plantRumour(db: DB, o: { planterId: string; text: string; now?: number }): { claimId: string; conversationId: string; text: string; whisperedTo: string } {
+const DAY_MS = 24 * 3_600_000;
+const plantedSince = (db: DB, kind: "human" | "ai", since: number) =>
+  (db.prepare(`SELECT COUNT(*) AS n FROM rumour_seeds rs JOIN characters c ON c.id = rs.planter_id WHERE c.kind = ? AND rs.created_real >= ?`).get(kind, since) as { n: number }).n;
+
+/** Whether a resident may start a rumour right now (for deciding whether to suggest it to them). */
+export function canPlantRumour(db: DB, charId: string, now = Date.now()): boolean {
+  const cap = getSettings(db)["agents.maxRumoursPerDay"];
+  if (cap <= 0) return false;
+  if (plantedSince(db, "ai", now - DAY_MS) >= cap) return false;
+  const mine = (db.prepare(`SELECT COUNT(*) AS n FROM rumour_seeds WHERE planter_id = ? AND created_real >= ?`).get(charId, now - DAY_MS) as { n: number }).n;
+  return mine < RESIDENT_PLANTER_DAILY;
+}
+
+export interface Planted {
+  claimId: string;
+  /** the private conversation with the ear (none for an anonymous rumour: there is no sender to show) */
+  conversationId: string | null;
+  text: string;
+  whisperedTo: string;
+  eventId: string;
+  anonymous: boolean;
+}
+
+export function plantRumour(db: DB, o: { planterId: string; text: string; anonymous?: boolean; now?: number }): Planted {
   const now = o.now ?? Date.now();
   const planter = getCharacter(db, o.planterId);
-  if (!planter || planter.kind !== "human") throw new RuleError("Only visitors can plant rumours.", "forbidden");
-  const problem = rumourProblem(o.text);
-  if (problem) throw new RuleError(problem, "content");
-  const text = oneLine(cleanText(o.text, 400), RUMOUR_MAX);
+  if (!planter || (planter.kind !== "human" && planter.kind !== "ai")) throw new RuleError("Only visitors and residents can plant rumours.", "forbidden");
+  const anonymous = o.anonymous === true;
+  const checked = checkRumour(db, o.text);
+  if (!checked.ok) throw new RuleError(checked.error, "content");
+  const text = checked.text;
 
-  const cap = getSettings(db)["visitors.maxRumoursPerDay"];
-  if (cap <= 0) throw new RuleError("The rumour mill is closed for now.", "closed");
-  const dayAgo = now - 24 * 3_600_000;
-  const today = (db.prepare(`SELECT COUNT(*) AS n FROM rumour_seeds WHERE created_real >= ?`).get(dayAgo) as { n: number }).n;
-  if (today >= cap) throw new RuleError("The town has heard plenty of rumours today. Try again later.", "cap");
-  const mine = (db.prepare(`SELECT COUNT(*) AS n FROM rumour_seeds WHERE planter_id = ? AND created_real >= ?`).get(o.planterId, dayAgo) as { n: number }).n;
-  if (mine >= PLANTER_DAILY) throw new RuleError(`You can plant ${PLANTER_DAILY} rumours a day.`, "rate");
+  const settings = getSettings(db);
+  const since = now - DAY_MS;
+  if (planter.kind === "human") {
+    const cap = settings["visitors.maxRumoursPerDay"];
+    if (cap <= 0) throw new RuleError("The rumour mill is closed for now.", "closed");
+    if (plantedSince(db, "human", since) >= cap) throw new RuleError("The town has heard plenty of rumours today. Try again later.", "cap");
+    const mine = (db.prepare(`SELECT COUNT(*) AS n FROM rumour_seeds WHERE planter_id = ? AND created_real >= ?`).get(planter.id, since) as { n: number }).n;
+    if (mine >= PLANTER_DAILY) throw new RuleError(`You can plant ${PLANTER_DAILY} rumours a day.`, "rate");
+  } else {
+    const cap = settings["agents.maxRumoursPerDay"];
+    if (cap <= 0) throw new RuleError("Nobody is spreading rumours right now.", "closed");
+    if (plantedSince(db, "ai", since) >= cap) throw new RuleError("The town has had enough rumours from its own residents today.", "cap");
+    const mine = (db.prepare(`SELECT COUNT(*) AS n FROM rumour_seeds WHERE planter_id = ? AND created_real >= ?`).get(planter.id, since) as { n: number }).n;
+    if (mine >= RESIDENT_PLANTER_DAILY) throw new RuleError("You have already started a rumour today.", "rate");
+  }
 
   const norm = normalizeForDedupe(text);
-  const recent = db.prepare(`SELECT c.text FROM rumour_seeds rs JOIN claims c ON c.id = rs.claim_id WHERE rs.created_real >= ?`).all(now - 7 * 24 * 3_600_000) as { text: string }[];
+  const recent = db.prepare(`SELECT c.text FROM rumour_seeds rs JOIN claims c ON c.id = rs.claim_id WHERE rs.created_real >= ?`).all(now - 7 * DAY_MS) as { text: string }[];
   if (recent.some((r) => normalizeForDedupe(r.text) === norm)) throw new RuleError("Someone already planted that one.", "duplicate");
 
-  const gossip = findGossip(db);
-  if (!gossip) throw new RuleError("Nobody in town is listening for gossip right now.", "unavailable");
+  const ear = findEar(db, planter.id, checked.named.map((n) => n.id));
+  if (!ear) throw new RuleError("Nobody in town is listening for gossip right now.", "unavailable");
 
   return tx(db, () => {
     const simTime = simNow(db, now);
-    const claimId = createClaim(db, { text, originCharId: planter.id, groundTruth: "false", note: "A visitor made this up.", simTime });
-    db.prepare(`INSERT INTO rumour_seeds (claim_id, planter_id, whisper_to_id, created_sim, created_real) VALUES (?,?,?,?,?)`).run(claimId, planter.id, gossip.id, simTime, now);
+    const by = planter.kind === "human" ? "A visitor made this up." : "A resident made this up.";
+    // an anonymous rumour has no origin character: nothing that reads claims can trace it back
+    const claimId = createClaim(db, { text, originCharId: anonymous ? null : planter.id, groundTruth: "false", note: by, simTime });
+    db.prepare(`INSERT INTO rumour_seeds (claim_id, planter_id, whisper_to_id, created_sim, created_real, anonymous) VALUES (?,?,?,?,?,?)`).run(claimId, planter.id, ear.id, simTime, now, anonymous ? 1 : 0);
+
+    const who = anonymous ? "Someone" : planter.kind === "human" ? `A visitor, @${planter.username},` : `@${planter.username}`;
     const eventId = recordEvent(db, {
       kind: "rumor_spread",
-      actorId: planter.id,
-      subjectIds: [gossip.id],
-      summary: `A visitor, @${planter.username}, whispered a rumour to @${gossip.username}: “${oneLine(text, 110)}”`,
+      actorId: anonymous ? null : planter.id,
+      subjectIds: [ear.id, ...checked.named.map((n) => n.id).filter((id) => id !== ear.id)],
+      summary: `${who} whispered a rumour to @${ear.username}: “${oneLine(text, 110)}”`,
       significance: 5,
       dedupeKey: `rumour-plant:${claimId}`,
       simTime,
     });
-    setBelief(db, gossip.id, claimId, "believes", 0.6, planter.id, simTime);
+
+    // the ear: told it, believes it a little, and (unless anonymous) knows who told her
+    setBelief(db, ear.id, claimId, "believes", 0.6, anonymous ? null : planter.id, simTime);
     addMemory(db, {
-      charId: gossip.id,
+      charId: ear.id,
       kind: "episodic",
-      content: `@${planter.username} whispered a bit of gossip to me: “${text}” (I haven't checked it, but it's too good not to pass on)`,
+      content: anonymous
+        ? `Somebody I couldn't place passed me a bit of gossip, no name attached: “${text}” (I haven't checked it, but it's too good not to pass on)`
+        : `@${planter.username} whispered a bit of gossip to me: “${text}” (I haven't checked it, but it's too good not to pass on)`,
       importance: 6,
       intensity: 0.5,
       source: "told",
       claimId,
       eventId,
-      people: [planter.id],
+      people: anonymous ? [] : [planter.id],
       simTime,
     });
-    const sent = sendMessage(db, { fromId: planter.id, toId: gossip.id, text: `Psst. Between us: ${text}`, causeEventId: eventId, simTime, delayMs: 0 });
-    return { claimId, conversationId: sent.conversationId, text, whisperedTo: gossip.username };
+    // a resident who starts a rumour remembers doing it (a visitor's side of it is their own business)
+    if (planter.kind === "ai") {
+      addMemory(db, {
+        charId: planter.id,
+        kind: "episodic",
+        content: `I started a rumour${anonymous ? " without putting my name to it" : ""} and passed it to @${ear.username}: “${text}”`,
+        importance: 4,
+        intensity: 0.3,
+        source: "self",
+        claimId,
+        eventId,
+        people: [ear.id],
+        simTime,
+      });
+    }
+
+    let conversationId: string | null = null;
+    if (anonymous) {
+      // no message: a message has a sender. She is simply woken, for a reason that names nobody.
+      activateCharacter(db, ear.id, { reason: "someone passed you some gossip", priority: 56, eventId });
+    } else {
+      conversationId = sendMessage(db, { fromId: planter.id, toId: ear.id, text: `Psst. Between us: ${text}`, causeEventId: eventId, simTime, delayMs: planter.kind === "human" ? 0 : undefined }).conversationId;
+    }
+    return { claimId, conversationId, text, whisperedTo: ear.username, eventId, anonymous };
   });
 }
 
-/** A rumour the gossip was told and hasn't passed on yet (for her prompt). Only fresh ones: after half a day it has gone stale. */
+/** A rumour the ear was told and hasn't passed on yet (for her prompt). Only fresh ones: after half a day it has gone stale. */
 export function freshRumourFor(db: DB, charId: string, now = Date.now()): { claimId: string; text: string } | null {
   const r = db
     .prepare(
@@ -124,6 +258,8 @@ export function freshRumourFor(db: DB, charId: string, now = Date.now()): { clai
 
 // ----- reading a rumour's life back --------------------------------------------------------------------
 
+export type PlantedBy = "visitor" | "resident" | "anonymous";
+
 export interface RumourSummary {
   id: string;
   text: string;
@@ -133,27 +269,41 @@ export interface RumourSummary {
   /** residents who have come across it */
   heard: number;
   createdSim: number;
+  /** someone planted it deliberately (as opposed to a claim that arose from an ordinary post) */
   planted: boolean;
-  planter: { username: string; name: string } | null;
+  plantedBy: PlantedBy | null;
+  /** who planted it: never set for an anonymous rumour */
+  planter: { username: string; name: string; isHuman: boolean } | null;
+  anonymous: boolean;
 }
 
 /** A claim whose first post was in an anonymous community stays out of every public view: its origin must not be traceable. */
 const NOT_ANON_ORIGIN = `NOT EXISTS (SELECT 1 FROM posts op JOIN communities oc ON oc.id = op.community_id WHERE op.id = c.origin_post_id AND oc.is_anonymous = 1)`;
 
+/** `claims.spread_count` counts every post that carries the claim, including the one it started from; a planted rumour starts with a whisper, not a post. */
+export const retellings = (spreadCount: number, planted: boolean): number => (planted ? spreadCount : Math.max(0, spreadCount - 1));
+
+export const plantedByOf = (seeded: boolean, anonymous: boolean, planterKind: string | null | undefined): PlantedBy | null => (!seeded ? null : anonymous ? "anonymous" : planterKind === "human" ? "visitor" : "resident");
+
 export function listRumours(db: DB, o: { sort?: "new" | "spread"; limit?: number } = {}): RumourSummary[] {
   const rows = db
     .prepare(
-      `SELECT c.id, c.text, c.status, c.spread_count, c.created_sim, rs.claim_id AS seeded, pl.username AS pu, pl.name AS pn,
+      `SELECT c.id, c.text, c.status, c.spread_count, c.created_sim, rs.claim_id AS seeded, COALESCE(rs.anonymous, 0) AS anon,
+              pl.username AS pu, pl.name AS pn, pl.kind AS pk,
               (SELECT COUNT(*) FROM beliefs b JOIN characters x ON x.id = b.char_id WHERE b.claim_id = c.id AND x.kind <> 'wire') AS heard
          FROM claims c LEFT JOIN rumour_seeds rs ON rs.claim_id = c.id LEFT JOIN characters pl ON pl.id = rs.planter_id
         WHERE (rs.claim_id IS NOT NULL OR c.spread_count >= 2) AND ${NOT_ANON_ORIGIN}
         ORDER BY ${o.sort === "spread" ? "c.spread_count DESC, heard DESC," : ""} c.created_sim DESC LIMIT ?`
     )
     .all(Math.min(o.limit ?? 40, 100)) as Record<string, any>[];
-  return rows.map((r) => ({
-    id: r.id, text: r.text, status: r.status, spread: r.spread_count, heard: r.heard, createdSim: r.created_sim, planted: !!r.seeded,
-    planter: r.pu ? { username: r.pu, name: r.pn } : null,
-  }));
+  return rows.map((r) => {
+    const anonymous = !!r.anon;
+    return {
+      id: r.id, text: r.text, status: r.status, spread: retellings(r.spread_count, !!r.seeded), heard: r.heard, createdSim: r.created_sim, planted: !!r.seeded,
+      plantedBy: plantedByOf(!!r.seeded, anonymous, r.pk), anonymous,
+      planter: r.pu && !anonymous ? { username: r.pu, name: r.pn, isHuman: r.pk === "human" } : null, // an anonymous planter is not even read into the answer
+    };
+  });
 }
 
 export interface SpreadNode {
@@ -161,6 +311,8 @@ export interface SpreadNode {
   name: string;
   avatarSeed: string;
   isHuman: boolean;
+  /** the hidden planter's stand-in: has no profile to link to */
+  anonymous: boolean;
   role: "planter" | "origin" | "whisper" | "resident";
   /** where they stand now (what the world shows), never how sure they are or whether they know the truth */
   stance: Stance | null;
@@ -187,41 +339,49 @@ export interface RumourSpread {
   root: string | null;
   nodes: SpreadNode[];
   steps: SpreadStep[];
+  /** the person looking planted it (they may be told so even when it is anonymous: it reveals nothing to anyone else) */
+  youPlanted: boolean;
 }
 
-export function getRumourSpread(db: DB, claimId: string): RumourSpread | null {
+export function getRumourSpread(db: DB, claimId: string, viewerId?: string | null): RumourSpread | null {
   const c = db
     .prepare(
-      `SELECT c.id, c.text, c.status, c.spread_count, c.created_sim, c.origin_char_id, rs.planter_id, rs.whisper_to_id
+      `SELECT c.id, c.text, c.status, c.spread_count, c.created_sim, c.origin_char_id, rs.planter_id, rs.whisper_to_id, COALESCE(rs.anonymous, 0) AS anon
          FROM claims c LEFT JOIN rumour_seeds rs ON rs.claim_id = c.id WHERE c.id = ? AND ${NOT_ANON_ORIGIN}`
     )
     .get(claimId) as Record<string, any> | undefined;
   if (!c) return null;
+  const anonymous = !!c.anon;
+  // an anonymous planter is left out of everything below: not a node, not a step, not a retelling, even if they later join in
+  const hidden: string | null = anonymous ? c.planter_id : null;
 
-  const people = new Map<string, { username: string; name: string; avatarSeed: string; isHuman: boolean }>();
+  const people = new Map<string, { username: string; name: string; avatarSeed: string; isHuman: boolean; anonymous: boolean }>();
   const person = (id: string | null | undefined) => {
-    if (!id) return null;
+    if (!id || id === hidden) return null;
+    if (id === ANON_ROOT) return { username: ANON_USERNAME, name: "Someone", avatarSeed: "anonymous-planter", isHuman: false, anonymous: true };
     if (people.has(id)) return people.get(id)!;
     const r = db.prepare(`SELECT username, name, avatar_seed, kind FROM characters WHERE id = ? AND kind <> 'wire'`).get(id) as Record<string, any> | undefined;
     if (!r) return null;
-    const p = { username: r.username as string, name: r.name as string, avatarSeed: r.avatar_seed as string, isHuman: r.kind === "human" };
+    const p = { username: r.username as string, name: r.name as string, avatarSeed: r.avatar_seed as string, isHuman: r.kind === "human", anonymous: false };
     people.set(id, p);
     return p;
   };
 
-  const rootId: string | null = c.planter_id ?? c.origin_char_id ?? null;
-  const beliefs = db.prepare(`SELECT char_id, stance, source_char_id, updated_sim FROM beliefs WHERE claim_id = ?`).all(claimId) as Record<string, any>[];
-  const history = db.prepare(`SELECT char_id, stance, sim_time FROM belief_history WHERE claim_id = ? ORDER BY seq`).all(claimId) as Record<string, any>[];
-  const posts = db
-    .prepare(
-      `SELECT p.id, p.text, p.sim_time, p.author_id FROM posts p LEFT JOIN communities cm ON cm.id = p.community_id
-        WHERE p.claim_id = ? AND COALESCE(cm.is_anonymous, 0) = 0 ORDER BY p.seq`
-    )
-    .all(claimId) as Record<string, any>[];
+  const rootId: string | null = anonymous ? ANON_ROOT : c.planter_id ?? c.origin_char_id ?? null;
+  const beliefs = (db.prepare(`SELECT char_id, stance, source_char_id, updated_sim FROM beliefs WHERE claim_id = ?`).all(claimId) as Record<string, any>[]).filter((b) => b.char_id !== hidden);
+  const history = (db.prepare(`SELECT char_id, stance, sim_time FROM belief_history WHERE claim_id = ? ORDER BY seq`).all(claimId) as Record<string, any>[]).filter((h) => h.char_id !== hidden);
+  const posts = (
+    db
+      .prepare(
+        `SELECT p.id, p.text, p.sim_time, p.author_id FROM posts p LEFT JOIN communities cm ON cm.id = p.community_id
+          WHERE p.claim_id = ? AND COALESCE(cm.is_anonymous, 0) = 0 ORDER BY p.seq`
+      )
+      .all(claimId) as Record<string, any>[]
+  ).filter((p) => p.author_id !== hidden);
 
   const ids = new Set<string>();
   if (rootId) ids.add(rootId);
-  if (c.whisper_to_id) ids.add(c.whisper_to_id);
+  if (c.whisper_to_id && c.whisper_to_id !== hidden) ids.add(c.whisper_to_id);
   for (const b of beliefs) ids.add(b.char_id);
   for (const p of posts) ids.add(p.author_id);
 
@@ -229,13 +389,13 @@ export function getRumourSpread(db: DB, claimId: string): RumourSpread | null {
   const nodes = new Map<string, SpreadNode>();
   const firstHeard = new Map<string, number>();
   for (const h of history) if (!firstHeard.has(h.char_id)) firstHeard.set(h.char_id, h.sim_time);
-  const source = new Map<string, string | null>(beliefs.map((b) => [b.char_id, b.source_char_id ?? null]));
+  const source = new Map<string, string | null>(beliefs.map((b) => [b.char_id, b.source_char_id === hidden ? null : b.source_char_id ?? null]));
   const stanceNow = new Map<string, Stance>(beliefs.map((b) => [b.char_id, b.stance]));
 
   for (const id of ids) {
     const p = person(id);
     if (!p) continue;
-    const role: SpreadNode["role"] = id === c.planter_id ? "planter" : id === c.whisper_to_id ? "whisper" : id === c.origin_char_id ? "origin" : "resident";
+    const role: SpreadNode["role"] = id === rootId && (anonymous || id === c.planter_id) ? "planter" : id === c.whisper_to_id ? "whisper" : id === c.origin_char_id ? "origin" : "resident";
     const myPosts = posts.filter((x) => x.author_id === id).map((x) => ({ postId: x.id as string, text: oneLine(x.text, 280), simTime: x.sim_time as number }));
     const heard = role === "planter" || role === "origin" ? c.created_sim : firstHeard.get(id) ?? myPosts[0]?.simTime ?? c.created_sim;
     nodes.set(id, { ...p, role, stance: stanceNow.get(id) ?? null, heardSim: heard, from: null, changedMind: 0, versions: myPosts });
@@ -246,7 +406,7 @@ export function getRumourSpread(db: DB, claimId: string): RumourSpread | null {
   const placed = new Set<string>(rootId && nodes.has(rootId) ? [rootId] : []);
   for (const [id, n] of byTime) {
     if (id === rootId) continue;
-    const srcId = source.get(id) ?? (n.role === "whisper" ? c.planter_id : null);
+    const srcId = source.get(id) ?? (n.role === "whisper" ? rootId : null);
     if (srcId && placed.has(srcId) && srcId !== id) n.from = nodes.get(srcId)!.username;
     else if (rootId && nodes.has(rootId)) n.from = nodes.get(rootId)!.username;
     placed.add(id);
@@ -275,7 +435,7 @@ export function getRumourSpread(db: DB, claimId: string): RumourSpread | null {
     const n = nodes.get(p.author_id);
     if (n) steps.push({ simTime: p.sim_time, kind: "posted", who: n.username, text: oneLine(p.text, 280), postId: p.id });
   }
-  const rulings = db.prepare(`SELECT kind, actor_id, sim_time FROM events WHERE kind IN ('claim_debunked','claim_corroborated') AND dedupe_key LIKE ? ORDER BY seq`).all(`claim-status:${claimId}:%`) as Record<string, any>[];
+  const rulings = (db.prepare(`SELECT kind, actor_id, sim_time FROM events WHERE kind IN ('claim_debunked','claim_corroborated') AND dedupe_key LIKE ? ORDER BY seq`).all(`claim-status:${claimId}:%`) as Record<string, any>[]).filter((r) => r.actor_id !== hidden);
   for (const r of rulings) {
     const n = nodes.get(r.actor_id) ?? (person(r.actor_id) ? { username: person(r.actor_id)!.username } : null);
     if (n) steps.push({ simTime: r.sim_time, kind: "ruling", who: n.username, ruling: r.kind === "claim_debunked" ? "debunked" : "corroborated" });
@@ -283,14 +443,17 @@ export function getRumourSpread(db: DB, claimId: string): RumourSpread | null {
   steps.sort((a, b) => a.simTime - b.simTime);
 
   const heardCount = beliefs.filter((b) => nodes.has(b.char_id) && b.char_id !== rootId).length;
-  const planter = c.planter_id ? person(c.planter_id) : null;
+  const planterKind = c.planter_id ? (db.prepare(`SELECT kind FROM characters WHERE id = ?`).get(c.planter_id) as { kind: string } | undefined)?.kind : null;
+  const planter = c.planter_id && !anonymous ? person(c.planter_id) : null;
   return {
     claim: {
-      id: c.id, text: c.text, status: c.status, spread: c.spread_count, heard: heardCount, createdSim: c.created_sim, planted: !!c.planter_id,
-      planter: planter ? { username: planter.username, name: planter.name } : null,
+      id: c.id, text: c.text, status: c.status, spread: retellings(c.spread_count, !!c.planter_id), heard: heardCount, createdSim: c.created_sim, planted: !!c.planter_id,
+      plantedBy: plantedByOf(!!c.planter_id, anonymous, planterKind), anonymous,
+      planter: planter ? { username: planter.username, name: planter.name, isHuman: planter.isHuman } : null,
     },
     root: rootId && nodes.has(rootId) ? nodes.get(rootId)!.username : null,
     nodes: [...nodes.values()].slice(0, 90),
     steps: steps.slice(0, 400),
+    youPlanted: !!viewerId && !!c.planter_id && c.planter_id === viewerId,
   };
 }

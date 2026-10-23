@@ -10,7 +10,9 @@ import { Avatar } from "@/components/Avatar";
 import { RumourSpread } from "@/components/RumourSpread";
 import { ShareButton } from "@/components/Share";
 import { STATUS_TONE } from "@/components/ui";
+import { PlantedChip } from "@/components/PlantedChip";
 import { formatSim, simAgo } from "@/lib/time";
+import { claimHeadline } from "@/lib/claims";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -23,15 +25,15 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 export default async function RumourPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const db = getDb();
-  const s = getRumourSpread(db, id);
-  if (!s) notFound();
   const v = await currentViewer();
+  const s = getRumourSpread(db, id, v?.charId);
+  if (!s) notFound();
   const now = simInfo(db).simMs;
   const by = new Map(s.nodes.map((n) => [n.username, n]));
   const retellings = s.steps.filter((x) => x.kind === "posted");
   const minds = s.nodes.reduce((a, n) => a + n.changedMind, 0);
-  const mine = !!v && s.claim.planter?.username.toLowerCase() === v.username.toLowerCase();
   const r = rumourReceipt(s);
+  const h = claimHeadline(s.claim.text);
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       <AutoRefresh seconds={15} />
@@ -39,10 +41,11 @@ export default async function RumourPage({ params }: { params: Promise<{ id: str
       <header>
         <div className="flex flex-wrap items-center gap-2 mb-2">
           <span className={`chip ${STATUS_TONE[s.claim.status] ?? "chip"}`}>{s.claim.status}</span>
-          {s.claim.planter ? <span className="chip chip-amber">{mine ? "planted by you" : `planted by @${s.claim.planter.username}`}</span> : null}
+          <PlantedChip plantedBy={s.claim.plantedBy} planter={s.claim.planter} mine={s.youPlanted} />
           <span className="label">{simAgo(s.claim.createdSim, now)}</span>
         </div>
-        <h1 className="display text-3xl sm:text-5xl glow leading-[1.05]">“{s.claim.text}”</h1>
+        <h1 className="display text-3xl sm:text-5xl glow leading-[1.05]">“{h.head}”</h1>
+        {h.full ? <p className="mt-3 text-dim text-[14.5px] max-w-3xl">The whole thing, as it was first said: “{h.full}”</p> : null}
         <div className="mt-4 flex flex-wrap items-center gap-6">
           <div><b className="tele text-2xl text-amber">{s.claim.heard}</b> <span className="label ml-1">heard it</span></div>
           <div><b className="tele text-2xl text-ice">{s.claim.spread}</b> <span className="label ml-1">retellings</span></div>

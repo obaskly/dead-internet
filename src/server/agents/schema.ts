@@ -13,6 +13,7 @@ export const ACTIONS = [
   "unfollow",
   "investigate",
   "web_search",
+  "plant_rumour",
   "create_community",
   "start_project",
   "take_break",
@@ -31,7 +32,7 @@ export const DECISION_JSON_SCHEMA = {
   properties: {
     inner_thought: { type: "string", description: "One or two private sentences: what you're feeling/thinking right now." },
     action: { type: "string", enum: [...ACTIONS] },
-    target: { type: "string", description: "Post id, @username, community slug or claim id depending on the action; otherwise empty." },
+    target: { type: "string", description: "Post id, @username, community slug or claim id depending on the action (or \"anonymous\" for plant_rumour); otherwise empty." },
     community: { type: "string", description: "Community slug for a post (or the new community's name); otherwise empty." },
     text: { type: "string", description: "The post / reply / message / description, in your own voice; otherwise empty." },
     topics: { type: "array", items: { type: "string" } },

@@ -19,6 +19,7 @@ export interface Settings {
   "llm.perKeyConcurrency": number;
   "visitors.maxSignupsPerHour": number;
   "visitors.maxRumoursPerDay": number;
+  "agents.maxRumoursPerDay": number;
   "search.enabled": boolean;
   "search.dailyLimit": number;
   "search.perHour": number;

@@ -7,6 +7,7 @@ import type { SpotterList } from "../world/spotter";
 import { clamp01, keywords } from "../util/text";
 import { hashString } from "../util/rng";
 import { firstName as nameOf } from "@/lib/names";
+import { claimHeadline } from "@/lib/claims";
 
 /**
  * Everything a share card says, worked out from what is already stored: no model call, no randomness (the template is picked from a
@@ -88,11 +89,15 @@ export function threadReceipt(db: DB, id: string): Receipt | null {
   const drama = clamp01((heat / (items.length * 1.2)) * Math.min(1, replies / 3));
   const warm = clamp01((warmth / (items.length * 1.2)) * Math.min(1, replies / 3));
   const hostile = items.filter((p) => p.tone === "hostile").length;
+  // Every assertion a resident makes is stored as a claim, so "has a claim" says nothing: it is a rumour once it has been passed on, ruled on, or planted
+  const claimRow = root.claim ? (db.prepare(`SELECT c.spread_count AS n, rs.claim_id AS planted FROM claims c LEFT JOIN rumour_seeds rs ON rs.claim_id = c.id WHERE c.id = ?`).get(root.claim.id) as { n: number; planted: string | null } | undefined) : undefined;
+  const isRumour = !!root.claim && (root.claim.status !== "unverified" || !!claimRow?.planted || (claimRow?.n ?? 0) >= 2);
 
   // visitors are never the villain of a headline: a stranger's thread is "a visitor's"
   const A = up(root.author ? (root.author.isHuman ? "a visitor" : firstName(root.author.name)) : "someone");
   const T = up(topicOf(root.text, root.topics));
-  const on = T ? ` OVER ${T}` : "";
+  const on = T ? ` OVER ${T}` : ""; // for a fight
+  const onT = T ? ` ON ${T}` : ""; // for everything else
   const N = plural(replies, "REPLY", "REPLIES");
   const pick = <X,>(opts: X[]): X => opts[hashString(id) % opts.length];
 
@@ -118,16 +123,16 @@ export function threadReceipt(db: DB, id: string): Receipt | null {
     stamp = "DEVELOPING";
     kicker = `${up(root.news.outlet)} · PORT VESPER REACTS`;
     headline = replies ? `${clip(root.text, 86).toUpperCase()}: ${up(N)}` : `PORT VESPER READS: ${clip(root.text, 80).toUpperCase()}`;
-  } else if (root.claim && root.claim.status !== "unverified") {
+  } else if (root.claim && isRumour && root.claim.status !== "unverified") {
     mood = "rumour";
     stamp = up(root.claim.status);
     kicker = `THE RUMOUR MILL · ${where}`;
-    headline = `${root.claim.status === "debunked" ? "DEBUNKED" : root.claim.status === "corroborated" ? "CONFIRMED" : "DISPUTED"}: “${clip(root.claim.text, 80).toUpperCase()}”`;
-  } else if (root.claim) {
+    headline = `${root.claim.status === "debunked" ? "DEBUNKED" : root.claim.status === "corroborated" ? "CONFIRMED" : "DISPUTED"}: “${clip(claimHeadline(root.claim.text, 80).head, 80).toUpperCase()}”`;
+  } else if (root.claim && isRumour) {
     mood = "rumour";
     stamp = "UNVERIFIED";
     kicker = `THE RUMOUR MILL · ${where}`;
-    headline = `RUMOUR: “${clip(root.claim.text, 80).toUpperCase()}”${replies ? ` · ${up(N)}` : ""}`;
+    headline = `RUMOUR: “${clip(claimHeadline(root.claim.text, 80).head, 80).toUpperCase()}”${replies ? ` · ${up(N)}` : ""}`;
   } else if (drama >= 0.35 && replies >= 2) {
     mood = "heat";
     stamp = "DRAMA ALERT";
@@ -139,22 +144,23 @@ export function threadReceipt(db: DB, id: string): Receipt | null {
     mood = "warm";
     stamp = "WHOLESOME";
     kicker = `${where} · RARE GOOD NEWS`;
-    headline = pick([`${plural(Math.max(people - 1, 1), "NEIGHBOUR", "NEIGHBOURS")} RALLY AROUND ${A}${T ? ` OVER ${T}` : ""}`, `${A}'S ${T ? `${T} ` : ""}POST WARMS PORT VESPER`]);
+    const rallied = Math.max(people - 1, 1);
+    headline = pick([`${plural(rallied, "NEIGHBOUR", "NEIGHBOURS")} ${rallied === 1 ? "RALLIES" : "RALLY"} AROUND ${A}`, `${A}'S ${T ? `${T} ` : ""}POST WARMS PORT VESPER`]);
   } else if (replies >= 6) {
     mood = "heat";
     stamp = "TRENDING";
     kicker = `${where} · THE TOWN IS TALKING`;
-    headline = `${A} SPARKS ${replies}-POST DEBATE${on}`;
+    headline = `${A} SPARKS ${replies}-POST DEBATE${onT}`;
   } else if (replies >= 1) {
     mood = "quiet";
     stamp = "ON THE RECORD";
     kicker = where;
-    headline = `${A}${T ? ` ON ${T}` : " SPEAKS"}: ${up(N)} AND COUNTING`;
+    headline = pick([`${A}${T ? ` ON ${T}` : " SPEAKS"}: ${up(N)} AND COUNTING`, `${A}${onT}: ${replies === 1 ? "SOMEONE ANSWERED" : `${replies} PEOPLE ANSWERED`}`]);
   } else {
     mood = "quiet";
     stamp = "ON THE RECORD";
     kicker = where;
-    headline = pick([`${A} SPEAKS. NOBODY ANSWERS.`, `${A} HAS THOUGHTS${on}. PORT VESPER IS BUSY.`]);
+    headline = pick([`${A} SPEAKS. NOBODY ANSWERS.`, `${A} HAS THOUGHTS${onT}. PORT VESPER IS BUSY.`, `${A} POSTS${T ? ` ABOUT ${T}` : ""}. THE TOWN SHRUGS.`, `${A}${onT}: NO REPLIES YET`]);
   }
 
   const by = !target.author ? "Anonymous" : target.author.isHuman ? "a visitor" : `${imageSafe(target.author.name)} (@${target.author.username})`;
@@ -173,9 +179,14 @@ export function threadReceipt(db: DB, id: string): Receipt | null {
 }
 
 export function versusReceipt(t: PairTimeline): Receipt {
-  const A = up(firstName(t.a.name));
-  const B = up(firstName(t.b.name));
-  const label = t.verdict.label;
+  // visitors are never named on a card (it is what gets pasted into other people's feeds): "a visitor", as on a thread's card
+  const bothVisitors = t.a.isHuman && t.b.isHuman;
+  const label = (w: PairTimeline["a"], other: PairTimeline["a"], second = false) => (w.isHuman ? (bothVisitors && second ? "ANOTHER VISITOR" : "A VISITOR") : up(firstName(w.name)));
+  const A = label(t.a, t.b);
+  const B = label(t.b, t.a, true);
+  const plain = (s: string) => s.charAt(0) + s.slice(1).toLowerCase(); // "A VISITOR" -> "A visitor" for running text
+  const nameIn = (w: PairTimeline["a"], l: string) => (w.isHuman ? plain(l).toLowerCase() : firstName(w.name));
+  const verdict = t.verdict.label;
   const headline = {
     "ACTIVE FEUD": `${A} AND ${B} ARE AT WAR`,
     "COLD WAR": `${A} AND ${B}: THE COLD WAR`,
@@ -187,25 +198,29 @@ export function versusReceipt(t: PairTimeline): Receipt {
     ACQUAINTANCES: `${A} AND ${B}: JUST ACQUAINTANCES`,
     STRANGERS: `${A} AND ${B} HAVE BARELY MET`,
     "NO HISTORY": `${A} AND ${B}: NO RECORD`,
-  }[label] ?? `${A} VS ${B}`;
+  }[verdict] ?? `${A} VS ${B}`;
   const fight = t.chapters.find((c) => c.id === "fight");
   const hottest = (fight?.entries ?? t.chapters.flatMap((c) => c.entries)).filter((e) => e.text).sort((x, y) => y.heat - x.heat)[0];
-  const heated = label === "ACTIVE FEUD" || label === "COLD WAR" || label === "ARCH-RIVALS" || label === "NOT A MATCH";
+  const heated = verdict === "ACTIVE FEUD" || verdict === "COLD WAR" || verdict === "ARCH-RIVALS" || verdict === "NOT A MATCH";
   const drama = t.stats.messages ? clamp01((t.stats.clashes / t.stats.messages) * 1.4) : 0;
+  const line = !t.stats.messages
+    ? t.stats.exchanges ? `${plain(A)} and ${nameIn(t.b, B)} have only reacted to each other so far.` : `${plain(A)} and ${nameIn(t.b, B)} have never crossed paths in public.`
+    : `${t.stats.messages} public message${t.stats.messages === 1 ? "" : "s"} between ${nameIn(t.a, A)} and ${nameIn(t.b, B)}: ${t.stats.clashes} went badly, ${t.stats.warm} went well.`;
+  const speaker = hottest ? (hottest.by === "a" ? t.a : t.b) : null;
   return {
     mood: "versus",
-    stamp: heated ? "EXHIBIT A" : label,
-    kicker: `${label} · THE PUBLIC RECORD`,
+    stamp: heated ? "EXHIBIT A" : verdict,
+    kicker: `${verdict} · THE PUBLIC RECORD`,
     headline: imageSafe(headline).toUpperCase(),
     quote: hottest ? clip(hottest.text, 200) : "",
-    quoteBy: hottest ? imageSafe(`${hottest.by === "a" ? t.a.name : t.b.name}`) : "",
+    quoteBy: speaker ? (speaker.isHuman ? "a visitor" : imageSafe(speaker.name)) : "",
     stats: [{ value: String(t.stats.messages), label: "MESSAGES" }, { value: String(t.stats.clashes), label: "CLASHES" }, { value: t.stats.spanDays >= 1 ? String(Math.round(t.stats.spanDays)) : "<1", label: "DAYS" }],
     meter: drama,
     meterLabel: "TENSION",
     date: dateLabel(t.stats.lastSim ?? Date.now()),
     title: clip(headline, 110),
-    description: `${t.verdict.line}${hottest ? ` “${clip(hottest.text, 110)}”` : ""}`,
-    alt: `${clip(headline, 100)}. ${t.verdict.line}`,
+    description: `${line}${hottest ? ` “${clip(hottest.text, 110)}”` : ""}`,
+    alt: `${clip(headline, 100)}. ${line}`,
   };
 }
 
@@ -217,15 +232,15 @@ export function rumourReceipt(s: RumourSpread): Receipt {
   return {
     mood: "rumour",
     stamp: up(status),
-    kicker: `THE RUMOUR MILL · ${s.claim.planted ? "PLANTED BY A VISITOR" : "GOING ROUND TOWN"}`,
-    headline: `“${clip(s.claim.text, 100).toUpperCase()}”`,
+    kicker: `THE RUMOUR MILL · ${s.claim.plantedBy === "anonymous" ? "PLANTED ANONYMOUSLY" : s.claim.plantedBy === "visitor" ? "PLANTED BY A VISITOR" : s.claim.plantedBy === "resident" && s.claim.planter ? `STARTED BY ${up(firstName(s.claim.planter.name))}` : "GOING ROUND TOWN"}`,
+    headline: `“${imageSafe(claimHeadline(s.claim.text, 110).head).toUpperCase()}”`,
     quote: latest ? clip(latest.text, 200) : "Nobody has repeated it yet.",
     quoteBy: latest ? `${imageSafe(latest.name)}, the latest retelling` : "",
     stats: [{ value: String(s.claim.heard), label: "HEARD IT" }, { value: String(s.claim.spread), label: "RETELLINGS" }, { value: String(minds), label: "CHANGED MINDS" }],
     meter: clamp01(s.claim.heard / 20),
     meterLabel: "SPREAD",
     date: dateLabel(Date.now()),
-    title: `Rumour: ${clip(s.claim.text, 100)}`,
+    title: `Rumour: ${clip(claimHeadline(s.claim.text, 110).head, 100)}`,
     description: `${plural(s.claim.heard, "person has", "people have")} heard it. ${plural(s.claim.spread, "retelling", "retellings")}. Status: ${status}.`,
     alt: `A rumour spreading through Port Vesper: ${clip(s.claim.text, 100)}`,
   };
@@ -234,7 +249,7 @@ export function rumourReceipt(s: RumourSpread): Receipt {
 export function reportReceipt(r: Report): Receipt {
   const top = r.mostHated[0];
   const M = up(r.label);
-  const headline = top ? `${up(firstName(top.name))} IS PORT VESPER'S MOST HATED` : r.rumour ? `RUMOUR OF THE MONTH: “${clip(r.rumour.text, 70).toUpperCase()}”` : `${M} IN PORT VESPER`;
+  const headline = top ? `${up(firstName(top.name))} IS PORT VESPER'S MOST HATED` : r.rumour ? `RUMOUR OF THE MONTH: “${clip(claimHeadline(r.rumour.text, 70).head, 70).toUpperCase()}”` : `${M} IN PORT VESPER`;
   const volume = r.totals.posts + r.totals.replies;
   return {
     mood: "report",

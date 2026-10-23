@@ -4,7 +4,7 @@ import { clamp01, ftsQuery, oneLine, safeJson } from "../util/text";
 import { rng } from "../util/rng";
 import { beliefsFor, claimsKnownBy } from "../world/claims";
 import { SPOTTER_KIND, SPOTTER_RULE } from "../world/spotter";
-import { freshRumourFor } from "../world/rumours";
+import { canPlantRumour, freshRumourFor } from "../world/rumours";
 import { describeActivity, getCharacter, getState } from "../world/characters";
 import { retrieveMemories } from "../world/memory";
 import { contactsRoster, describePairHistory, interactionTotal, peopleNamedIn } from "../world/ledger";
@@ -14,7 +14,7 @@ import { searchAllowance } from "./search";
 import { injectionHint } from "./integrity";
 import { computeTrends } from "../world/trends";
 import { openerHabits, overusedOpeners, overusedPhrases, threadStats } from "../world/texture";
-import { LENGTH_HINT, dayImpulse, moodTexture, pickLength, searchImpulse, wildReminder } from "./style";
+import { LENGTH_HINT, RUMOUR_KINDS, dayImpulse, moodTexture, pickLength, rumourImpulse, searchImpulse, wildReminder } from "./style";
 import { getSettings } from "../settings";
 import { newsForResident } from "../news/relevance";
 import type { Character, CharacterState, Memory } from "../world/types";
@@ -371,6 +371,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   const wildLine = wild && rng.chance(0.9) ? wildReminder(wild, rng) : "";
   // the bot spotter's verdicts become his public list, so every turn he is told how to stamp one; the town gossip is told about a fresh rumour she hasn't passed on
   const spotterLine = wild?.kind === SPOTTER_KIND ? SPOTTER_RULE : "";
+  const plantLine = wild && RUMOUR_KINDS.has(wild.kind) && !searchLine && rng.chance(0.07) && canPlantRumour(db, charId) ? rumourImpulse() : "";
   const fresh = freshRumourFor(db, charId);
   const rumourLine = fresh
     ? `SOMETHING YOU WERE JUST TOLD (a rumour you haven't passed on yet): “${oneLine(fresh.text, 160)}” [claim ${fresh.claimId}]. It's juicy and you can't help yourself: pass it on in your own words (a "no names, but…" post, or a DM to someone), with claim_ref set to ${fresh.claimId} and claim_status "rumor". Embroider it if you like.`
@@ -393,6 +394,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     wildLine,
     spotterLine,
     rumourLine,
+    plantLine,
     impulse ? `FROM YOUR OWN DAY (if you feel like posting, a fresh post about something like this beats chiming into someone else's thread): ${impulse}` : "",
     `HOW THIS ONE SHOULD COME OUT: ${styleLines.join(" ")}`,
     overused.length ? `PHRASES THAT ARE EVERYWHERE LATELY (you're sick of them; don't use them): ${overused.map((o) => `“${o.phrase}”`).join(", ")}` : "",

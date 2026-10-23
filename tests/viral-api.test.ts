@@ -16,8 +16,10 @@ import { getSpotterList } from "@/server/world/spotter";
 import { createPost } from "@/server/world/social";
 import { idOf } from "./helpers";
 import * as join from "@/app/api/auth/join/route";
+import * as me from "@/app/api/auth/me/route";
 import * as rumours from "@/app/api/rumours/route";
 import * as posts from "@/app/api/posts/route";
+import * as messagesApi from "@/app/api/messages/route";
 import RootImage from "@/app/opengraph-image";
 import PostImage from "@/app/p/[id]/opengraph-image";
 import VsImage from "@/app/u/[username]/vs/[other]/opengraph-image";
@@ -61,7 +63,8 @@ describe("POST /api/rumours", () => {
     const ok = await call(rumours.POST, "/api/rumours", { body: { text }, cookie });
     expect(ok.status, ok.text).toBe(201);
     expect(ok.data).toMatchObject({ whisperedTo: "leila_h", id: expect.stringMatching(/^clm_/), conversationId: expect.stringMatching(/^cnv_/) });
-    expect(ok.text).not.toMatch(/ground|false|made this up|belief/i);
+    expect(Object.keys(ok.data).sort()).toEqual(["anonymous", "conversationId", "id", "whisperedTo"]); // exactly this, nothing about the claim's hidden truth or anyone's beliefs
+    expect(ok.text).not.toMatch(/ground|made this up|belief/i);
     expect(ok.res.headers.get("cache-control")).toBe("no-store");
   });
 
@@ -70,7 +73,7 @@ describe("POST /api/rumours", () => {
     for (const [text, why] of [
       ["short", /at least/],
       ["Leila is secretly a robot and the whole town is a simulation", /Port Vesper/],
-      ["@someone_real is stealing from the bakery every single week", /@handles/],
+      ["@someone_real is stealing from the bakery every single week", /nobody in Port Vesper called @someone_real/],
       ["Everything is explained at https://example.com/truth right now", /links/i],
     ] as const) {
       const r = await call(rumours.POST, "/api/rumours", { body: { text }, cookie });
@@ -86,6 +89,76 @@ describe("POST /api/rumours", () => {
     const texts = ["The ferry now skips the lighthouse on Tuesdays", "Someone is paying the pigeons to avoid the square", "The library is hiding a room nobody has seen"];
     for (const text of texts) expect((await call(rumours.POST, "/api/rumours", { body: { text }, cookie })).status).toBe(201);
     const fourth = await call(rumours.POST, "/api/rumours", { body: { text: "The mayor owns every single traffic cone in town" }, cookie });
+    expect(fourth.status).toBe(422);
+    expect(fourth.data.error).toMatch(/3 rumours a day/);
+  });
+});
+
+async function getJson(handler: (req: Request) => Promise<Response> | Response, url: string, cookie: string) {
+  const res = await handler(new Request(`http://localhost:3000${url}`, { headers: { "x-forwarded-for": ip(), host: "localhost:3000", cookie } }));
+  return { status: res.status, data: await res.json() };
+}
+
+describe("POST /api/rumours: about residents, and anonymously", () => {
+  it("a rumour can be about a resident: the example that used to be refused is planted exactly as written", async () => {
+    const { cookie } = await signUp("rumour_about_ada");
+    const r = await call(rumours.POST, "/api/rumours", { body: { text: "@leila_h doesnt keep secrets" }, cookie });
+    expect(r.status, r.text).toBe(201);
+    expect(r.data).toMatchObject({ anonymous: false, id: expect.stringMatching(/^clm_/) });
+    expect(r.data.whisperedTo).not.toBe("leila_h"); // a rumour about the gossip is told to somebody else
+    const stored = getDb().prepare(`SELECT text FROM claims WHERE id = ?`).pluck().get(r.data.id);
+    expect(stored).toBe("@leila_h doesnt keep secrets");
+  });
+  it("still refuses to name a visitor, or anybody who isn't there, with a reason that says what to do", async () => {
+    const { cookie } = await signUp("rumour_about_bea");
+    await signUp("named_visitor");
+    const v = await call(rumours.POST, "/api/rumours", { body: { text: "@named_visitor hides biscuits in the old lighthouse" }, cookie });
+    expect(v.status).toBe(422);
+    expect(v.data.error).toMatch(/not about visitors/);
+    const n = await call(rumours.POST, "/api/rumours", { body: { text: "@ghost_of_vesper hides biscuits in the old lighthouse" }, cookie });
+    expect(n.status).toBe(422);
+    expect(n.data.error).toMatch(/nobody in Port Vesper called @ghost_of_vesper/);
+  });
+  it("anonymous: true plants it with no private conversation, and the planter's inbox stays empty", async () => {
+    const { cookie } = await signUp("rumour_anna");
+    const r = await call(rumours.POST, "/api/rumours", { body: { text: "The pier clock is seven minutes fast on purpose", anonymous: true }, cookie });
+    expect(r.status, r.text).toBe(201);
+    expect(r.data).toMatchObject({ anonymous: true, conversationId: null });
+    const inbox = await getJson(messagesApi.GET, "/api/messages", cookie);
+    expect(inbox.data.conversations).toEqual([]);
+    const seed = getDb().prepare(`SELECT anonymous FROM rumour_seeds WHERE claim_id = ?`).get(r.data.id);
+    expect(seed).toEqual({ anonymous: 1 });
+  });
+  it("without the flag, or with false, it's in the planter's name, with a conversation with the ear", async () => {
+    const { cookie } = await signUp("rumour_noel");
+    const a = await call(rumours.POST, "/api/rumours", { body: { text: "The library hides a room nobody has ever seen" }, cookie });
+    const b = await call(rumours.POST, "/api/rumours", { body: { text: "The bakery uses the same dough every single day", anonymous: false }, cookie });
+    for (const r of [a, b]) {
+      expect(r.status, r.text).toBe(201);
+      expect(r.data).toMatchObject({ anonymous: false, conversationId: expect.stringMatching(/^cnv_/) });
+    }
+  });
+  it.each([["the string 'true'", "true"], ["the string 'yes'", "yes"], ["the number 1", 1], ["null", null], ["an object", {}], ["an array", [true]]])("a non-boolean flag is refused (%s), never guessed at: a wrong guess would name someone who wanted to hide", async (_n, anonymous) => {
+    const { cookie } = await signUp(`rumour_flag_${n++}`);
+    const r = await call(rumours.POST, "/api/rumours", { body: { text: "The ferry captain feeds the gulls cheese on toast", anonymous }, cookie });
+    expect(r.status).toBe(400);
+    expect(r.data.error).toMatch(/anonymous/);
+    expect(getDb().prepare(`SELECT COUNT(*) FROM rumour_seeds WHERE planter_id = ?`).pluck().get((await getJson(me.GET, "/api/auth/me", cookie)).data.viewer.charId)).toBe(0);
+  });
+  it("extra fields are ignored: nobody can plant as someone else, or choose the ear", async () => {
+    const victim = await signUp("rumour_victim");
+    const { cookie, charId } = await signUp("rumour_sneak");
+    const r = await call(rumours.POST, "/api/rumours", { body: { text: "The old mill hums at night when nobody is there", planterId: victim.charId, planter_id: victim.charId, whisperTo: "minacho", anonymous: false }, cookie });
+    expect(r.status, r.text).toBe(201);
+    const seed = getDb().prepare(`SELECT planter_id, whisper_to_id FROM rumour_seeds WHERE claim_id = ?`).get(r.data.id) as { planter_id: string; whisper_to_id: string };
+    expect(seed.planter_id).toBe(charId);
+    expect(seed.whisper_to_id).toBe(idOf(getDb(), "leila_h"));
+  });
+  it("anonymous attempts count against the same limits (an anonymous planter can't plant without end)", async () => {
+    const { cookie } = await signUp("rumour_limit");
+    const texts = ["Somebody keeps leaving a single glove on the harbour wall", "The tide tables are written in pencil for a reason", "A very small man runs the whole of the ferry office"];
+    for (const text of texts) expect((await call(rumours.POST, "/api/rumours", { body: { text, anonymous: true }, cookie })).status).toBe(201);
+    const fourth = await call(rumours.POST, "/api/rumours", { body: { text: "The chip shop owner has been a lighthouse keeper before", anonymous: true }, cookie });
     expect(fourth.status).toBe(422);
     expect(fourth.data.error).toMatch(/3 rumours a day/);
   });

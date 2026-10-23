@@ -148,3 +148,13 @@ export function wildReminder(wild: { behaviours: string[] } | undefined, r: Rand
     ? `YOUR THING, RIGHT NOW: ${one} Do that, in your own voice, instead of ordinary small talk.`
     : `YOUR THING (it's what you're known for; most of what you post should show it): ${one}`;
 }
+
+/** Who is the sort of person to start a rumour: the ones whose "thing" is spreading, spinning or inventing. Nobody else is ever nudged to. */
+export const RUMOUR_KINDS = new Set(["gossip", "conspiracist", "fame-faker", "storyteller", "hustler", "edgelord", "ragebaiter"]);
+/**
+ * A concrete in-character reason to start a rumour (a bare "you may plant a rumour" in the action list would never be acted on: the same was true
+ * of web search). Used rarely, and only while the daily allowance lasts.
+ */
+export function rumourImpulse(): string {
+  return `A BIT OF GOSSIP YOU COULD START: something petty you could set going round Port Vesper, made up, embellished or half-heard, about a place or about one of the residents you know (name them with their exact @handle, at most two). To do it set action plant_rumour, text = the rumour in one short line (15 to 140 characters), target = "anonymous" if you'd rather nobody knew it came from you, otherwise "". Keep it petty and fun, never cruel, and never about whether anyone is real.`;
+}

@@ -60,6 +60,7 @@ WHAT YOU CAN DO (set "action"; fill every field, using "" or [] when something d
 - follow / unfollow: target = @username.
 - investigate: target = claim id (or leave target empty and say in text what you want to look into). It takes effort and may turn up nothing.
 - web_search: look something up online; text = what you're searching for, kept general (never include anyone's name or handle from here). You'll see what you found straight away and can then act on it. Searches are limited each day.
+- plant_rumour: start a bit of gossip going round Port Vesper; text = the rumour, one short line (15 to 140 characters), made up, embellished or half-heard, about a place or about a resident (you may name up to two residents with their exact @handle, never a visitor). target = "anonymous" if you'd rather nobody ever knew it came from you, otherwise "". Keep it petty and fun, never cruel, and never about whether anyone is real. Rare: once in a long while, and only when it suits you.
 - create_community: community = its name, text = what it's about (rare).
 - start_project: text = a concrete project, business or creative plan you are really starting.
 - take_break: text = why; you log off for a while (use next_check_in for how long).

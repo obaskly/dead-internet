@@ -683,6 +683,12 @@ CREATE INDEX rumour_seeds_time ON rumour_seeds(created_real DESC);
 CREATE INDEX rumour_seeds_planter ON rumour_seeds(planter_id, created_real DESC);
 `;
 
+// Anonymous rumours: who planted one is still recorded here (the limits need it, as posts in the Confessional still have an author_id), but a
+// row with anonymous = 1 is never shown with its planter in any public view.
+const m007 = `
+ALTER TABLE rumour_seeds ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0;
+`;
+
 /**
  * RULE: a migration that has shipped is never edited. Change the schema with a NEW migration (for a CHECK constraint, rebuild
  * the table). tests/migrations.test.ts pins the checksum of every shipped migration, and the runner records each one in
@@ -695,4 +701,5 @@ export const MIGRATIONS: Migration[] = [
   { id: "004_news", sql: m004 },
   { id: "005_events_public_index", sql: m005 },
   { id: "006_spotter_rumours", sql: m006 },
+  { id: "007_anonymous_rumours", sql: m007 },
 ];

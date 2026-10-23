@@ -224,9 +224,15 @@ describe("the monthly report", () => {
     const anon = createPost(db, { authorId: idOf(db, "bea_okoye"), text: "an anonymous rumour about a dog", communityId: conf, claimRole: "rumor", source: "seed", quiet: true, simTime: T });
     for (let i = 0; i < 6; i++) createPost(db, { authorId: idOf(db, "minacho"), text: `anonymous echo ${i}`, claimId: anon.claimId!, claimRole: "rumor", parentId: anon.postId, source: "seed", quiet: true, simTime: T + (i + 1) * MIN });
     const r = report();
-    expect(r.rumour).toMatchObject({ id: org.claimId, spread: 4, planted: false });
+    expect(r.rumour).toMatchObject({ id: org.claimId, spread: 3, planted: false }); // the post it started from is not a retelling of itself
     expect(JSON.stringify(r)).not.toMatch(/anonymous echo|anonymous rumour/);
     expect(r.mostRepliedPost?.text ?? "").not.toMatch(/anonymous/);
+  });
+
+  it("does not make a 'rumour of the month' out of a claim nobody repeated", () => {
+    createPost(db, { authorId: idOf(db, "wren_wonders"), text: "case file 9: the lamp on the pier flickers in threes", claimRole: "rumor", source: "seed", quiet: true, simTime: T });
+    createPost(db, { authorId: idOf(db, "bea_okoye"), text: "I have decided the ferry is haunted", claimRole: "asserts", source: "seed", quiet: true, simTime: T + 1000 });
+    expect(report().rumour).toBeNull();
   });
 
   it("reads the same month from the cache within a minute, and afresh when asked", () => {

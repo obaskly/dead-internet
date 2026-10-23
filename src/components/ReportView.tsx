@@ -6,6 +6,7 @@ import { Avatar } from "./Avatar";
 import { ShareButton } from "./Share";
 import { STATUS_TONE } from "./ui";
 import { formatSimDate } from "@/lib/time";
+import { claimHeadline } from "@/lib/claims";
 
 const hourLabel = (h: number) => `${String(h).padStart(2, "0")}:00 UTC`;
 
@@ -115,8 +116,8 @@ export function ReportView({ report: r }: { report: Report }) {
             <Card kicker="rumour of the month" title="The one everyone heard">
               {r.rumour ? (
                 <div>
-                  <p className="text-[16px]">“{r.rumour.text}”</p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2"><span className={`chip ${STATUS_TONE[r.rumour.status] ?? "chip"}`}>{r.rumour.status}</span>{r.rumour.planted ? <span className="chip chip-amber">planted by a visitor</span> : null}<span className="label">{r.rumour.heard} heard it · {r.rumour.spread} retellings</span></div>
+                  <p className="text-[16px]">“{claimHeadline(r.rumour.text, 170).head}”</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2"><span className={`chip ${STATUS_TONE[r.rumour.status] ?? "chip"}`}>{r.rumour.status}</span>{r.rumour.plantedBy ? <span className="chip chip-amber">{r.rumour.plantedBy === "anonymous" ? "planted anonymously" : r.rumour.plantedBy === "visitor" ? "planted by a visitor" : "started by a resident"}</span> : null}<span className="label">{r.rumour.heard} heard it · {r.rumour.spread} retellings</span></div>
                   <Link href={`/rumours/${r.rumour.id}`} className="inline-block mt-3 text-ice text-[13px] hover:underline">watch it spread →</Link>
                 </div>
               ) : <Quiet>No rumour made it past a couple of people.</Quiet>}
