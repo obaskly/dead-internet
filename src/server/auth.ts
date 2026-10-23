@@ -1,6 +1,7 @@
-import fs from "node:fs";
 import path from "node:path";
-import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { ADMIN_COOKIE, isAdminCookie, issueAdminCookie, readOrCreate } from "./operatorCookie";
+export { ADMIN_COOKIE, isAdminCookie, issueAdminCookie };
 import type { DB } from "./db";
 import { tx } from "./db";
 import { PATHS, STATIC } from "./config";
@@ -14,7 +15,6 @@ import { recordEvent } from "./world/events";
 import { joinCommunity } from "./world/social";
 
 export const SESSION_COOKIE = "di_session";
-export const ADMIN_COOKIE = "di_admin";
 
 export interface Viewer {
   userId: string;
@@ -134,47 +134,14 @@ export function viewerFromCookieHeader(db: DB, header: string | null | undefined
 // Admin: a single bearer-style token, from ADMIN_TOKEN or auto-generated into data/admin_token.
 // ---------------------------------------------------------------------------------------------
 
-function readOrCreate(file: string, make: () => string): string {
-  try {
-    return fs.readFileSync(file, "utf8").trim();
-  } catch {
-    /* create below */
-  }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const value = make();
-  try {
-    fs.writeFileSync(file, value, { flag: "wx", mode: 0o600 });
-    return value;
-  } catch {
-    return fs.readFileSync(file, "utf8").trim(); // lost the race; use the winner's
-  }
-}
-
 export function adminToken(): string {
   return process.env.ADMIN_TOKEN?.trim() || readOrCreate(path.join(PATHS.dataDir, "admin_token"), () => randomBytes(24).toString("base64url"));
-}
-function sessionSecret(): string {
-  return process.env.SESSION_SECRET?.trim() || readOrCreate(path.join(PATHS.dataDir, "session_secret"), () => randomBytes(32).toString("base64url"));
 }
 
 export function checkAdminToken(input: string): boolean {
   const a = Buffer.from(sha256(input ?? ""));
   const b = Buffer.from(sha256(adminToken()));
   return timingSafeEqual(a, b);
-}
-export function issueAdminCookie(): string {
-  const exp = Date.now() + 12 * 3_600_000;
-  const sig = createHmac("sha256", sessionSecret()).update(`admin.${exp}`).digest("hex");
-  return `${exp}.${sig}`;
-}
-export function isAdminCookie(value: string | undefined): boolean {
-  if (!value) return false;
-  const [exp, sig] = value.split(".");
-  if (!exp || !sig || Number(exp) < Date.now()) return false;
-  const expected = createHmac("sha256", sessionSecret()).update(`admin.${exp}`).digest("hex");
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 export function isAdminRequest(cookieHeader: string | null | undefined): boolean {
   return isAdminCookie(parseCookies(cookieHeader)[ADMIN_COOKIE]);

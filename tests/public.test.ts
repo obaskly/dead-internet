@@ -126,13 +126,19 @@ describe("the code a visitor's browser receives", () => {
     expect(read("src/app/api/status/route.ts")).not.toMatch(/\bgetStatus\b/);
   });
 
-  it("a stranger who opens /control gets only the login form's code, not the operator panel's", () => {
+  it("a stranger who opens /control gets only the login form's code, and /control/panel is guarded before any page renders", () => {
     const login = read("src/components/OperatorLogin.tsx");
     expect(login).not.toMatch(/ControlPanel|AdminPanels|\/api\/admin\/overview/);
     const page = read("src/app/control/page.tsx");
     expect(page).toMatch(/from "@\/components\/OperatorLogin"/);
-    expect(page).toMatch(/ok \? <ControlPanel \/> : <OperatorLogin \/>/); // the panel is only rendered for the operator
+    expect(page).not.toMatch(/ControlPanel|AdminPanels/); // the page strangers get never references the panel
+    expect(read("src/app/control/panel/page.tsx")).toMatch(/from "@\/components\/ControlPanel"/);
     expect(read("src/components/ControlPanel.tsx")).not.toMatch(/export function OperatorLogin/);
+    const proxy = read("src/proxy.ts");
+    expect(proxy).toMatch(/matcher: \["\/control", "\/control\/panel"\]/);
+    expect(proxy).toMatch(/NextResponse\.rewrite/); // a rewrite, not a redirect: nothing depends on the host name
+    expect(proxy).not.toMatch(/NextResponse\.redirect\(|["']Location["']/); // (the comment explains why; the code must not do it)
+    expect(proxy).not.toMatch(/ControlPanel|AdminPanels|@\/server\/db|@\/server\/auth"/); // light: no database layer in the proxy
   });
 
   it("scans something (guards against silently checking nothing)", () => {
