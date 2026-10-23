@@ -1,16 +1,31 @@
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+/** Replace unpaired UTF-16 surrogates (which are not valid JSON/UTF-8 for the API) with U+FFFD. */
+export function wellFormed(s: string): string {
+  return s.replace(LONE_SURROGATE, "\ufffd");
+}
+
+/** `s.slice(0, n)` that never leaves half of an emoji (a lone high surrogate) at the cut. */
+export function safeSlice(s: string, n: number): string {
+  let t = s.slice(0, Math.max(0, n));
+  const last = t.charCodeAt(t.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) t = t.slice(0, -1);
+  return t;
+}
+
 /** Strip control characters / zero-width tricks, collapse whitespace, clamp length. Agent output is untrusted. */
 export function cleanText(input: unknown, max = 600): string {
   if (typeof input !== "string") return "";
   // eslint-disable-next-line no-control-regex
-  let s = input.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, "");
+  let s = input.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g, "").replace(LONE_SURROGATE, "");
   s = s.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  if (s.length > max) s = s.slice(0, max - 1).trimEnd() + "…";
+  if (s.length > max) s = safeSlice(s, max - 1).trimEnd() + "…";
   return s;
 }
 
 export function oneLine(s: string, max = 200): string {
-  const t = s.replace(/\s+/g, " ").trim();
-  return t.length > max ? t.slice(0, max - 1).trimEnd() + "…" : t;
+  const t = wellFormed(s).replace(/\s+/g, " ").trim();
+  return t.length > max ? safeSlice(t, max - 1).trimEnd() + "…" : t;
 }
 
 export function normalizeForDedupe(s: string): string {

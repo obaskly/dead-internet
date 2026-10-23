@@ -1,10 +1,38 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AiUnavailableError, estimateCost } from "@/server/llm/gateway";
-import { LlmError, ZERO_USAGE } from "@/server/llm/provider";
+import { LlmError, ZERO_USAGE, buildRequestBody } from "@/server/llm/provider";
+import { cleanText, oneLine, safeSlice, wellFormed } from "@/server/util/text";
 import { getSettings } from "@/server/settings";
 import { ScriptedProvider, count, fakeKey, makeGateway, memDb, ok, setting } from "./helpers";
 
 const req = (kind = "agent_turn") => ({ input: { system: [{ text: "s" }], user: "u" }, meta: { kind } });
+
+const LONE = /\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f][0-9a-f]{2})|(?<!\\ud[89ab][0-9a-f]{2})\\ud[c-f][0-9a-f]{2}/i; // an unpaired surrogate escape in serialised JSON
+
+describe("text that is safe to send to the API", () => {
+  const emoji = "Great news 🏡 about the 👩🏽‍💻 harbour 🌊🌊";
+  it("truncation never leaves half an emoji, at any cut position", () => {
+    for (let n = 0; n <= emoji.length + 2; n++) {
+      for (const out of [safeSlice(emoji, n), oneLine(emoji, n + 1), cleanText(emoji, n + 1)]) {
+        expect(JSON.stringify({ t: out }), `cut ${n}`).not.toMatch(LONE);
+        expect(out).toBe(wellFormed(out));
+      }
+    }
+    expect(oneLine("🏡".repeat(100), 51).length).toBeLessThanOrEqual(51);
+  });
+  it("incoming text with unpaired surrogates is cleaned instead of stored", () => {
+    expect(cleanText("ok \ud83c broken \udf0a end", 100)).toBe("ok  broken  end");
+    expect(wellFormed("a\ud83cb")).toBe("a\ufffdb");
+    expect(wellFormed("fine 🏡")).toBe("fine 🏡");
+  });
+  it("the request body sent to the provider is always valid JSON for the API, even if a prompt carries a lone surrogate", () => {
+    const cut = "Great news 🏡 today".slice(0, 12); // the real-world failure: an emoji sliced in half
+    const body = buildRequestBody({ model: "claude-haiku-5-5", effort: "low", thinking: "adaptive", maxTokens: 100, system: [{ text: `rules ${cut}`, cache: true }, { text: "persona \udc00" }], user: `feed: ${cut} and \ud83d` });
+    expect(JSON.stringify(body)).not.toMatch(LONE);
+    expect(JSON.parse(JSON.stringify(body)).messages[0].content).toContain("\ufffd");
+    expect(body.messages).toHaveLength(1);
+  });
+});
 
 describe("LLM gateway", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] }));

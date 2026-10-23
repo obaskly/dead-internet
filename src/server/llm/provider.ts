@@ -1,3 +1,4 @@
+import { wellFormed } from "../util/text";
 import Anthropic from "@anthropic-ai/sdk";
 import { redact } from "../util/redact";
 import type { Effort, ThinkingMode } from "../config";
@@ -85,6 +86,31 @@ function parseRetryAfter(headers: unknown): number | undefined {
 
 type Block = { type: string; [k: string]: any };
 
+/**
+ * The exact request body for one call. Every string goes through `wellFormed` first: a lone UTF-16 surrogate (for
+ * example an emoji cut in half by a truncation) serialises to an invalid JSON escape that the API rejects with a 400.
+ */
+export function buildRequestBody(input: LlmCallInput): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: input.model,
+    max_tokens: input.maxTokens,
+    system: input.system.map((s) => ({
+      type: "text",
+      text: wellFormed(s.text),
+      ...(s.cache ? { cache_control: { type: "ephemeral" } } : {}),
+    })),
+    output_config: {
+      effort: input.effort,
+      ...(input.schema ? { format: { type: "json_schema", schema: input.schema } } : {}),
+    },
+    messages: [{ role: "user", content: wellFormed(input.user) }],
+    // NOTE: temperature / top_p / top_k are intentionally omitted (not accepted by Haiku 5.5).
+  };
+  if (input.tools?.length) body.tools = input.tools;
+  if (input.thinking === "disabled") body.thinking = { type: "disabled" };
+  return body;
+}
+
 export class AnthropicProvider implements LlmProvider {
   name = "anthropic";
   private clients = new Map<string, Anthropic>();
@@ -102,22 +128,7 @@ export class AnthropicProvider implements LlmProvider {
   }
 
   async complete(input: LlmCallInput, ctx: LlmCallContext): Promise<LlmCallOutput> {
-    const body: Record<string, unknown> = {
-      model: input.model,
-      max_tokens: input.maxTokens,
-      system: input.system.map((s) => ({
-        type: "text",
-        text: s.text,
-        ...(s.cache ? { cache_control: { type: "ephemeral" } } : {}),
-      })),
-      output_config: {
-        effort: input.effort,
-        ...(input.schema ? { format: { type: "json_schema", schema: input.schema } } : {}),
-      },
-      // NOTE: temperature / top_p / top_k are intentionally omitted (not accepted by Haiku 5.5).
-    };
-    if (input.tools?.length) body.tools = input.tools;
-    if (input.thinking === "disabled") body.thinking = { type: "disabled" };
+    const { messages: firstMessages, ...body } = buildRequestBody(input);
 
     const usage: LlmUsage = { ...ZERO_USAGE };
     const sources = new Map<string, string>();
@@ -127,7 +138,7 @@ export class AnthropicProvider implements LlmProvider {
     let requestId: string | undefined;
     let servedModel: string | undefined;
     let rateLimit: LlmCallOutput["rateLimit"];
-    let messages: unknown[] = [{ role: "user", content: input.user }];
+    let messages: unknown[] = firstMessages as unknown[];
 
     try {
       // Server tools can pause a long turn (`pause_turn`); continue by echoing the assistant content back (max 3 rounds).
