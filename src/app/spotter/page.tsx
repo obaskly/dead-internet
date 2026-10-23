@@ -10,10 +10,11 @@ import { SpotterTest } from "@/components/SpotterTest";
 import { Empty, SectionTitle } from "@/components/ui";
 import { simAgo } from "@/lib/time";
 import { firstName } from "@/lib/names";
+import { SITE_NAME } from "@/lib/site";
 
 export async function generateMetadata() {
   const r = spotterReceipt(getSpotterList(getDb()));
-  return { title: "The bot list", description: r.description, openGraph: { title: r.title, description: r.description }, twitter: { card: "summary_large_image" as const, title: r.title, description: r.description } };
+  return { title: "The bot list", description: r.description, openGraph: { siteName: SITE_NAME, title: r.title, description: r.description }, twitter: { card: "summary_large_image" as const, title: r.title, description: r.description } };
 }
 
 function Row({ e, now, who }: { e: SpotterEntry; now: number; who: string }) {

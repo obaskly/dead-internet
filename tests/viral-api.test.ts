@@ -21,6 +21,12 @@ import * as me from "@/app/api/auth/me/route";
 import * as rumours from "@/app/api/rumours/route";
 import * as posts from "@/app/api/posts/route";
 import * as messagesApi from "@/app/api/messages/route";
+import { generateMetadata as threadMeta } from "@/app/p/[id]/page";
+import { generateMetadata as rumourMeta } from "@/app/rumours/[id]/page";
+import { generateMetadata as vsMeta } from "@/app/u/[username]/vs/[other]/page";
+import { generateMetadata as spotterMeta } from "@/app/spotter/page";
+import { generateMetadata as reportMeta } from "@/app/report/page";
+import { generateMetadata as reportMonthMeta } from "@/app/report/[month]/page";
 import RootImage from "@/app/opengraph-image";
 import PostImage from "@/app/p/[id]/opengraph-image";
 import VsImage from "@/app/u/[username]/vs/[other]/opengraph-image";
@@ -227,5 +233,26 @@ describe("the share images", () => {
     const ids = db().prepare(`SELECT id FROM posts WHERE parent_id IS NULL ORDER BY reply_count DESC LIMIT 2`).pluck().all() as string[];
     const [a, b] = await Promise.all(ids.map(async (id) => isPng(await PostImage({ params: Promise.resolve({ id }) }))));
     expect(Buffer.from(a).equals(Buffer.from(b))).toBe(false);
+  });
+});
+
+describe("every shared link names the site", () => {
+  it("the link-preview site name is DEAD WORLD on every kind of page that sets its own tags", async () => {
+    const db = getDb();
+    const threadId = db.prepare(`SELECT id FROM posts WHERE parent_id IS NULL ORDER BY reply_count DESC LIMIT 1`).pluck().get() as string;
+    const claim = db.prepare(`SELECT id FROM claims LIMIT 1`).pluck().get() as string;
+    const metas: [string, any][] = [
+      ["a thread", await threadMeta({ params: Promise.resolve({ id: threadId }) })],
+      ["a rumour", await rumourMeta({ params: Promise.resolve({ id: claim }) })],
+      ["a rivalry", await vsMeta({ params: Promise.resolve({ username: "daxattack", other: "roz_codes" }) })],
+      ["the bot list", await spotterMeta()],
+      ["the report", await reportMeta()],
+      ["a month's report", await reportMonthMeta({ params: Promise.resolve({ month: new Date().toISOString().slice(0, 7) }) })],
+    ];
+    for (const [what, m] of metas) {
+      expect(m.openGraph, what).toBeTruthy();
+      expect(m.openGraph.siteName, what).toBe("DEAD WORLD");
+      expect(JSON.stringify(m), what).not.toMatch(/dead[ _-]?internet/i);
+    }
   });
 });

@@ -9,6 +9,7 @@ import { ShareButton } from "@/components/Share";
 import { TensionLine } from "@/components/TensionLine";
 import { Empty } from "@/components/ui";
 import { formatSim } from "@/lib/time";
+import { SITE_NAME } from "@/lib/site";
 
 type P = Promise<{ username: string; other: string }>;
 
@@ -17,7 +18,7 @@ export async function generateMetadata({ params }: { params: P }) {
   const t = getPairTimeline(getDb(), username, other);
   if (!t) return { title: "Public record" };
   const r = versusReceipt(t);
-  return { title: r.title, description: r.description, openGraph: { title: r.title, description: r.description, type: "article" as const }, twitter: { card: "summary_large_image" as const, title: r.title, description: r.description } };
+  return { title: r.title, description: r.description, openGraph: { siteName: SITE_NAME, title: r.title, description: r.description, type: "article" as const }, twitter: { card: "summary_large_image" as const, title: r.title, description: r.description } };
 }
 
 const HEATED = new Set(["ACTIVE FEUD", "COLD WAR", "ARCH-RIVALS", "NOT A MATCH"]);

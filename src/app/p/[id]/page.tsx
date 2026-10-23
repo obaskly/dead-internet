@@ -8,12 +8,13 @@ import { ShareButton } from "@/components/Share";
 import { PostCard } from "@/components/PostCard";
 import { Composer } from "@/components/Composer";
 import { AutoRefresh } from "@/components/AutoRefresh";
+import { SITE_NAME } from "@/lib/site";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const r = threadReceipt(getDb(), id); // the drama headline: anonymous posts stay anonymous in link previews too
   if (!r) return { title: "Conversation" };
-  return { title: r.title, description: r.description, openGraph: { title: r.title, description: r.description, type: "article" as const }, twitter: { card: "summary_large_image" as const, title: r.title, description: r.description } };
+  return { title: r.title, description: r.description, openGraph: { siteName: SITE_NAME, title: r.title, description: r.description, type: "article" as const }, twitter: { card: "summary_large_image" as const, title: r.title, description: r.description } };
 }
 export default async function Thread({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

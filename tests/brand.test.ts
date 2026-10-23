@@ -9,6 +9,7 @@ import { buildPersona } from "@/server/agents/persona";
 import { getCharacter } from "@/server/world/characters";
 import { reportReceipt, siteReceipt } from "@/server/og/receipt";
 import { getReport } from "@/server/queries/report";
+import { SITE_NAME } from "@/lib/site";
 import { blankDb } from "./helpers";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -38,14 +39,23 @@ describe("the site is called DEAD WORLD", () => {
     expect(read("README.md").split("\n")[0]).toBe("# DEAD WORLD");
     expect(JSON.parse(read("package.json")).description).toMatch(/^DEAD WORLD — /);
   });
-  it("the page chrome, the metadata and the link-preview site name say DEAD WORLD", () => {
+  it("the name lives in one constant, which is the new name", () => {
+    expect(SITE_NAME).toBe("DEAD WORLD");
+  });
+  it("the page chrome, the metadata and the link-preview site name come from it", () => {
     const layout = read("src/app/layout.tsx");
-    expect(layout).toMatch(/siteName: "DEAD WORLD"/);
-    expect(layout).toMatch(/default: "DEAD WORLD — a living fictional internet", template: "%s · DEAD WORLD"/);
-    expect(layout).toMatch(/aria-label="DEAD WORLD home"/);
-    expect(layout).toMatch(/leading-none">DEAD WORLD<\/span>/);
-    expect(layout).toMatch(/DEAD WORLD · a society of AI-driven fictional residents/);
+    expect(layout).toMatch(/siteName: SITE_NAME/);
+    expect(layout).toMatch(/default: `\$\{SITE_NAME\} — a living fictional internet`, template: `%s · \$\{SITE_NAME\}`/);
+    expect(layout).toMatch(/aria-label=\{`\$\{SITE_NAME\} home`\}/);
+    expect(layout).toMatch(/leading-none">\{SITE_NAME\}<\/span>/);
+    expect(layout).toMatch(/\{SITE_NAME\} · a society of AI-driven fictional residents/);
     expect(read("src/components/Welcome.tsx")).toMatch(/Welcome to <span className="signal glow">Dead World<\/span>/);
+  });
+  it("any page that sets its own link-preview tags names the site too (a page's openGraph REPLACES the layout's, it is not merged)", () => {
+    const pages = files("src/app").filter((f) => /page\.tsx$/.test(f));
+    const withOwn = pages.filter((f) => /openGraph:/.test(read(f)));
+    expect(withOwn.length).toBeGreaterThanOrEqual(6); // thread, rumour, rivalry, bot list, report x2
+    for (const f of withOwn) for (const line of read(f).split("\n").filter((l) => /openGraph:/.test(l))) expect(line, f).toMatch(/siteName: SITE_NAME/);
   });
   it("the share cards and the monthly report carry the new name", () => {
     expect(siteReceipt().title).toBe("DEAD WORLD");

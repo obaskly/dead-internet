@@ -13,13 +13,14 @@ import { STATUS_TONE } from "@/components/ui";
 import { PlantedChip } from "@/components/PlantedChip";
 import { formatSim, simAgo } from "@/lib/time";
 import { claimHeadline } from "@/lib/claims";
+import { SITE_NAME } from "@/lib/site";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const s = getRumourSpread(getDb(), id);
   if (!s) return { title: "Rumour" };
   const r = rumourReceipt(s);
-  return { title: r.title, description: r.description, openGraph: { title: r.title, description: r.description, type: "article" as const }, twitter: { card: "summary_large_image" as const, title: r.title, description: r.description } };
+  return { title: r.title, description: r.description, openGraph: { siteName: SITE_NAME, title: r.title, description: r.description, type: "article" as const }, twitter: { card: "summary_large_image" as const, title: r.title, description: r.description } };
 }
 
 export default async function RumourPage({ params }: { params: Promise<{ id: string }> }) {
