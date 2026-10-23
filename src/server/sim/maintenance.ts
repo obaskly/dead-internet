@@ -120,6 +120,14 @@ export function pruneUsage(db: DB, nowReal: number): number {
   return db.prepare(`DELETE FROM api_usage WHERE created_real < ?`).run(nowReal - 90 * 86_400_000).changes;
 }
 
+let lastSessionPrune = 0;
+/** Expired sign-in sessions are dead rows (every lookup already requires `expires_real > now`): drop them hourly so the table doesn't grow forever. Memories are untouched. */
+export function pruneSessions(db: DB, nowReal: number): number {
+  if (nowReal - lastSessionPrune < 3_600_000) return 0;
+  lastSessionPrune = nowReal;
+  return db.prepare(`DELETE FROM sessions WHERE expires_real < ?`).run(nowReal).changes;
+}
+
 export function consolidateSome(db: DB, nowSim: number, batch = 3): number {
   const ids = (db.prepare(`SELECT id FROM characters WHERE kind='ai' ORDER BY seq`).all() as { id: string }[]).map((r) => r.id);
   if (!ids.length) return 0;
@@ -146,6 +154,7 @@ export function runMaintenance(db: DB, nowSim: number, nowReal: number, which: "
     out.chronicles = queueChronicles(db, nowSim, nowReal);
     out.consolidated = consolidateSome(db, nowSim);
     out.pruned = pruneUsage(db, nowReal);
+    out.sessionsPruned = pruneSessions(db, nowReal);
     const r = rebalanceActiveSet(db, nowReal);
     out.parked = r.parked;
     out.woken = r.woken;

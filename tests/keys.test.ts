@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { KeyManager, fingerprint, loadKeys, parseKeyText } from "@/server/llm/keys";
+import { KeyManager, fingerprint, keyFilePermissionProblem, loadKeys, parseKeyText } from "@/server/llm/keys";
 import { redact, registerSecret, resetRegisteredSecretsForTests } from "@/server/util/redact";
 import { fakeKey, loadedKeys, tmpDir } from "./helpers";
 
@@ -49,6 +49,27 @@ describe("API key file parsing", () => {
     const f = fingerprint(fakeKey(1));
     expect(f).toHaveLength(8);
     expect(fakeKey(1)).not.toContain(f);
+  });
+});
+
+describe("key file permissions", () => {
+  const fileWithMode = (mode: number) => {
+    const file = path.join(tmpDir(), "api_keys.txt");
+    fs.writeFileSync(file, fakeKey(1));
+    fs.chmodSync(file, mode); // explicit, so the result doesn't depend on the umask
+    return file;
+  };
+  it.skipIf(process.platform === "win32")("warns when other users can read the file, and says how to fix it", () => {
+    for (const mode of [0o644, 0o664, 0o640, 0o604]) expect(keyFilePermissionProblem(fileWithMode(mode)), mode.toString(8)).toMatch(/readable by other users.*chmod 600 api_keys\.txt/);
+    expect(keyFilePermissionProblem(fileWithMode(0o664))).toContain("664");
+  });
+  it.skipIf(process.platform === "win32")("is quiet for an owner-only file, and for a missing file (hosted setups use env vars)", () => {
+    expect(keyFilePermissionProblem(fileWithMode(0o600))).toBeNull();
+    expect(keyFilePermissionProblem(fileWithMode(0o400))).toBeNull();
+    expect(keyFilePermissionProblem("/nonexistent/api_keys.txt")).toBeNull();
+  });
+  it.skipIf(process.platform === "win32")("never includes key material in the warning", () => {
+    expect(keyFilePermissionProblem(fileWithMode(0o644))).not.toContain(fakeKey(1));
   });
 });
 

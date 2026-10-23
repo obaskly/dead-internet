@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DB } from "@/server/db";
-import { registerUser } from "@/server/auth";
+import { registerUser, viewerFromToken } from "@/server/auth";
 import { Engine } from "@/server/sim/engine";
 import { reconcileOnStart } from "@/server/sim/reconcile";
 import {
   activateCharacter, claimJobs, completeJob, enqueueJob, failJob, parkQuietest, planNextTurnSim, queueStats, rebalanceActiveSet, releaseLeasedBy, renewLeases,
   scheduleMissingTurns, scheduleNextTurn, staggerOverdue,
 } from "@/server/sim/scheduler";
-import { runMaintenance, wakeFromHiatus } from "@/server/sim/maintenance";
+import { pruneSessions, runMaintenance, wakeFromHiatus } from "@/server/sim/maintenance";
 import { setFlag } from "@/server/settings";
 import { getCharacter } from "@/server/world/characters";
 import { sendMessage } from "@/server/world/social";
@@ -296,6 +296,22 @@ describe("pausing, resuming and downtime", () => {
     expect(wakeFromHiatus(db, simNow(db), Date.now())).toBe(0);
     expect(wakeFromHiatus(db, simNow(db) + 2 * HOUR, Date.now())).toBe(1);
     expect(wakeFromHiatus(db, simNow(db) + 2 * HOUR, Date.now())).toBe(0);
+  });
+  it("expired sign-in sessions are pruned (at most hourly); live ones and everything else stay", () => {
+    const db = fresh();
+    const { token } = registerUser(db, { username: "prune_me", password: "longenoughpassword" });
+    const uid = (db.prepare(`SELECT id FROM users WHERE username = 'prune_me'`).get() as { id: string }).id;
+    const now = Date.now() + 10 * 365 * 86_400_000; // far in the future, so it is the first prune this process has done
+    db.prepare(`INSERT INTO sessions (token_hash, user_id, created_real, expires_real) VALUES ('old1',?,1,?),('old2',?,1,?)`).run(uid, now - 5, uid, now - 1);
+    db.prepare(`UPDATE sessions SET expires_real = ? WHERE token_hash <> 'old1' AND token_hash <> 'old2'`).run(now + 86_400_000); // the real session is still valid
+    const people = count(db, `SELECT COUNT(*) AS n FROM characters`);
+    expect(pruneSessions(db, now)).toBe(2);
+    expect(count(db, `SELECT COUNT(*) AS n FROM sessions`)).toBe(1);
+    expect(count(db, `SELECT COUNT(*) AS n FROM characters`)).toBe(people);
+    expect(viewerFromToken(db, token)?.username).toBe("prune_me"); // the live session still signs them in
+    db.prepare(`INSERT INTO sessions (token_hash, user_id, created_real, expires_real) VALUES ('old3',?,1,?)`).run(uid, now - 1);
+    expect(pruneSessions(db, now + 60_000)).toBe(0); // ran a minute ago
+    expect(pruneSessions(db, now + 3_700_000)).toBe(1);
   });
   it("maintenance passes run on the seeded world without throwing and never remove memories", () => {
     const db = fresh();

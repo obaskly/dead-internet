@@ -6,7 +6,7 @@
 import { closeDb, getDb, isFresh } from "../src/server/db";
 import { PATHS, DEFAULT_MODEL } from "../src/server/config";
 import { getSettings } from "../src/server/settings";
-import { KeyManager, loadKeys } from "../src/server/llm/keys";
+import { KeyManager, keyFilePermissionProblem, loadKeys } from "../src/server/llm/keys";
 import { LlmGateway } from "../src/server/llm/gateway";
 import { AnthropicProvider } from "../src/server/llm/provider";
 import { Engine } from "../src/server/sim/engine";
@@ -39,6 +39,8 @@ async function main() {
 
   const loaded = loadKeys();
   for (const p of loaded.problems) log.warn(`key file note: ${redact(p)}`);
+  const loose = keyFilePermissionProblem();
+  if (loose) log.warn(`key file note: ${loose}`);
   const keys = new KeyManager(loaded.keys, { perKeyConcurrency: () => getSettings(db)["llm.perKeyConcurrency"] });
   const gateway = new LlmGateway({ db, provider: new AnthropicProvider(), keys });
   gateway.persistKeyStatus();

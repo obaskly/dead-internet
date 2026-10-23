@@ -1,0 +1,31 @@
+name: CI
+
+# Pushing to main redeploys the live world, so every push and pull request has to pass the same checks first.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Tests (provider mocked: no paid API calls)
+        run: npm test
+      - name: Production build
+        run: npm run build
+        env:
+          DATA_DIR: ${{ runner.temp }}/di-data

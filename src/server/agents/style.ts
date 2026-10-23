@@ -124,6 +124,21 @@ export function dayImpulse(c: Pick<Character, "occupation" | "interests" | "hobb
   return r.next() < 0.55 ? nextMicroEvent(r) : pick(personal, r);
 }
 
+/**
+ * A concrete reason to look something up online. A flat "you can search if you need to" at the bottom of the prompt was
+ * never acted on (0 lookups in thousands of turns): a low-effort model needs a specific, in-character hook. Used rarely
+ * and only while the lookup allowance lasts, so it stays cheap.
+ */
+export function searchImpulse(c: Pick<Character, "occupation" | "interests" | "hobbies">, headlines: { title: string }[], r: Rand): string {
+  const how = `To do it, set action web_search with text = a short, plain search query (general: never anyone's name or handle from here). You'll see what you find straight away and can then post, reply or just carry on.`;
+  if (headlines.length) {
+    return `A HEADLINE MADE YOU CURIOUS: “${headlines[0].title.slice(0, 160)}”. You'd like the actual facts before you react to it, and looking it up online is the natural move (query = the story in a few words). ${how}`;
+  }
+  const topics = [...c.interests, ...c.hobbies];
+  const topic = topics.length ? pick(topics, r) : c.occupation;
+  return `SOMETHING YOU'D LIKE TO CHECK: there's a specific thing about ${topic} you've been wondering about (a fact, a price, a how-to, a result) and you could look it up online right now. ${how}`;
+}
+
 /** The reminder a wild resident gets every turn: what they're known for, and one concrete way to show it right now. */
 export function wildReminder(wild: { behaviours: string[] } | undefined, r: Rand): string {
   if (!wild?.behaviours.length) return "";

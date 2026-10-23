@@ -10,14 +10,14 @@ import { buildContext } from "@/server/agents/context";
 import { executeDecision } from "@/server/agents/execute";
 import { parseDecision } from "@/server/agents/schema";
 import { integrityViolation, injectionHint, looksLikeInjection } from "@/server/agents/integrity";
-import { sanitizeSearchQuery, searchAllowance } from "@/server/agents/search";
+import { performSearch, sanitizeSearchQuery, searchAllowance } from "@/server/agents/search";
 import { SHARED_RULES, buildPersona } from "@/server/agents/persona";
 import { claimJobs, enqueueJob, type Job } from "@/server/sim/scheduler";
 import { getCharacter } from "@/server/world/characters";
 import { getRel } from "@/server/world/relationships";
 import { sendMessage } from "@/server/world/social";
 import { simNow } from "@/server/clock";
-import { getFlag } from "@/server/settings";
+import { getFlag, getSettings } from "@/server/settings";
 import { LlmError, ZERO_USAGE } from "@/server/llm/provider";
 import { ScriptedProvider, count, dec, idOf, makeGateway, ok, seededDb, setting, type Handler } from "./helpers";
 
@@ -250,7 +250,7 @@ describe("web search", () => {
     await runAgentTurn(deps, dueTurn(db, "cap_isaksen"));
     expect(provider.calls).toHaveLength(3);
     const search = provider.calls[1].input;
-    expect(search.tools?.[0]).toMatchObject({ type: "web_search_20250305", name: "web_search", max_uses: 2 });
+    expect(search.tools?.[0]).toMatchObject({ type: "web_search_20250305", name: "web_search", max_uses: 1 }); // one billed search per lookup by default
     expect(search.model).toBe("claude-haiku-5-5");
     expect(search.effort).toBe("low");
     expect(search.schema).toBeUndefined(); // free-text summary, not the decision schema
@@ -266,6 +266,82 @@ describe("web search", () => {
     expect(u.cost_usd).toBeGreaterThanOrEqual(0.01); // search fee is counted in the budget
     const a = actions(db, "cap_isaksen")[0];
     expect(a.inner_thought).toMatch(/looked up/);
+  });
+  it("residents are given a concrete reason to look something up now and then (a bare 'you can search' line was never acted on)", () => {
+    const db = seededDb();
+    const who = idOf(db, "cap_isaksen");
+    const prompt = () => buildContext(db, who, { reason: "own rhythm", triggerEventId: null, priority: 20 })!.prompt;
+    setRng({ next: () => 0.3 });
+    setting(db, "search.nudgeChance", 1);
+    const nudged = prompt();
+    expect(nudged).toMatch(/SOMETHING YOU'D LIKE TO CHECK: there's a specific thing about .+ you could look it up online/);
+    expect(nudged).toMatch(/action web_search/);
+    expect(nudged).not.toMatch(/FROM YOUR OWN DAY/); // one suggestion at a time
+    expect(nudged).not.toSatisfy((t: string) => /simulat|experiment|fictional|language model|\bprompt\b|\bJSON\b|\bAI\b/i.test(t));
+    setting(db, "search.nudgeChance", 0);
+    expect(prompt()).not.toMatch(/web_search|look it up online|SOMETHING YOU'D LIKE TO CHECK/);
+    setRng({ next: () => 0.99 }); // an unlucky roll never nudges, even when the chance is high
+    setting(db, "search.nudgeChance", 0.5);
+    expect(prompt()).not.toMatch(/SOMETHING YOU'D LIKE TO CHECK/);
+  });
+  it("never nudges toward a lookup that would be refused (switched off, daily limit used)", () => {
+    const db = seededDb();
+    const who = idOf(db, "cap_isaksen");
+    const prompt = () => buildContext(db, who, { reason: "own rhythm", triggerEventId: null, priority: 20 })!.prompt;
+    setRng({ next: () => 0.3 });
+    setting(db, "search.nudgeChance", 1);
+    expect(prompt()).toMatch(/SOMETHING YOU'D LIKE TO CHECK/);
+    setting(db, "search.enabled", false);
+    expect(prompt()).not.toMatch(/SOMETHING YOU'D LIKE TO CHECK/);
+    setting(db, "search.enabled", true);
+    setting(db, "search.dailyLimit", 0);
+    expect(prompt()).not.toMatch(/SOMETHING YOU'D LIKE TO CHECK/);
+  });
+  it("paces lookups per real hour, so the day's allowance isn't gone in its first minutes", async () => {
+    const { db, deps } = setup(searchHandler);
+    setHour(db, 10);
+    setting(db, "search.perHour", 1);
+    setting(db, "search.perCharPerSimDay", 5);
+    await runAgentTurn(deps, dueTurn(db, "cap_isaksen"));
+    expect(searchAllowance(db, idOf(db, "roz_codes"), simNow(db))).toMatchObject({ available: false, reason: "enough lookups this hour" });
+    db.prepare(`UPDATE web_searches SET created_real = created_real - 3700000`).run(); // an hour later the pace opens up again
+    expect(searchAllowance(db, idOf(db, "roz_codes"), simNow(db)).available).toBe(true);
+  });
+  it("the limits hold when several residents look something up at the very same moment (lookups in flight count too)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { db, provider, deps } = setup(async (input) => {
+      if (!input.tools?.length) return ok(dec({ action: "do_nothing" }));
+      await gate; // every lookup is still running while the others ask
+      return ok("Per tide-times.example, high tide is at 14:12.", { usage: { ...ZERO_USAGE, inputTokens: 9000, webSearches: 1 }, sources: [{ title: "Tide times", url: "https://www.tide-times.example/bergen" }] });
+    });
+    setting(db, "search.dailyLimit", 2);
+    setting(db, "search.perHour", 10);
+    const run = ["cap_isaksen", "roz_codes", "dr_vogel", "rosa_bakery", "tunde_coach"].map((u, i) =>
+      performSearch(deps, { charId: idOf(db, u), jobId: `job_concurrent_${i}`, rawQuery: "what time is high tide", simTime: simNow(db), priority: 20 })
+    );
+    release();
+    const outcomes = await Promise.all(run);
+    expect(outcomes.map((o) => o.status).sort()).toEqual(["blocked", "blocked", "blocked", "ok", "ok"]);
+    expect(provider.calls.filter((c) => c.input.tools?.length)).toHaveLength(2); // only two were ever paid for
+    expect(count(db, `SELECT COUNT(*) AS n FROM web_searches`)).toBe(2);
+    // and the slots are released afterwards: nothing stays reserved
+    expect(searchAllowance(db, idOf(db, "daxattack"), simNow(db))).toMatchObject({ available: false, reason: "daily limit reached" }); // the two real lookups are what used it up
+    setting(db, "search.dailyLimit", 5);
+    expect(searchAllowance(db, idOf(db, "daxattack"), simNow(db)).available).toBe(true);
+  });
+  it("a lookup that fails still frees its slot", async () => {
+    const { db, deps } = setup((input) => (input.tools?.length ? new LlmError("server", "overloaded", 529) : ok(dec({ action: "do_nothing" }))));
+    setting(db, "search.dailyLimit", 1);
+    setting(db, "search.perHour", 5);
+    const out = await performSearch(deps, { charId: idOf(db, "cap_isaksen"), jobId: "job_fail_1", rawQuery: "weather in Oslo", simTime: simNow(db), priority: 20 });
+    expect(out.status).toBe("error");
+    expect(searchAllowance(db, idOf(db, "roz_codes"), simNow(db)).available).toBe(true); // a failure isn't a lookup, and nothing is left reserved
+  });
+  it("ships with a lookup allowance that fits a small daily budget: about 20 a day, 3 an hour, one billed search each", () => {
+    const s = getSettings(seededDb());
+    expect(s).toMatchObject({ "search.dailyLimit": 20, "search.perHour": 3, "search.maxUsesPerRequest": 1, "search.nudgeChance": 0.03 });
+    expect(s["search.dailyLimit"] * (s["search.costPerSearchUsd"] + 0.003)).toBeLessThan(s["budget.dailyUsd"] * 0.25); // under a quarter of the day's spend
   });
   it("the result is stored as the resident's own memory and nobody else's", async () => {
     const { db, deps } = setup(searchHandler);

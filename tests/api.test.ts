@@ -222,6 +222,37 @@ describe("accounts", () => {
     expect(results.filter((s) => s === 401)).toHaveLength(10);
     expect(results.slice(10)).toEqual([429, 429]);
   });
+  it("caps sign-ups across ALL clients, so a flood from many addresses can't bloat a world that never deletes anything", async () => {
+    const joined = (getDb().prepare(`SELECT COUNT(*) AS n FROM users WHERE created_real >= ?`).get(Date.now() - 3_600_000) as { n: number }).n;
+    const cookie = await adminCookie();
+    await call(adminSettings.POST, "/api/admin/settings", { cookie, body: { patch: { "visitors.maxSignupsPerHour": joined + 2 } } });
+    try {
+      const codes: number[] = [];
+      for (let i = 0; i < 4; i++) codes.push((await call(join.POST, "/api/auth/join", { body: { username: `flood_${i}`, password: PW } })).status); // a fresh address each time
+      expect(codes).toEqual([201, 201, 429, 429]);
+      const refused = await call(join.POST, "/api/auth/join", { body: { username: "flood_x", password: PW } });
+      expect(refused.data.error).toMatch(/try again/i);
+      expect(getDb().prepare(`SELECT 1 FROM characters WHERE username = 'flood_x'`).get()).toBeUndefined(); // nothing half-created
+    } finally {
+      await call(adminSettings.POST, "/api/admin/settings", { cookie, body: { patch: { "visitors.maxSignupsPerHour": 100000 } } });
+    }
+  });
+  it("a malformed cookie (from any other app on the domain) doesn't break requests, and doesn't hide a valid session", async () => {
+    const { cookie } = await signUp("erin_cookie");
+    for (const junk of ["x=%", "a=%E0%A4%A", "%=%", "=%zz"]) {
+      expect((await call(me.GET, "/api/auth/me", { cookie: junk })).status, junk).toBe(200);
+      expect((await call(me.GET, "/api/auth/me", { cookie: junk })).data.viewer, junk).toBeNull();
+      const withSession = await call(me.GET, "/api/auth/me", { cookie: `${junk}; ${cookie}` });
+      expect(withSession.status, junk).toBe(200);
+      expect(withSession.data.viewer?.username, junk).toBe("erin_cookie");
+      expect((await call(feed.GET, "/api/feed", { cookie: junk })).status, junk).toBe(200);
+      const live = await stream.GET(new Request("http://localhost:3000/api/stream", { headers: { "x-forwarded-for": ip(), cookie: junk } }));
+      expect(live.status, junk).toBe(200);
+      await live.body!.cancel();
+    }
+    const op = await adminCookie();
+    expect((await call(adminOverview.GET, "/api/admin/overview", { cookie: `bad=%; ${op}` })).status).toBe(200); // the operator can still get in
+  });
   it("blocks cross-origin state changes (CSRF), including a spoofed Origin that differs from the host", async () => {
     const { cookie } = await signUp("dave_csrf");
     const evil = { origin: "https://evil.example" };
@@ -417,6 +448,19 @@ describe("operator controls", () => {
     const codes: number[] = [];
     for (let i = 0; i < 10; i++) codes.push((await call(adminLogin.POST, "/api/admin/login", { ip: who, body: { token: `guess-${i}` } })).status);
     expect(codes.slice(8)).toEqual([429, 429]);
+  });
+  it("tells the operator whether visitor addresses are verified (so the Cloudflare rule can be checked from outside)", async () => {
+    const cookie = await adminCookie();
+    const source = async (headers: Record<string, string> = {}) => (await call(adminOverview.GET, "/api/admin/overview", { cookie, headers })).data.client.source;
+    expect(await source()).toBe("unverified"); // no CF_ORIGIN_SECRET configured
+    process.env.CF_ORIGIN_SECRET = "an-origin-secret-for-tests";
+    try {
+      expect(await source()).toBe("direct");
+      expect(await source({ "cf-connecting-ip": "203.0.113.5" })).toBe("direct"); // forging the visitor header proves nothing
+      expect(await source({ "x-di-origin": "an-origin-secret-for-tests" })).toBe("cloudflare");
+    } finally {
+      delete process.env.CF_ORIGIN_SECRET;
+    }
   });
   it("shows operators the keys' health without ever including a key", async () => {
     getDb().prepare(`INSERT OR REPLACE INTO api_key_status (label, fingerprint, state, inflight, requests, errors, rate_limited, updated_real) VALUES ('key-1','abcd1234','healthy',0,5,0,0,?)`).run(Date.now());

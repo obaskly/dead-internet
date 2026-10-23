@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import Database from "better-sqlite3";
+import { driftedMigrations, migrate, migrationChecksum, openDb } from "@/server/db";
+import { MIGRATIONS } from "@/server/db/migrations";
+
+/**
+ * Every migration that has shipped is frozen. If this test fails because you edited one, DON'T update the hash:
+ * undo the edit and add a new migration instead (databases that already ran the old SQL will never run the edited one).
+ * A NEW migration just needs a new line here.
+ */
+const SHIPPED: Record<string, string> = {
+  "001_init": "a7025ec05561d585f3848e00917e2562714b1a4b206d262ab4a901d29ab9c222",
+  "002_ledger_search": "df212aa74cd4dd225c6acdc0f0edcb6693775b790f276646d3e77fcf204c6c62",
+  "003_histories": "37341f385dca84d241cc4ea4b9d24b3d3e675094aff77a375fb2624bf85a4a70",
+  "004_news": "12890a9adc7dc4f230af19551d4a5710adf9568a34e8e888dceb2a607c5f2a3d",
+  "005_events_public_index": "8095d20a4cc921a0eb91ee6cd085d64d17d3966c94b2f5b393e5155f615bbb39",
+};
+
+describe("migrations are append-only", () => {
+  it("every shipped migration is byte-for-byte what it was (add a NEW migration instead of editing one)", () => {
+    expect(MIGRATIONS.map((m) => m.id)).toEqual(Object.keys(SHIPPED)); // in order, none removed, none unpinned
+    for (const m of MIGRATIONS) expect(migrationChecksum(m), `${m.id} was edited after it shipped`).toBe(SHIPPED[m.id]);
+  });
+  it("ids are unique and numbered in order", () => {
+    const ids = MIGRATIONS.map((m) => m.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.map((i) => Number(i.slice(0, 3)))).toEqual(ids.map((_, i) => i + 1));
+  });
+});
+
+describe("the migration runner", () => {
+  it("applies everything to a new database, records a checksum for each, and is idempotent", () => {
+    const db = openDb(":memory:");
+    const rows = db.prepare(`SELECT id, checksum FROM _migrations ORDER BY id`).all() as { id: string; checksum: string }[];
+    expect(rows.map((r) => r.id)).toEqual(MIGRATIONS.map((m) => m.id));
+    for (const r of rows) expect(r.checksum).toBe(SHIPPED[r.id]);
+    expect(migrate(db)).toEqual([]);
+    expect(driftedMigrations(db)).toEqual([]);
+  });
+
+  it("upgrades a database that predates checksums (like the live one): only the new migration runs, the rest are recorded as-is", () => {
+    const db = new Database(":memory:");
+    db.exec(`CREATE TABLE _migrations (id TEXT PRIMARY KEY, applied_real INTEGER NOT NULL)`); // the old shape
+    for (const m of MIGRATIONS.slice(0, 4)) {
+      db.exec(m.sql);
+      db.prepare(`INSERT INTO _migrations (id, applied_real) VALUES (?, 1)`).run(m.id);
+    }
+    expect(migrate(db)).toEqual(["005_events_public_index"]);
+    const rows = db.prepare(`SELECT id, checksum FROM _migrations ORDER BY id`).all() as { id: string; checksum: string }[];
+    expect(rows).toHaveLength(5);
+    for (const r of rows) expect(r.checksum, r.id).toBe(SHIPPED[r.id]);
+    expect(db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'events_public_seq'`).get()).toBeTruthy();
+    expect(migrate(db)).toEqual([]);
+  });
+
+  it("reports a database that was built from different SQL than this build's migration (an edited, already-shipped migration)", () => {
+    const db = openDb(":memory:");
+    expect(driftedMigrations(db)).toEqual([]);
+    db.prepare(`UPDATE _migrations SET checksum = 'built-from-older-sql' WHERE id = '001_init'`).run();
+    expect(driftedMigrations(db)).toEqual(["001_init"]);
+    db.prepare(`UPDATE _migrations SET checksum = NULL WHERE id = '001_init'`).run(); // unknown is not drift
+    expect(driftedMigrations(db)).toEqual([]);
+  });
+});
+
+describe("005: the hot live-stream queries use the new index instead of scanning the events table", () => {
+  const plan = (db: ReturnType<typeof openDb>, sql: string) => (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail).join(" | ");
+  it("newest public event and public-event count", () => {
+    const db = openDb(":memory:");
+    expect(plan(db, `SELECT COALESCE(MAX(seq),0) AS m FROM events WHERE is_public = 1`)).toMatch(/events_public_seq/);
+    expect(plan(db, `SELECT COUNT(*) AS n FROM events WHERE is_public=1`)).toMatch(/events_public_seq/);
+  });
+});

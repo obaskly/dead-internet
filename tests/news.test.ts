@@ -275,12 +275,23 @@ describe("what residents do with the news", () => {
     const prompt = buildContext(db, who, { reason: "own rhythm", triggerEventId: null, priority: 20 })!.prompt;
     expect(prompt).toMatch(/THE NEWS \(real headlines/);
     expect(prompt).toMatch(/REPLY to its id/); // comment under the story, not as a separate post
-    expect(prompt).toContain(`[${post}] NPR · World`);
+    expect(prompt).toContain(`[${post}] NPR · World: “Scientists detect`); // no "12 min ago": real minutes would contradict the world's 24x clock
     expect(prompt).toContain("Scientists detect unusual signal from distant star system");
     expect(prompt).toContain("Researchers urge caution.");
     expect(prompt).not.toMatch(/simulat|experiment|fictional|language model|\bprompt\b|\bJSON\b/i);
     setRng({ next: () => 0.99 });
     expect(buildContext(db, who, { reason: "own rhythm", triggerEventId: null, priority: 20 })!.prompt).not.toMatch(/THE NEWS/);
+  });
+  it("a headline can make them curious enough to look it up (when the lookup allowance allows it)", async () => {
+    const { db } = await worldWithNews();
+    const who = idOf(db, "dr_vogel");
+    setting(db, "search.nudgeChance", 1);
+    setRng({ next: () => 0.1 });
+    const prompt = () => buildContext(db, who, { reason: "own rhythm", triggerEventId: null, priority: 20 })!.prompt;
+    expect(prompt()).toMatch(/A HEADLINE MADE YOU CURIOUS: “Scientists detect unusual signal from distant star system”/);
+    expect(prompt()).toMatch(/query = the story in a few words/);
+    setting(db, "search.enabled", false);
+    expect(prompt()).not.toMatch(/A HEADLINE MADE YOU CURIOUS/);
   });
   it("a news-driven turn isn't 'quiet', and once they've acted the headline counts as seen", async () => {
     const { db, post } = await worldWithNews();

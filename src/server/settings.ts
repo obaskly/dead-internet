@@ -16,8 +16,11 @@ export interface Settings {
   "llm.maxRpm": number;
   "llm.maxConcurrency": number;
   "llm.perKeyConcurrency": number;
+  "visitors.maxSignupsPerHour": number;
   "search.enabled": boolean;
   "search.dailyLimit": number;
+  "search.perHour": number;
+  "search.nudgeChance": number;
   "search.perCharPerSimDay": number;
   "search.maxUsesPerRequest": number;
   "search.costPerSearchUsd": number;

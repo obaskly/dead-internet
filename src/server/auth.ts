@@ -5,6 +5,7 @@ import type { DB } from "./db";
 import { tx } from "./db";
 import { PATHS, STATIC } from "./config";
 import { simNow } from "./clock";
+import { getSettings } from "./settings";
 import { ID } from "./util/ids";
 import { cleanText } from "./util/text";
 import { looksLikeInjection } from "./agents/integrity";
@@ -37,11 +38,20 @@ export function verifyPassword(pw: string, stored: string): boolean {
   return timingSafeEqual(actual, expected);
 }
 
+/** A malformed escape (`a=%`) in ANY cookie on the domain must not take the request down: keep the raw text instead. */
+const safeDecode = (s: string): string => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
 export function parseCookies(header: string | null | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of (header ?? "").split(";")) {
     const i = part.indexOf("=");
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0) out[part.slice(0, i).trim()] = safeDecode(part.slice(i + 1).trim());
   }
   return out;
 }
@@ -75,6 +85,9 @@ export function registerUser(db: DB, input: { username: string; password: string
   if (looksLikeInjection(name) || looksLikeInjection(bio) || /https?:\/\//i.test(bio)) throw new AuthError("That display name or bio isn't allowed.");
   return tx(db, () => {
     if (db.prepare(`SELECT 1 FROM characters WHERE username = ? COLLATE NOCASE`).get(username)) throw new AuthError("That username is taken.", 409);
+    // every visitor becomes a permanent character in a world that never deletes anything, so cap the flood however many addresses it comes from
+    const joinedLastHour = (db.prepare(`SELECT COUNT(*) AS n FROM users WHERE created_real >= ?`).get(Date.now() - 3_600_000) as { n: number }).n;
+    if (joinedLastHour >= getSettings(db)["visitors.maxSignupsPerHour"]) throw new AuthError("A lot of people are joining right now. Please try again in a little while.", 429);
     const sim = simNow(db);
     const charId = insertCharacter(db, {
       username, name, age: 28, occupation: "newcomer", location: "Port Vesper", kind: "human", bio, personalitySummary: "New here.",

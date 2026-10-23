@@ -2,7 +2,7 @@
  * Verifies every configured API key with one tiny request each (Haiku, low effort). Prints labels and
  * fingerprints only — never key material. Pass --search to also test the web search tool once.
  */
-import { loadKeys } from "../src/server/llm/keys";
+import { keyFilePermissionProblem, loadKeys } from "../src/server/llm/keys";
 import { AnthropicProvider } from "../src/server/llm/provider";
 import { DEFAULT_EFFORT, DEFAULT_MODEL, DEFAULT_THINKING } from "../src/server/config";
 import { redact } from "../src/server/util/redact";
@@ -12,6 +12,8 @@ async function main() {
   console.log(`model=${DEFAULT_MODEL} effort=${DEFAULT_EFFORT} thinking=${DEFAULT_THINKING}`);
   console.log(`keys: ${keys.length} loaded from [${sources.join(", ") || "nowhere"}]`);
   for (const p of problems) console.log(`  note: ${redact(p)}`);
+  const loose = keyFilePermissionProblem();
+  if (loose) console.log(`  note: ${loose}`);
   if (!keys.length) {
     console.log("No usable keys: the app will run in demo mode (AI activity paused).");
     process.exit(0);

@@ -61,6 +61,17 @@ export function parseKeyText(text: string): { secrets: string[]; problems: strin
   return { secrets, problems };
 }
 
+/** A key file other local users can read is a leak waiting to happen. Returns a one-line warning (POSIX only), or null when it's fine or absent. */
+export function keyFilePermissionProblem(file: string = PATHS.keysFile): string | null {
+  try {
+    if (process.platform === "win32" || !fs.existsSync(file)) return null;
+    const mode = fs.statSync(file).mode & 0o777;
+    return mode & 0o077 ? `${file.split(/[\\/]/).pop()} is readable by other users (mode ${mode.toString(8)}); run: chmod 600 ${file.split(/[\\/]/).pop()}` : null;
+  } catch {
+    return null;
+  }
+}
+
 export function fingerprint(secret: string): string {
   return createHash("sha256").update(secret).digest("hex").slice(0, 8);
 }

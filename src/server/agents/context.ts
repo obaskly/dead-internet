@@ -12,7 +12,8 @@ import { searchAllowance } from "./search";
 import { injectionHint } from "./integrity";
 import { computeTrends } from "../world/trends";
 import { openerHabits, overusedOpeners, overusedPhrases, threadStats } from "../world/texture";
-import { LENGTH_HINT, dayImpulse, moodTexture, pickLength, wildReminder } from "./style";
+import { LENGTH_HINT, dayImpulse, moodTexture, pickLength, searchImpulse, wildReminder } from "./style";
+import { getSettings } from "../settings";
 import { newsForResident } from "../news/relevance";
 import type { Character, CharacterState, Memory } from "../world/types";
 import type { Job } from "../sim/scheduler";
@@ -344,7 +345,11 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
 
   // real headlines they'd plausibly notice (not every time: people don't read the news on every glance at their phone)
   const news = rng.chance(0.35) ? newsForResident(db, char, nowReal, 2) : [];
-  const newsLines = news.map((n) => `  [${n.postId}] ${n.outlet} · ${n.categoryLabel}, ${n.ageMinutes < 2 ? "just now" : n.ageMinutes < 90 ? `${n.ageMinutes} min ago` : `${Math.round(n.ageMinutes / 60)}h ago`}: “${oneLine(n.title, 200)}”${n.summary ? ` — ${oneLine(n.summary, 200)}` : ""}`);
+  // No "12 min ago" here: that would be REAL minutes while the world's own clock (and the age shown for this same post in the feed) runs 24x faster
+  const newsLines = news.map((n) => `  [${n.postId}] ${n.outlet} · ${n.categoryLabel}: “${oneLine(n.title, 200)}”${n.summary ? ` — ${oneLine(n.summary, 200)}` : ""}`);
+  // sometimes a concrete reason to look something up online (never when the allowance is used up); scaled by openness, and likelier when a headline caught their eye
+  const curiosity = getSettings(db)["search.nudgeChance"] * (0.5 + char.traits.openness) * (news.length ? 3 : 1);
+  const searchLine = allowance.available && rng.chance(Math.min(1, curiosity)) ? searchImpulse(char, news, rng) : "";
   const freshTop = scored.filter(({ p }) => p.kind === "post").length;
   const quiet = dms.length === 0 && notifications.length === 0 && freshTop === 0 && news.length === 0 && !goals.some((g) => g.due_sim && g.due_sim < nowSim);
   const hasSignal = dms.length > 0 || notifications.length > 0 || shownPosts.length > 0 || news.length > 0 || goals.some((g) => g.due_sim && g.due_sim < nowSim);
@@ -360,7 +365,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   const openers = overusedOpeners(db, nowSim, { excludeAuthorId: charId });
   const wild = char.identity.wild;
   // ordinary residents often post about their own day; the wild ones mostly do their thing instead
-  const impulse = rng.chance(wild ? 0.2 : 0.75) ? dayImpulse(char, activity, hour, rng, state.concerns) : "";
+  const impulse = !searchLine && rng.chance(wild ? 0.2 : 0.75) ? dayImpulse(char, activity, hour, rng, state.concerns) : ""; // a lookup hook replaces it (two competing suggestions help nobody)
   const wildLine = wild && rng.chance(0.9) ? wildReminder(wild, rng) : "";
   const styleLines = [
     LENGTH_HINT[pickLength(char.voice, state, hour, rng)],
@@ -389,7 +394,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     claimLines.length ? sec("CLAIMS / RUMORS YOU'VE ENCOUNTERED:", claimLines) : "",
     sec("TRENDING NOW:", trends.map((t) => `  #${t.topic} (${t.posts} posts, ${t.authors} people)`), "  (nothing is trending)"),
     `YOUR COMMUNITIES: ${joined.length ? joined.map((j) => `${j.slug} (${j.name})`).join(", ") : "none yet"}${others.length ? `\nOTHER COMMUNITIES YOU COULD JOIN: ${others.map((o) => `${o.c.slug} (${o.c.name})`).join(", ")}` : ""}`,
-    allowance.available ? `You can look things up online if you need to (${allowance.leftToday} search${allowance.leftToday === 1 ? "" : "es"} left today).` : "",
+    searchLine,
     recentOwn.length ? `YOUR RECENT POSTS (don't repeat these):\n${recentOwn.map((r) => `  - “${oneLine(r.text, 110)}”`).join("\n")}` : "",
     "",
     "What do you do now?",

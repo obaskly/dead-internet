@@ -648,9 +648,21 @@ CREATE INDEX news_items_post ON news_items(post_id);
 CREATE INDEX news_items_time ON news_items(fetched_real DESC);
 `;
 
+// The live stream and the Observatory constantly ask "what is the newest public event" and "how many public events are there".
+// Without this index each of those scans the whole events table, which only ever grows.
+const m005 = `
+CREATE INDEX events_public_seq ON events(is_public, seq);
+`;
+
+/**
+ * RULE: a migration that has shipped is never edited. Change the schema with a NEW migration (for a CHECK constraint, rebuild
+ * the table). tests/migrations.test.ts pins the checksum of every shipped migration, and the runner records each one in
+ * `_migrations` so a database that was built from different SQL is reported at startup.
+ */
 export const MIGRATIONS: Migration[] = [
   { id: "001_init", sql: m001 },
   { id: "002_ledger_search", sql: m002 },
   { id: "003_histories", sql: m003 },
   { id: "004_news", sql: m004 },
+  { id: "005_events_public_index", sql: m005 },
 ];
