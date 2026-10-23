@@ -14,7 +14,7 @@ import { applyPublication, createClaim, noteSpread } from "./claims";
 import type { ClaimRole, Tone } from "./types";
 import { contagionViolation, sentenceEcho, threadViolation } from "./texture";
 import { contentViolation } from "../agents/integrity";
-import { recordSpotterVerdict } from "./spotter";
+import { isSpotter, parseVerdict, recordSpotterVerdict } from "./spotter";
 
 export class RuleError extends Error {
   constructor(message: string, public code = "rule_violation") {
@@ -77,6 +77,21 @@ export interface CreatedPost {
   claimId: string | null;
 }
 
+/** Posts per rolling 24 hours, for everyone. */
+export const DAILY_POSTS = 14;
+/**
+ * The cap protects the feed from one chatterbox, but the town's two busiest talkers are exactly the ones people come to: the gossip is told every
+ * rumour, and the bot spotter is asked to rule on every challenger. By evening both are usually AT the cap, and an answer somebody is waiting for
+ * would be refused for hours. So an answer of that kind gets a little room above it (still bounded, and still counted): retelling a rumour that was
+ * whispered to you (once), or a verdict from the spotter.
+ */
+export function postingCeiling(db: DB, authorId: string, text: string, claimId: string | null): number {
+  let ceiling = DAILY_POSTS;
+  if (claimId && db.prepare(`SELECT 1 FROM rumour_seeds rs WHERE rs.claim_id = ? AND rs.whisper_to_id = ? AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.claim_id = rs.claim_id AND p.author_id = ?)`).get(claimId, authorId, authorId)) ceiling = DAILY_POSTS + 4;
+  if (text && parseVerdict(text) && isSpotter(db, authorId)) ceiling = Math.max(ceiling, DAILY_POSTS + 6);
+  return ceiling;
+}
+
 export function createPost(db: DB, input: CreatePostInput): CreatedPost {
   return tx(db, () => {
     const author = getCharacter(db, input.authorId);
@@ -108,7 +123,7 @@ export function createPost(db: DB, input: CreatePostInput): CreatedPost {
       if (recent.some((r) => normalizeForDedupe(r.text) === norm)) throw new RuleError("duplicate of a recent post", "duplicate");
       if (author.kind === "ai") {
         const perDay = (db.prepare(`SELECT COUNT(*) AS n FROM posts WHERE author_id = ? AND sim_time >= ?`).get(input.authorId, simTime - 24 * HOUR) as { n: number }).n;
-        if (perDay >= 14) throw new RuleError("daily posting cap reached", "rate");
+        if (perDay >= postingCeiling(db, input.authorId, text, input.claimId ?? null)) throw new RuleError("daily posting cap reached", "rate");
         // conversation hygiene that no prompt can talk its way around: nobody lives in one thread, nobody piles onto a
         // crowded one, and a catchphrase that is already everywhere doesn't get repeated again
         if (parent) {

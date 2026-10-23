@@ -29,6 +29,8 @@ export const RUMOUR_MIN = 15;
 export const RUMOUR_MAX = 140;
 export const MAX_NAMED = 2;
 export const PLANTER_DAILY = 3; // per visitor
+/** 70 and over is not held back by an ear's daily turn budget (see `activateCharacter`). */
+export const EAR_PRIORITY = 70;
 export const RESIDENT_PLANTER_DAILY = 1; // per resident
 /** The hidden planter's stand-in in a read model. The username can't collide with a real one (usernames never contain "~"). */
 export const ANON_ROOT = "anon:planter";
@@ -233,12 +235,10 @@ export function plantRumour(db: DB, o: { planterId: string; text: string; anonym
     }
 
     let conversationId: string | null = null;
-    if (anonymous) {
-      // no message: a message has a sender. She is simply woken, for a reason that names nobody.
-      activateCharacter(db, ear.id, { reason: "someone passed you some gossip", priority: 56, eventId });
-    } else {
-      conversationId = sendMessage(db, { fromId: planter.id, toId: ear.id, text: `Psst. Between us: ${text}`, causeEventId: eventId, simTime, delayMs: planter.kind === "human" ? 0 : undefined }).conversationId;
-    }
+    if (!anonymous) conversationId = sendMessage(db, { fromId: planter.id, toId: ear.id, text: `Psst. Between us: ${text}`, causeEventId: eventId, simTime, delayMs: planter.kind === "human" ? 0 : undefined }).conversationId;
+    // Woken (again, for a message) at a priority that gets past the daily turn budget: the gossip is the busiest person in town, and a rumour
+    // whispered to her in the evening would otherwise wait for tomorrow. With no message (anonymous) the reason names nobody. At most ~30 a day in all.
+    activateCharacter(db, ear.id, { reason: anonymous ? "someone passed you some gossip" : `@${planter.username} whispered some gossip to you`, priority: EAR_PRIORITY, eventId });
     return { claimId, conversationId, text, whisperedTo: ear.username, eventId, anonymous };
   });
 }

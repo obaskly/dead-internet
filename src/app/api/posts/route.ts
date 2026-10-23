@@ -2,7 +2,7 @@ import { z } from "zod";
 import { assertSameOrigin, db, handle, json, limit, readBody, requireViewer } from "@/server/http";
 import { createPost, nudgeCommunityMembers, joinCommunity } from "@/server/world/social";
 import { getPost } from "@/server/queries/social";
-import { nudgeSpotter } from "@/server/world/spotter";
+import { challengeSpotter, nudgeSpotter } from "@/server/world/spotter";
 import { STATIC } from "@/server/config";
 import { simNow } from "@/server/clock";
 
@@ -32,5 +32,6 @@ export const POST = handle(async (req: Request) => {
     nudgeCommunityMembers(d, r.postId, communityId, v.charId);
     nudgeSpotter(d, v.charId, r.postId);
   }
+  challengeSpotter(d, v.charId, r.postId, b.text); // tagging him (in a post or a reply) is putting your case to him
   return json({ post: getPost(d, r.postId, v.charId) }, { status: 201 });
 });

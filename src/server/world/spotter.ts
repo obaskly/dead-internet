@@ -3,6 +3,7 @@ import { ID } from "../util/ids";
 import { rng } from "../util/rng";
 import { extractMentions, oneLine } from "../util/text";
 import { activateCharacter } from "../sim/scheduler";
+import { rateLimit } from "../ratelimit";
 import { getCharacterByUsername } from "./characters";
 
 /**
@@ -92,6 +93,20 @@ export function nudgeSpotter(db: DB, visitorId: string, postId: string): boolean
   if (n > 2 || !rng.chance(0.5)) return false;
   const eventId = (db.prepare(`SELECT event_id FROM posts WHERE id = ?`).get(postId) as { event_id: string | null } | undefined)?.event_id ?? null;
   return activateCharacter(db, s.id, { reason: "a brand-new account just posted for the first time: size them up", priority: 38, eventId }) !== "skipped";
+}
+
+/**
+ * A visitor who tags the spotter is putting their case to him: wake him at a priority that gets past his daily turn budget (the nudge above is
+ * for strangers glimpsed in passing and is easily skipped). Bounded: twice in two hours per visitor, so tagging him over and over can't make him work.
+ */
+export const SPOTTER_CHALLENGE_PRIORITY = 70;
+export function challengeSpotter(db: DB, visitorId: string, postId: string, text: string): boolean {
+  const s = findSpotter(db);
+  if (!s || s.id === visitorId) return false;
+  if (!extractMentions(text).includes(s.username.toLowerCase())) return false;
+  if (!rateLimit(`spotter-challenge:${visitorId}`, 2, 2 * 3_600_000).ok) return false;
+  const eventId = (db.prepare(`SELECT event_id FROM posts WHERE id = ?`).get(postId) as { event_id: string | null } | undefined)?.event_id ?? null;
+  return activateCharacter(db, s.id, { reason: "a visitor has put their case to you", priority: SPOTTER_CHALLENGE_PRIORITY, eventId }) !== "skipped";
 }
 
 /** The sentence added to the spotter's prompt: how to hand down a verdict so it can be written down. */

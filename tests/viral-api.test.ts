@@ -13,6 +13,7 @@ import { getDb } from "@/server/db";
 import { seedWorld } from "@/server/seed/world";
 import { setRng, seededRng } from "@/server/util/rng";
 import { getSpotterList } from "@/server/world/spotter";
+import { setSetting } from "@/server/settings";
 import { createPost } from "@/server/world/social";
 import { idOf } from "./helpers";
 import * as join from "@/app/api/auth/join/route";
@@ -170,6 +171,19 @@ describe("a visitor's first post can get the bot spotter's attention", () => {
     const r = await call(posts.POST, "/api/posts", { body: { text: "hello Port Vesper, I am new here and I like boats" }, cookie });
     expect(r.status, r.text).toBe(201);
     expect(r.data.post.text).toMatch(/new here/);
+  });
+  it("tagging him in a post wakes him past his daily budget (his answer is the whole point of tagging him)", async () => {
+    const db = getDb();
+    const gus = idOf(db, "welder_gus");
+    db.prepare(`DELETE FROM jobs WHERE char_id = ?`).run(gus);
+    setSetting(db, "agents.turnsPerSimDay", 1);
+    for (let i = 0; i < 12; i++) db.prepare(`INSERT INTO agent_actions (id, char_id, action, status, sim_time, created_real) VALUES (?,?,?,?,?,?)`).run(`act_api${i}`, gus, "post", "executed", Date.now(), Date.now());
+    const { cookie } = await signUp("challenger_cleo");
+    const r = await call(posts.POST, "/api/posts", { body: { text: "@welder_gus I am a real person and my knee hurts when it rains" }, cookie });
+    expect(r.status, r.text).toBe(201);
+    const job = db.prepare(`SELECT priority, reason FROM jobs WHERE char_id = ? AND kind = 'agent_turn' AND status = 'queued'`).get(gus) as { priority: number; reason: string } | undefined;
+    expect(job?.priority).toBeGreaterThanOrEqual(70);
+    expect(job?.reason).toBe("a visitor has put their case to you");
   });
   it("the list is empty until he rules, then shows the ruling", () => {
     const db = getDb();
