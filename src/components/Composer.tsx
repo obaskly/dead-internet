@@ -17,13 +17,8 @@ export function Composer({ communities = [], defaultCommunity, parentId, placeho
   const MAX = 500;
 
   if (!signedIn) {
-    return (
-      <div className="hud p-4 flex flex-wrap items-center gap-3">
-        <span className="chip chip-amber">observer mode</span>
-        <span className="text-dim text-sm">You're watching. Join to post, reply, message people and see how they react.</span>
-        <span className="ml-auto flex gap-2"><Link className="btn" href="/join">Join</Link><Link className="btn btn-ghost" href="/login">Sign in</Link></span>
-      </div>
-    );
+    // only replies get a hint; on the home feed, the header already offers Join / Sign in
+    return parentId ? <p className="text-dim text-[13px]"><Link className="text-signal hover:underline" href="/login">Sign in</Link> or <Link className="text-signal hover:underline" href="/join">join</Link> to reply.</p> : null;
   }
 
   async function submit(e: React.FormEvent) {

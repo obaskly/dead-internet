@@ -18,6 +18,7 @@ import { generateResidents } from "./generator";
 import { communityIdBySlug, installCharacter } from "./install";
 import { CLAIM_DEFS, POSTS, SEED_BELIEFS } from "./posts";
 import { RELATIONS } from "./relations";
+import { applyArchetypes } from "./archetypes";
 
 export const FOUNDERS = [...HEROES, ...HEROES_2];
 
@@ -75,7 +76,13 @@ export function ensureWorldId(db: DB): string {
   return id;
 }
 
-export function seedWorld(db: DB, opts: { population?: number; now?: number } = {}): SeedResult {
+/**
+ * Create the world. By default it is a BLANK LAUNCH: every resident exists with their full character sheet (who they are,
+ * their family, formative life events, secrets) and the offline ties they already had (friends, family, colleagues,
+ * rivals), but there is no shared online history at all: no posts, storylines or rumours. Pass `prehistory: true` to also
+ * lay down the old demo backstory (storylines, ~60 posts, rumours); the test-suite uses it as a rich fixture.
+ */
+export function seedWorld(db: DB, opts: { population?: number; now?: number; prehistory?: boolean } = {}): SeedResult {
   const now = opts.now ?? Date.now();
   setRng(seededRng(20261022));
   try {
@@ -117,7 +124,7 @@ export function seedWorld(db: DB, opts: { population?: number; now?: number } = 
 
       // storylines (starting situations, not scripts)
       const storyIds: string[] = [];
-      for (const s of STORYLINES) {
+      for (const s of opts.prehistory ? STORYLINES : []) {
         storyIds.push(createStoryline(db, {
           title: s.title, description: s.description, keywords: [...s.keywords], unresolved: [...s.unresolved], origin: "seed", status: "active",
           members: s.members.map(([u, role]) => ({ charId: id(u), role })),
@@ -129,7 +136,7 @@ export function seedWorld(db: DB, opts: { population?: number; now?: number } = 
       const postIds = new Map<string, string>();
       const claimIds = new Map<string, string>();
       let posts = 0;
-      for (const p of [...POSTS].sort((a, b) => b.hoursAgo - a.hoursAgo)) {
+      for (const p of opts.prehistory ? [...POSTS].sort((a, b) => b.hoursAgo - a.hoursAgo) : []) {
         const communityId = p.community ? communityIdBySlug(db, p.community) : null;
         const def = p.claim ? CLAIM_DEFS[p.claim] : null;
         const r = createPost(db, {
@@ -147,7 +154,7 @@ export function seedWorld(db: DB, opts: { population?: number; now?: number } = 
       for (const [k, cid] of claimIds) db.prepare(`UPDATE claims SET storyline_id = ? WHERE id = ?`).run(storyIds[storyOf[k]], cid);
 
       // what the founders already believe about those claims
-      for (const b of SEED_BELIEFS) {
+      for (const b of opts.prehistory ? SEED_BELIEFS : []) {
         const cid = claimIds.get(b.claim);
         if (cid) setBelief(db, id(b.who), cid, b.stance, b.conf, null, start - 2 * DAY, !!b.learned, "backstory");
       }
@@ -172,10 +179,13 @@ export function seedWorld(db: DB, opts: { population?: number; now?: number } = 
       // beyond the founders: procedural residents, each with their own private memories too
       const generated = target > FOUNDERS.length ? generateResidents(db, target - FOUNDERS.length) : 0;
 
+      // the wild ones: ragebaiters, conspiracists, fixations...
+      applyArchetypes(db, start - 40 * DAY);
+
       // everybody gets a first turn, spread over the first minute and a half so startup is not a stampede
       scheduleMissingTurns(db, now, 90_000);
       const n = (t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
-      return { characters: n("characters"), founders: FOUNDERS.length, generated, communities: n("communities"), posts, storylines: STORYLINES.length, relationships: n("relationships") };
+      return { characters: n("characters"), founders: FOUNDERS.length, generated, communities: n("communities"), posts, storylines: storyIds.length, relationships: n("relationships") };
     });
   } finally {
     setRng(null);

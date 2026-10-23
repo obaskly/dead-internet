@@ -10,7 +10,7 @@ import { createClaim, getClaim, investigateClaim, setBelief } from "../world/cla
 import { recordEvent } from "../world/events";
 import { addMemory } from "../world/memory";
 import { addPersonFact } from "../world/ledger";
-import { integrityViolation } from "./integrity";
+import { contentViolation, integrityViolation } from "./integrity";
 import { applyDelta, getRel, toneDeltaForRecipient, toneDeltaForSender, type RelDelta } from "../world/relationships";
 import { RuleError, createCommunity, createPost, follow, joinCommunity, leaveCommunity, markRead, reactToPost, sendMessage, unfollow } from "../world/social";
 import type { RelStatus, Tone } from "../world/types";
@@ -139,6 +139,7 @@ export function executeDecision(db: DB, ctx: TurnContext, decision: Decision, jo
     observe(db, ctx);
     const view = db.prepare(`INSERT OR IGNORE INTO post_views (char_id, post_id, sim_time) VALUES (?,?,?)`);
     for (const p of ctx.shownPosts) view.run(char.id, p.id, simTime);
+    for (const id of ctx.shownNewsIds) view.run(char.id, id, simTime); // headlines they were shown count as seen
 
     // ---- 2. the chosen action (rolled back to a savepoint if a world rule rejects it) ---------
     let status: ExecutionResult["status"] = "executed";
@@ -146,7 +147,7 @@ export function executeDecision(db: DB, ctx: TurnContext, decision: Decision, jo
     let resultRef: string | null = null;
     let eventId: string | null = null;
     // persona-integrity guard: anything that would break character never reaches the world (or their memory)
-    const violation = [d.text, d.memory_note, d.new_goal, d.community, ...d.learned_facts.map((f) => f.fact)].map(integrityViolation).find(Boolean) ?? null;
+    const violation = [d.text, d.memory_note, d.new_goal, d.community, ...d.learned_facts.map((f) => f.fact)].map((t) => integrityViolation(t) ?? contentViolation(t)).find(Boolean) ?? null;
     if (integrityViolation(d.inner_thought)) d = { ...d, inner_thought: "" };
     try {
       if (violation) throw new RuleError(violation, "integrity");
@@ -299,11 +300,11 @@ function applyAction(db: DB, ctx: TurnContext, d: Decision, job: Job): { resultR
     case "reply": {
       need(d.target.startsWith("pst_"), "reply needs a post id as target");
       need(d.text, "reply needs text");
-      const parent = db.prepare(`SELECT id, author_id FROM posts WHERE id = ?`).get(d.target) as { id: string; author_id: string } | undefined;
+      const parent = db.prepare(`SELECT p.id, p.author_id, a.kind AS author_kind FROM posts p JOIN characters a ON a.id = p.author_id WHERE p.id = ?`).get(d.target) as { id: string; author_id: string; author_kind: string } | undefined;
       need(parent, "the post you tried to reply to does not exist");
       const claimId = d.claim_ref && getClaim(db, d.claim_ref) ? d.claim_ref : null;
       const r = createPost(db, { authorId: char.id, text: d.text, parentId: parent!.id, tone, claimRole: d.claim_status as any, claimId, topics: d.topics, source: "agent", simTime });
-      if (parent!.author_id !== char.id) applyToneEffects(db, char.id, parent!.author_id, tone, simTime, cause, true, r.eventId);
+      if (parent!.author_id !== char.id && parent!.author_kind !== "wire") applyToneEffects(db, char.id, parent!.author_id, tone, simTime, cause, true, r.eventId);
       return { resultRef: r.postId, eventId: r.eventId };
     }
 

@@ -10,7 +10,8 @@ import { Composer } from "./Composer";
 import { useSimNow } from "./Live";
 import { STATUS_TONE } from "./ui";
 
-const TONE_CHIP: Record<string, string> = { hostile: "chip-alert", disagree: "chip-amber", dismissive: "chip-amber", apologetic: "chip-ice", supportive: "chip-signal" };
+// only the tones worth flagging get a label; "playful" and "supportive" on every reply is just noise
+const TONE_CHIP: Record<string, string> = { hostile: "chip-alert", disagree: "chip-amber", dismissive: "chip-amber" };
 
 export function PostCard({ post, signedIn, fresh = false, depth = 0, showParent = true, canReply = true }: { post: PostView; signedIn: boolean; fresh?: boolean; depth?: number; showParent?: boolean; canReply?: boolean }) {
   const now = useSimNow();
@@ -29,8 +30,8 @@ export function PostCard({ post, signedIn, fresh = false, depth = 0, showParent 
   }
 
   return (
-    <article className={`hud hud-hover ${fresh ? "flash-in" : "page-in"}`} style={depth ? { marginLeft: Math.min(depth, 4) * 18 } : undefined} id={`post-${post.id}`}>
-      <div className="flex gap-3 p-3.5">
+    <article className={`post-row ${fresh ? "flash-in" : ""}`} style={depth ? { marginLeft: Math.min(depth, 4) * 18 } : undefined} id={`post-${post.id}`}>
+      <div className="flex gap-3 px-1 py-4 sm:px-3">
         <div className="pt-0.5">
           {a ? (
             <Link href={`/u/${a.username}`}><Avatar seed={a.avatarSeed} human={a.isHuman} size={42} title={a.name} /></Link>
@@ -50,10 +51,10 @@ export function PostCard({ post, signedIn, fresh = false, depth = 0, showParent 
             )}
             <span className="text-faint">·</span>
             <Link href={`/p/${post.id}`} className="mono text-[11px] text-dim hover:text-ink" title="open conversation">{simAgo(post.simTime, now)}</Link>
-            {post.community ? <Link href={`/c/${post.community.slug}`} className="chip hover:text-signal">{post.community.name}</Link> : null}
+            {post.community ? <Link href={`/c/${post.community.slug}`} className="text-[12px] text-dim hover:text-signal">in {post.community.name}</Link> : null}
             {post.kind === "repost" ? <span className="chip chip-ice">repost</span> : null}
             {a?.isHuman ? <span className="chip chip-amber" title="A human visitor">visitor</span> : null}
-            {post.source === "seed" ? <span className="chip" title="Part of the founding backstory (written by the world's author, not generated live)">backstory</span> : null}
+            {a?.isWire ? <span className="chip chip-ice" title="An automated headline feed, not a resident">news wire</span> : null}
             {post.kind === "reply" && post.tone in TONE_CHIP ? <span className={`chip ${TONE_CHIP[post.tone]}`}>{post.tone}</span> : null}
           </header>
 
@@ -65,6 +66,12 @@ export function PostCard({ post, signedIn, fresh = false, depth = 0, showParent 
           ) : null}
 
           {post.text ? <Markup text={post.text} className="mt-1.5" /> : null}
+
+          {post.news ? (
+            <a href={post.news.url} target="_blank" rel="noopener noreferrer nofollow" className="mt-2 inline-flex items-center gap-2 mono text-[11px] text-ice hover:underline underline-offset-4">
+              <span className="chip chip-ice">{post.news.category}</span> Read the full story at {post.news.outlet} ↗
+            </a>
+          ) : null}
 
           {post.repostOf ? (
             <Link href={`/p/${post.repostOf.id}`} className="quote block mt-2 text-[13px] hover:text-ink">

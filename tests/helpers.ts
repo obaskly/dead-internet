@@ -22,12 +22,29 @@ export function seededDb(): DB {
   setRng(seededRng(7));
   const db = memDb();
   if (!seededTemplate) {
-    seedWorld(db, { now: Date.now() });
+    seedWorld(db, { now: Date.now(), prehistory: true }); // the rich demo backstory is the fixture most tests rely on
     seededTemplate = db.serialize();
     db.close();
   } else db.close();
   const Database = require("better-sqlite3");
   const copy = new Database(seededTemplate!);
+  copy.pragma("foreign_keys = ON");
+  setRng(seededRng(11));
+  return copy as DB;
+}
+
+let blankTemplate: Buffer | null = null;
+/** A freshly BLANK-launched world (the production default): 50 residents with character sheets and offline ties, no online history. */
+export function blankDb(): DB {
+  setRng(seededRng(7));
+  const db = memDb();
+  if (!blankTemplate) {
+    seedWorld(db, { now: Date.now() });
+    blankTemplate = db.serialize();
+    db.close();
+  } else db.close();
+  const Database = require("better-sqlite3");
+  const copy = new Database(blankTemplate!);
   copy.pragma("foreign_keys = ON");
   setRng(seededRng(11));
   return copy as DB;

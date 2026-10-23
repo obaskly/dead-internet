@@ -12,6 +12,8 @@ import { touchInteraction, getRel } from "./relationships";
 import { recordInteraction } from "./ledger";
 import { applyPublication, createClaim, noteSpread } from "./claims";
 import type { ClaimRole, Tone } from "./types";
+import { contagionViolation, threadViolation } from "./texture";
+import { contentViolation } from "../agents/integrity";
 
 export class RuleError extends Error {
   constructor(message: string, public code = "rule_violation") {
@@ -59,7 +61,7 @@ export interface CreatePostInput {
   claimRole?: ClaimRole;
   claimId?: string | null;
   topics?: string[];
-  source: "agent" | "user" | "seed";
+  source: "agent" | "user" | "seed" | "news";
   causeEventId?: string | null;
   simTime?: number;
   /** seeding: no notifications / activations */
@@ -95,6 +97,10 @@ export function createPost(db: DB, input: CreatePostInput): CreatedPost {
       const dup = db.prepare(`SELECT 1 FROM posts WHERE author_id = ? AND repost_of_id = ?`).get(input.authorId, input.repostOfId);
       if (dup) throw new RuleError("already reposted");
     }
+    if (author.kind === "human") {
+      const cv = contentViolation(text);
+      if (cv) throw new RuleError(cv, "content");
+    }
     if (input.source !== "seed" && text) {
       const norm = normalizeForDedupe(text);
       const recent = db.prepare(`SELECT text FROM posts WHERE author_id = ? AND sim_time >= ? ORDER BY seq DESC LIMIT 30`).all(input.authorId, simTime - 24 * HOUR) as { text: string }[];
@@ -102,8 +108,21 @@ export function createPost(db: DB, input: CreatePostInput): CreatedPost {
       if (author.kind === "ai") {
         const perDay = (db.prepare(`SELECT COUNT(*) AS n FROM posts WHERE author_id = ? AND sim_time >= ?`).get(input.authorId, simTime - 24 * HOUR) as { n: number }).n;
         if (perDay >= 14) throw new RuleError("daily posting cap reached", "rate");
+        // conversation hygiene that no prompt can talk its way around: nobody lives in one thread, nobody piles onto a
+        // crowded one, and a catchphrase that is already everywhere doesn't get repeated again
+        if (parent) {
+          const tv = threadViolation(db, input.authorId, parent.root_id ?? parent.id, simTime);
+          if (tv) throw new RuleError(tv, "thread");
+        }
+        const cv = contagionViolation(db, input.authorId, text, simTime);
+        if (cv) throw new RuleError(cv, "contagion");
       }
     }
+
+    // the news wire is a feed, not a person: replying to or reacting on it builds no relationship, memory or notification
+    const authorKind = (id: string) => (db.prepare(`SELECT kind FROM characters WHERE id = ?`).get(id) as { kind: string } | undefined)?.kind;
+    const parentWire = parent ? authorKind(parent.author_id) === "wire" : false;
+    const originalWire = original ? authorKind(original.author_id) === "wire" : false;
 
     const kind = parent ? "reply" : original ? "repost" : "post";
     const communityId = parent ? parent.community_id : original ? original.community_id : input.communityId ?? null;
@@ -162,7 +181,7 @@ export function createPost(db: DB, input: CreatePostInput): CreatedPost {
 
     if (input.quiet && !anon) {
       // seeding: no notifications or wake-ups, but the public history between people still goes in the ledger
-      if (parent && parent.author_id !== input.authorId) {
+      if (parent && !parentWire && parent.author_id !== input.authorId) {
         touchInteraction(db, input.authorId, parent.author_id, simTime);
         recordInteraction(db, { actorId: input.authorId, otherId: parent.author_id, kind: "reply", refId: id, eventId, text, tone, simTime });
       }
@@ -176,7 +195,7 @@ export function createPost(db: DB, input: CreatePostInput): CreatedPost {
       // anonymous communities hide identity: no ledger entry, no relationship growth, no actor on the notification
       const actorForNotif = anon ? null : input.authorId;
       const label = anon ? "someone" : `@${uname}`;
-      if (parent && parent.author_id !== input.authorId) {
+      if (parent && !parentWire && parent.author_id !== input.authorId) {
         alreadyNotified.add(parent.author_id);
         if (!anon) {
           touchInteraction(db, input.authorId, parent.author_id, simTime);
@@ -185,7 +204,7 @@ export function createPost(db: DB, input: CreatePostInput): CreatedPost {
         notify(db, { charId: parent.author_id, kind: "reply", actorId: actorForNotif, refId: id, eventId, text, simTime });
         activateCharacter(db, parent.author_id, { reason: `${label} replied to your post`, priority: priorityFor(db, 55, parent.author_id, input.authorId), eventId });
       }
-      if (original && original.author_id !== input.authorId) {
+      if (original && !originalWire && original.author_id !== input.authorId) {
         alreadyNotified.add(original.author_id);
         if (!anon) recordInteraction(db, { actorId: input.authorId, otherId: original.author_id, kind: "repost", refId: id, eventId, text, tone, simTime });
         notify(db, { charId: original.author_id, kind: "repost", actorId: actorForNotif, refId: id, eventId, text: `reposted your post`, simTime });
@@ -232,13 +251,13 @@ export function reactToPost(db: DB, charId: string, postId: string, type: string
   if (!allowed.has(type)) return false;
   return tx(db, () => {
     const p = db
-      .prepare(`SELECT p.id, p.author_id, p.event_id, COALESCE(c.is_anonymous, 0) AS anon FROM posts p LEFT JOIN communities c ON c.id = p.community_id WHERE p.id = ?`)
-      .get(postId) as { id: string; author_id: string; event_id: string | null; anon: number } | undefined;
+      .prepare(`SELECT p.id, p.author_id, p.event_id, COALESCE(c.is_anonymous, 0) AS anon, a.kind AS author_kind FROM posts p JOIN characters a ON a.id = p.author_id LEFT JOIN communities c ON c.id = p.community_id WHERE p.id = ?`)
+      .get(postId) as { id: string; author_id: string; event_id: string | null; anon: number; author_kind: string } | undefined;
     if (!p) return false;
     const r = db.prepare(`INSERT INTO reactions (post_id, char_id, type, sim_time) VALUES (?,?,?,?) ON CONFLICT(post_id, char_id) DO UPDATE SET type = excluded.type`).run(postId, charId, type, simTime);
     if (r.changes && !db.prepare(`SELECT 1 FROM notifications WHERE kind='reaction' AND ref_id=? AND actor_id=?`).get(postId, charId)) {
       db.prepare(`UPDATE posts SET reaction_count = (SELECT COUNT(*) FROM reactions WHERE post_id = ?) WHERE id = ?`).run(postId, postId);
-      if (p.author_id !== charId) {
+      if (p.author_id !== charId && p.author_kind !== "wire") {
         notify(db, { charId: p.author_id, kind: "reaction", actorId: p.anon ? null : charId, refId: postId, eventId: p.event_id, text: `reacted ${type}`, simTime });
         if (!p.anon) recordInteraction(db, { actorId: charId, otherId: p.author_id, kind: "reaction", refId: postId, eventId: p.event_id, text: type, simTime });
       }
@@ -368,6 +387,10 @@ export function sendMessage(db: DB, input: SendMessageInput): { messageId: strin
     if (!from || !to) throw new RuleError("unknown participant", "not_found");
     const text = cleanText(input.text, STATIC.maxMessageChars);
     if (!text) throw new RuleError("empty message", "empty");
+    if (from.kind === "human") {
+      const cv = contentViolation(text);
+      if (cv) throw new RuleError(cv, "content");
+    }
     const simTime = input.simTime ?? simNow(db);
     const convId = getOrCreateConversation(db, from.id, to.id, simTime);
     // residents don't pile messages on someone who hasn't answered (3); visitors get more room, but not unlimited (8)

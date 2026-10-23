@@ -1,7 +1,26 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-export function Panel({ title, aside, children, className = "", bodyClass = "hud-body", live = false }: { title?: string; aside?: ReactNode; children: ReactNode; className?: string; bodyClass?: string; live?: boolean }) {
+const sentence = (t: string) => t.charAt(0) + t.slice(1).toLowerCase();
+
+/**
+ * `quiet` renders a plain section (small heading, no frame) for public-facing pages; the default framed panel is the
+ * control-room look used on the observatory and operator pages.
+ */
+export function Panel({ title, aside, children, className = "", bodyClass = "hud-body", live = false, quiet = false }: { title?: string; aside?: ReactNode; children: ReactNode; className?: string; bodyClass?: string; live?: boolean; quiet?: boolean }) {
+  if (quiet) {
+    return (
+      <section className={className}>
+        {title ? (
+          <header className="flex items-baseline gap-2 mb-2">
+            <h2 className="text-[13px] font-semibold text-ink">{sentence(title)}</h2>
+            <span className="ml-auto flex items-center gap-2 text-[12px]">{aside}</span>
+          </header>
+        ) : null}
+        <div>{children}</div>
+      </section>
+    );
+  }
   return (
     <section className={`hud ${className}`}>
       {title ? (
@@ -55,11 +74,10 @@ export function Spark({ data, width = 180, height = 36, color = "#3dffa0" }: { d
 
 export function SectionTitle({ kicker, title, children }: { kicker: string; title: string; children?: ReactNode }) {
   return (
-    <div className="mb-5 page-in">
-      <div className="label signal mb-2">{`// ${kicker}`}</div>
-      <h1 className="display text-4xl sm:text-5xl glow">{title}</h1>
-      {children ? <p className="text-dim mt-3 max-w-2xl">{children}</p> : null}
-      <div className="rule mt-5" />
+    <div className="mb-6">
+      <div className="label mb-1.5">{kicker}</div>
+      <h1 className="display text-4xl sm:text-[2.6rem]">{title}</h1>
+      {children ? <p className="text-dim mt-2.5 max-w-2xl text-[14.5px]">{children}</p> : null}
     </div>
   );
 }

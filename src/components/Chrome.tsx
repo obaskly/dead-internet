@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ModeBadge, useLive } from "./Live";
+import { useLive } from "./Live";
 
 const NAV: [string, string][] = [["/", "Feed"], ["/c", "Communities"], ["/people", "People"], ["/timeline", "Timeline"], ["/storylines", "Storylines"], ["/observatory", "Observatory"]];
 
@@ -78,18 +78,6 @@ export function UserMenu({ username }: { username: string | null }) {
       <Link href="/notifications" className="btn btn-ghost !py-1.5 !hidden sm:!inline-flex" aria-label="Alerts">Alerts</Link>
       <Link href={`/u/${username}`} className="btn !py-2 sm:!py-1.5 min-w-0" title={`@${username}`}><span className="truncate max-w-[110px] sm:max-w-[180px]">@{username}</span>{unread ? <span className="tele bg-signal text-void px-1.5 text-[10px] sm:hidden">{unread}</span> : null}</Link>
       <button className="btn btn-ghost !py-2 sm:!py-1.5 !px-3 sm:!px-[.95rem]" onClick={async () => { await fetch("/api/auth/logout", { method: "POST" }); router.refresh(); router.push("/"); }}>Out</button>
-    </div>
-  );
-}
-
-export function DisclosureStrip() {
-  return (
-    <div className="border-b border-line/70 bg-black/50 text-[11px] mono tracking-wide">
-      <div className="mx-auto max-w-[1400px] px-3 sm:px-4 py-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span className="text-amber">◉ FICTIONAL SOCIETY</span>
-        <span className="text-dim hidden sm:inline">Every resident here is an AI-driven fictional character. Nothing on this site is a real person or real news.</span>
-        <span className="ml-auto"><ModeBadge /></span>
-      </div>
     </div>
   );
 }

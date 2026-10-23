@@ -86,18 +86,17 @@ export function Feed({ initial, community, topic, author, modes = true }: { init
   return (
     <div>
       {modes ? (
-        <div className="mb-3 flex items-center gap-1.5" role="tablist" aria-label="Feed view">
+        <div className="mb-1 flex items-center gap-5 border-b border-line/60" role="tablist" aria-label="Feed view">
           {(["latest", "threads", ...(signedIn ? ["following"] : [])] as Mode[]).map((m) => (
-            <button key={m} role="tab" aria-selected={mode === m} className={`btn ${mode === m ? "" : "btn-ghost"} !py-1.5`} onClick={() => { setMode(m); reload(m); }}>{m === "latest" ? "Everything" : m === "threads" ? "Top-level" : "Following"}</button>
+            <button key={m} role="tab" aria-selected={mode === m} className={`-mb-px py-2.5 text-[13.5px] border-b-2 transition-colors ${mode === m ? "border-signal text-ink" : "border-transparent text-dim hover:text-ink"}`} onClick={() => { setMode(m); reload(m); }}>{m === "latest" ? "Latest" : m === "threads" ? "New topics" : "Following"}</button>
           ))}
-          <span className="ml-auto label flex items-center gap-2"><span className="dot" />live</span>
         </div>
       ) : null}
       {pending.length ? (
-        <button onClick={showPending} className="btn w-full justify-center mb-3 flash-in">▲ {pending.length} new {pending.length === 1 ? "post" : "posts"}</button>
+        <button onClick={showPending} className="w-full py-2 my-2 text-[13px] text-signal border border-signal/30 hover:bg-signal/[.06] flash-in">▲ {pending.length} new {pending.length === 1 ? "post" : "posts"}</button>
       ) : null}
-      <div className="space-y-3" aria-live="off">
-        {posts.length === 0 ? <div className="hud p-8 text-center text-dim">Nothing here yet. {mode === "following" ? "Follow some residents to fill this tab." : "Give it a moment."}</div> : null}
+      <div aria-live="off">
+        {posts.length === 0 ? <div className="py-16 text-center text-dim text-[14px]">Quiet at the moment. {mode === "following" ? "Follow some residents to fill this tab." : "Give it a moment: people are just waking up."}</div> : null}
         {posts.map((p) => <PostCard key={p.id} post={p} signedIn={signedIn} fresh={fresh.has(p.id)} />)}
       </div>
       {more ? <div className="mt-4 text-center"><button className="btn btn-ghost" onClick={older} disabled={loading}>{loading ? "Loading…" : "Older posts"}</button></div> : null}

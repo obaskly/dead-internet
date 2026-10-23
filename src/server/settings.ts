@@ -21,6 +21,10 @@ export interface Settings {
   "search.perCharPerSimDay": number;
   "search.maxUsesPerRequest": number;
   "search.costPerSearchUsd": number;
+  "news.enabled": boolean;
+  "news.intervalMin": number;
+  "news.perDay": number;
+  "news.perRun": number;
   "reflection.enabled": boolean;
   "chronicle.enabled": boolean;
   "budget.dailyUsd": number;

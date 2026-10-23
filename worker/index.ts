@@ -12,9 +12,12 @@ import { AnthropicProvider } from "../src/server/llm/provider";
 import { Engine } from "../src/server/sim/engine";
 import { reconcileOnStart } from "../src/server/sim/reconcile";
 import { ensureWorldId, seedWorld } from "../src/server/seed/world";
+import { applyArchetypes } from "../src/server/seed/archetypes";
+import { getFlag, setFlag } from "../src/server/settings";
 import { generateResidents } from "../src/server/seed/generator";
 import { objectStoreFromEnv } from "../src/server/storage/bucket";
 import { BackupService } from "../src/server/storage/backup";
+import { NewsService } from "../src/server/news/service";
 import { logger } from "../src/server/util/log";
 import { redact } from "../src/server/util/redact";
 
@@ -29,6 +32,10 @@ async function main() {
     log.info("seeded a new world", r as unknown as Record<string, unknown>);
   }
   ensureWorldId(db);
+  const wild = applyArchetypes(db);
+  if (wild.applied) log.info("gave the wild residents their quirks", wild as unknown as Record<string, unknown>);
+  const generation = process.env.WORLD_GENERATION?.trim();
+  if (generation && !getFlag(db, "world.generation")) setFlag(db, "world.generation", generation); // this world was born under it (prestart wiped anything older)
 
   const loaded = loadKeys();
   for (const p of loaded.problems) log.warn(`key file note: ${redact(p)}`);
@@ -42,7 +49,7 @@ async function main() {
   const backup = store ? new BackupService(db, store) : null;
   log.info(store ? `bucket backups enabled (${store.describe()})` : "bucket backups not configured (set BUCKET_* variables to enable)");
 
-  const engine = new Engine({ db, gateway, populate: (n) => generateResidents(db, n), background: backup });
+  const engine = new Engine({ db, gateway, populate: (n) => generateResidents(db, n), background: backup, news: new NewsService(db) });
   const lock = await engine.acquireLock();
   if (!lock.ok) {
     log.error("another worker is already running against this database; exiting");

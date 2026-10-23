@@ -70,9 +70,10 @@ export async function runAgentTurn(deps: TurnDeps, job: Job): Promise<void> {
   }
 
   // nothing new + posted very recently ⇒ usually just not worth a model call
-  if (!ctx.hasSignal && job.reason !== "boot" && st.lastTurnSim && simT - st.lastTurnSim < 3 * HOUR && rng.chance(0.6)) {
+  const quietFeed = ctx.quiet && job.reason !== "boot" && job.priority < 50 && rng.chance(0.5);
+  if (quietFeed || (!ctx.hasSignal && job.reason !== "boot" && st.lastTurnSim && simT - st.lastTurnSim < 3 * HOUR && rng.chance(0.6))) {
     tx(db, () => {
-      recordSkip(db, job, char.id, simT, "nothing new", now);
+      recordSkip(db, job, char.id, simT, quietFeed ? "quiet feed" : "nothing new", now);
       completeJob(db, job.id, now);
       scheduleNextTurn(db, char.id, null, now);
     });

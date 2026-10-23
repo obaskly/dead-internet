@@ -11,6 +11,8 @@ export interface PersonRef {
   name: string;
   avatarSeed: string;
   isHuman: boolean;
+  /** a news-wire account (relays headlines; not a resident) */
+  isWire?: boolean;
 }
 export interface PostView {
   id: string;
@@ -19,7 +21,7 @@ export interface PostView {
   text: string;
   tone: string;
   simTime: number;
-  source: "seed" | "agent" | "user";
+  source: "seed" | "agent" | "user" | "news";
   author: PersonRef | null; // null ⇒ anonymous
   community: { slug: string; name: string; anonymous: boolean } | null;
   parent: { id: string; text: string; author: PersonRef | null } | null;
@@ -31,6 +33,8 @@ export interface PostView {
   topics: string[];
   claim: { id: string; text: string; status: string } | null;
   claimRole: string;
+  /** set when this post is a relayed real headline */
+  news: { outlet: string; category: string; url: string } | null;
 }
 
 export interface SimInfo {
@@ -50,6 +54,7 @@ const POST_SELECT = `
          par.id AS par_id, par.text AS par_text, pa.username AS par_username, pa.name AS par_name, pa.avatar_seed AS par_seed, pa.kind AS par_kind, COALESCE(pcm.is_anonymous,0) AS par_anon,
          rp.id AS rp_id, rp.text AS rp_text, rpa.username AS rp_username, rpa.name AS rp_name, rpa.avatar_seed AS rp_seed, rpa.kind AS rp_kind, COALESCE(rpcm.is_anonymous,0) AS rp_anon,
          cl.text AS claim_text, cl.status AS claim_status,
+         ni.outlet AS n_outlet, ni.category AS n_cat, ni.url AS n_url,
          (SELECT type FROM reactions r WHERE r.post_id = p.id AND r.char_id = @viewer) AS my_reaction,
          (SELECT GROUP_CONCAT(topic) FROM post_topics t WHERE t.post_id = p.id) AS topics
     FROM posts p
@@ -61,9 +66,10 @@ const POST_SELECT = `
     LEFT JOIN posts rp ON rp.id = p.repost_of_id
     LEFT JOIN characters rpa ON rpa.id = rp.author_id
     LEFT JOIN communities rpcm ON rpcm.id = rp.community_id
-    LEFT JOIN claims cl ON cl.id = p.claim_id`;
+    LEFT JOIN claims cl ON cl.id = p.claim_id
+    LEFT JOIN news_items ni ON ni.post_id = p.id`;
 
-const ref = (u: any, n: any, s: any, k: any): PersonRef => ({ username: u, name: n, avatarSeed: s, isHuman: k === "human" });
+const ref = (u: any, n: any, s: any, k: any): PersonRef => ({ username: u, name: n, avatarSeed: s, isHuman: k === "human", isWire: k === "wire" });
 
 function toPostView(r: Record<string, any>): PostView {
   const anon = !!r.c_anon;
@@ -77,6 +83,7 @@ function toPostView(r: Record<string, any>): PostView {
     topics: r.topics ? String(r.topics).split(",") : [],
     claim: r.claim_id ? { id: r.claim_id, text: r.claim_text, status: r.claim_status } : null,
     claimRole: r.claim_role,
+    news: r.n_url ? { outlet: r.n_outlet, category: r.n_cat, url: r.n_url } : null,
   };
 }
 
@@ -154,6 +161,8 @@ export interface PersonCard {
   status: "online" | "away" | "asleep" | "offline";
   activity: number;
   communities: string[];
+  /** what they're known for (public label + one-liner), or null for an ordinary resident */
+  wild: { tag: string; headline: string } | null;
 }
 
 function cardFrom(db: DB, r: Record<string, any>, nowSim: number): PersonCard {
@@ -168,6 +177,7 @@ function cardFrom(db: DB, r: Record<string, any>, nowSim: number): PersonCard {
     followerCount: (db.prepare(`SELECT COUNT(*) AS n FROM follows WHERE followee_id = ?`).get(r.id) as { n: number }).n,
     status: c.kind === "human" ? "online" : hiatus?.hiatus_until_sim && hiatus.hiatus_until_sim > nowSim ? "offline" : av === "asleep" ? "asleep" : av === "working" ? "away" : "online",
     activity: recent,
+    wild: c.identity.wild ? { tag: c.identity.wild.tag, headline: c.identity.wild.headline } : null,
     communities: (db.prepare(`SELECT cm.slug FROM community_members m JOIN communities cm ON cm.id = m.community_id WHERE m.char_id = ? AND cm.is_anonymous = 0`).all(r.id) as { slug: string }[]).map((x) => x.slug),
   };
 }
@@ -179,6 +189,8 @@ export interface PeopleFilter {
   community?: string;
   interest?: string;
   occupation?: string;
+  /** only the residents with something wild about them */
+  wild?: boolean;
   activity?: "high" | "quiet";
   sort?: "name" | "age" | "active" | "followed";
   limit?: number;
@@ -186,13 +198,14 @@ export interface PeopleFilter {
 
 export function listPeople(db: DB, f: PeopleFilter = {}): PersonCard[] {
   const nowSim = simNow(db);
-  const where: string[] = ["1=1"];
+  const where: string[] = ["c.kind <> 'wire'"];
   const params: Record<string, any> = {};
   if (f.minAge) { where.push("c.age >= @minAge"); params.minAge = f.minAge; }
   if (f.maxAge) { where.push("c.age <= @maxAge"); params.maxAge = f.maxAge; }
   if (f.community) { where.push("c.id IN (SELECT m.char_id FROM community_members m JOIN communities cm ON cm.id = m.community_id WHERE cm.slug = @community AND cm.is_anonymous = 0)"); params.community = f.community; }
   if (f.interest) { where.push("lower(c.interests) LIKE @interest"); params.interest = `%${f.interest.toLowerCase()}%`; }
   if (f.occupation) { where.push("lower(c.occupation) LIKE @occ"); params.occ = `%${f.occupation.toLowerCase()}%`; }
+  if (f.wild) where.push("json_extract(c.identity, '$.wild.tag') IS NOT NULL");
   if (f.q) {
     const q = ftsQuery(f.q);
     if (q) { where.push("c.seq IN (SELECT rowid FROM characters_fts WHERE characters_fts MATCH @fts)"); params.fts = q; }
@@ -283,7 +296,7 @@ export function search(db: DB, qRaw: string, viewerId?: string | null) {
   const fts = ftsQuery(q);
   const like = `%${q.toLowerCase().replace(/[%_]/g, "")}%`;
   const people = q ? listPeople(db, { q, limit: 12 }) : [];
-  const peopleLike = q.length >= 2 ? (db.prepare(`SELECT * FROM characters WHERE lower(username) LIKE ? OR lower(name) LIKE ? OR lower(occupation) LIKE ? LIMIT 12`).all(like, like, like) as Record<string, any>[]).map((r) => cardFrom(db, r, simNow(db))) : [];
+  const peopleLike = q.length >= 2 ? (db.prepare(`SELECT * FROM characters WHERE kind <> 'wire' AND (lower(username) LIKE ? OR lower(name) LIKE ? OR lower(occupation) LIKE ?) LIMIT 12`).all(like, like, like) as Record<string, any>[]).map((r) => cardFrom(db, r, simNow(db))) : [];
   const merged = [...people, ...peopleLike.filter((p) => !people.some((x) => x.username === p.username))].slice(0, 12);
   let posts: PostView[] = [];
   if (fts) {

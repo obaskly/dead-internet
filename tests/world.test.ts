@@ -324,7 +324,8 @@ describe("events keep their causes", () => {
   it("new storylines emerge on their own when many different people converge on one topic", () => {
     const d = seededDb();
     const names = ["camilareyes", "teo_no_signal", "rafa_moves", "minacho", "pernille_books", "tunde_coach"];
-    for (const [i, n] of names.entries()) createPost(d, { authorId: idOf(d, n), text: `Has anyone else seen the strange #harbourlights tonight? take ${i}`, source: "agent" });
+    const wordings = ["Strange glow over the water just now, #harbourlights again?", "Anyone know what's behind these #harbourlights? Third night running.", "my cat won't stop staring out the window at the #harbourlights", "walked the pier at ten and the #harbourlights were bright as anything", "Pretty sure the #harbourlights are the council testing something and not telling us.", "orange green orange, the #harbourlights have a rhythm to them honestly"];
+    for (const [i, n] of names.entries()) createPost(d, { authorId: idOf(d, n), text: wordings[i], source: "agent" });
     const born = emergeStorylines(d, simNow(d));
     expect(born.length).toBe(1);
     expect(listStorylines(d).some((s) => s.title === "#harbourlights" && s.origin === "emergent")).toBe(true);

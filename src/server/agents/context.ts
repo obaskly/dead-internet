@@ -1,5 +1,5 @@
 import type { DB } from "../db";
-import { DAY, HOUR, MIN, formatSim, simAgo, simNow } from "../clock";
+import { DAY, HOUR, MIN, formatSim, hourOfDay, simAgo, simNow } from "../clock";
 import { clamp01, ftsQuery, oneLine, safeJson } from "../util/text";
 import { rng } from "../util/rng";
 import { beliefsFor, claimsKnownBy } from "../world/claims";
@@ -11,6 +11,9 @@ import { storylinesFor } from "../world/storylines";
 import { searchAllowance } from "./search";
 import { injectionHint } from "./integrity";
 import { computeTrends } from "../world/trends";
+import { openerHabits, overusedPhrases, threadStats } from "../world/texture";
+import { LENGTH_HINT, dayImpulse, moodTexture, pickLength, wildReminder } from "./style";
+import { newsForResident } from "../news/relevance";
 import type { Character, CharacterState, Memory } from "../world/types";
 import type { Job } from "../sim/scheduler";
 
@@ -48,6 +51,10 @@ export interface TurnContext {
   claimIds: string[];
   communities: { slug: string; id: string; name: string }[];
   hasSignal: boolean;
+  /** news posts shown to them this turn (marked as seen once they have acted) */
+  shownNewsIds: string[];
+  /** nothing fresh and nothing addressed to them: a turn they would realistically skip */
+  quiet: boolean;
 }
 
 const word = (v: number, lo: string, mid: string, hi: string, a = 0.34, b = 0.66) => (v < a ? lo : v > b ? hi : mid);
@@ -174,7 +181,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
          LEFT JOIN communities cm ON cm.id = p.community_id
          LEFT JOIN posts par ON par.id = p.parent_id
          LEFT JOIN characters pc ON pc.id = par.author_id
-        WHERE p.seq > ? AND p.author_id <> ? AND p.kind <> 'repost' AND (
+        WHERE p.seq > ? AND p.author_id <> ? AND p.kind <> 'repost' AND c.kind <> 'wire' AND (
               p.community_id IN (SELECT community_id FROM community_members WHERE char_id = ?)
            OR p.author_id IN (SELECT followee_id FROM follows WHERE follower_id = ?)
            OR p.community_id IS NULL)
@@ -191,7 +198,9 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   const interestWords = [...char.interests, ...char.hobbies].flatMap((s) => s.toLowerCase().split(/[^a-z]+/)).filter((w) => w.length > 3);
   const storyKw = new Set(storylinesFor(db, charId, 4).flatMap((s) => s.keywords));
 
-  const scored = cand
+  const rootOf = (p: Record<string, any>) => (p.root_id ?? p.id) as string;
+  const tstats = threadStats(db, [...new Set(cand.map(rootOf))], charId, nowSim);
+  const ranked = cand
     .filter((p) => !shownNotifPostIds.has(p.id))
     .map((p) => {
       const rel = rels.get(p.author_id);
@@ -199,7 +208,16 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
       if (follows.has(p.author_id)) s += 1.6;
       if (rel) s += { stranger: 0.2, acquaintance: 1.2, friend: 2.4, close_friend: 3, colleague: 1.6, family: 2.2, partner: 2.8, ex: 2.4, rival: 2.6, estranged: 1.8 }[rel.status as string] ?? 0.5;
       if (rel && rel.tension > 0.4) s += 1;
-      s += Math.min(2, p.reply_count * 0.35 + p.reaction_count * 0.12);
+      // popularity only nudges: if it dominated, one busy thread would swallow everybody's attention
+      s += Math.min(0.8, p.reply_count * 0.12 + p.reaction_count * 0.1);
+      // fresh top-level posts (especially ones nobody has answered yet) are what people actually notice and react to
+      if (p.kind === "post") s += 1.3 + (p.reply_count === 0 ? 0.8 : 0);
+      const ts = tstats.get(rootOf(p));
+      if (ts) {
+        s -= Math.min(3.5, Math.max(0, ts.replies - 3) * 0.45); // a thread that is already busy
+        s -= Math.min(3, ts.mine * 1.2); // you've already had your say there
+        if (ts.mine === 0 && ts.replies >= 6 && p.kind === "reply") s -= 1.5; // a crowd you're not part of
+      }
       const text = String(p.text).toLowerCase();
       if (interestWords.some((w) => text.includes(w))) s += 1;
       for (const k of storyKw) if (text.includes(k)) { s += 1.4; break; }
@@ -208,9 +226,26 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
       s += (p.seq / Math.max(1, feedMaxSeq)) * 0.8 + rng.range(0, 0.7);
       return { p, s };
     })
-    .sort((a, b) => b.s - a.s)
-    .slice(0, 8)
-    .sort((a, b) => a.p.seq - b.p.seq);
+    .sort((a, b) => b.s - a.s);
+  // what you actually see: never more than two posts from the same thread, and room for fresh top-level posts
+  const picked: typeof ranked = [];
+  const perRoot = new Map<string, number>();
+  for (const c of ranked) {
+    const r = rootOf(c.p);
+    if ((perRoot.get(r) ?? 0) >= 2) continue;
+    picked.push(c);
+    perRoot.set(r, (perRoot.get(r) ?? 0) + 1);
+    if (picked.length >= 8) break;
+  }
+  for (const c of ranked) {
+    if (picked.filter((x) => x.p.kind === "post").length >= 3) break;
+    if (c.p.kind !== "post" || picked.includes(c)) continue;
+    let at = -1;
+    for (let i = picked.length - 1; i >= 0; i--) if (picked[i].p.kind !== "post") { at = i; break; }
+    if (at < 0) break;
+    picked[at] = c;
+  }
+  const scored = picked.sort((a, b) => a.p.seq - b.p.seq);
 
   const shownPosts = scored.map(({ p }) => ({
     id: p.id as string, authorId: p.author_id as string, claimId: (p.claim_id as string | null), eventId: p.event_id as string | null, seq: p.seq as number,
@@ -230,7 +265,9 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     const meta = [p.comm_name ? p.comm_name : "town square", simAgo(p.sim_time, nowSim), p.anon ? "" : `${p.followers} follower${p.followers === 1 ? "" : "s"}${relTag}`, p.reply_count ? `↩${p.reply_count}` : "", p.reaction_count ? `♥${p.reaction_count}` : ""].filter(Boolean).join(", ");
     const replyTo = p.kind === "reply" ? ` (replying to @${p.parent_username}: “${oneLine(p.parent_text ?? "", 70)}”)` : "";
     const claim = p.claim_id ? ` [claim ${p.claim_id}]` : "";
-    return `  [${p.id}] ${who} (${meta})${replyTo}${claim}: “${oneLine(p.text, 280)}”${injectionHint(p.text)}`;
+    const ts = tstats.get(rootOf(p));
+    const busy = ts && ts.replies >= 6 ? ` [busy thread: ${ts.replies} replies lately${ts.mine ? `, ${ts.mine} of them yours` : ""}]` : "";
+    return `  [${p.id}] ${who} (${meta})${replyTo}${claim}${busy}: “${oneLine(p.text, 280)}”${injectionHint(p.text)}`;
   });
 
   // ---- goals / people / memories ---------------------------------------------------------------
@@ -305,11 +342,31 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   const triggerSummary = reasons.join("; ");
   const causeEventId = dms[0]?.eventId ?? reps[0]?.eventId ?? job.triggerEventId ?? null;
 
-  const hasSignal = dms.length > 0 || notifications.length > 0 || shownPosts.length > 0 || goals.some((g) => g.due_sim && g.due_sim < nowSim);
+  // real headlines they'd plausibly notice (not every time: people don't read the news on every glance at their phone)
+  const news = rng.chance(0.6) ? newsForResident(db, char, nowReal, 2) : [];
+  const newsLines = news.map((n) => `  [${n.postId}] ${n.outlet} · ${n.categoryLabel}, ${n.ageMinutes < 2 ? "just now" : n.ageMinutes < 90 ? `${n.ageMinutes} min ago` : `${Math.round(n.ageMinutes / 60)}h ago`}: “${oneLine(n.title, 200)}”${n.summary ? ` — ${oneLine(n.summary, 200)}` : ""}`);
+  const freshTop = scored.filter(({ p }) => p.kind === "post").length;
+  const quiet = dms.length === 0 && notifications.length === 0 && freshTop === 0 && news.length === 0 && !goals.some((g) => g.due_sim && g.due_sim < nowSim);
+  const hasSignal = dms.length > 0 || notifications.length > 0 || shownPosts.length > 0 || news.length > 0 || goals.some((g) => g.due_sim && g.due_sim < nowSim);
 
   // ---- assemble --------------------------------------------------------------------------------
   const activity = describeActivity(char, nowSim);
   const sec = (title: string, lines: string[], empty = "  (nothing)") => `${title}\n${lines.length ? lines.join("\n") : empty}`;
+  // how this particular message should come out: sampled fresh each turn (length, mood, openers), plus something from
+  // their own day, plus the catchphrases everybody is sick of by now
+  const hour = hourOfDay(nowSim);
+  const habits = openerHabits(db, charId);
+  const overused = overusedPhrases(db, nowSim, { excludeAuthorId: charId, limit: 5 });
+  const wild = char.identity.wild;
+  // ordinary residents often post about their own day; the wild ones mostly do their thing instead
+  const impulse = rng.chance(wild ? 0.2 : 0.75) ? dayImpulse(char, activity, hour, rng) : "";
+  const wildLine = wild && rng.chance(0.9) ? wildReminder(wild, rng) : "";
+  const styleLines = [
+    LENGTH_HINT[pickLength(char.voice, state, hour, rng)],
+    ...moodTexture(state, hour, { wild: !!wild }),
+    habits.repeatedOpener ? `You've been opening with “${habits.repeatedOpener}…” a lot lately; start differently.` : "",
+    habits.nameFirstShare >= 0.4 ? "You keep opening with the other person's name and a comma; just start talking." : "",
+  ].filter(Boolean);
   const prompt = [
     `NOW: ${formatSim(nowSim)}. You are ${activity}. Mood: ${moodLabel(state.mood)}. Energy: ${word(state.energy, "drained", "okay", "energetic")}. Stress: ${word(state.stress, "low", "moderate", "high")}. Confidence: ${word(state.confidence, "shaky", "steady", "high")}.`,
     `WHY YOU'RE LOOKING AT YOUR PHONE: ${triggerSummary}.`,
@@ -318,6 +375,11 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     sec("PRIVATE MESSAGES:", inbox, "  (none waiting)"),
     sec("NOTIFICATIONS:", notifLines, "  (nothing new)"),
     sec("YOUR FEED (what you scrolled past just now):", feedLines, "  (nothing new)"),
+    news.length ? sec("THE NEWS (real headlines that just came across your phone; react the way you naturally would, or ignore them. To comment on one, REPLY to its id so people see it under the story):", newsLines) : "",
+    wildLine,
+    impulse ? `FROM YOUR OWN DAY (if you feel like posting, a fresh post about something like this beats chiming into someone else's thread): ${impulse}` : "",
+    `HOW THIS ONE SHOULD COME OUT: ${styleLines.join(" ")}`,
+    overused.length ? `PHRASES THAT ARE EVERYWHERE LATELY (you're sick of them; don't use them): ${overused.map((o) => `“${o.phrase}”`).join(", ")}` : "",
     sec("WHAT YOU REMEMBER (relevant to now):", memories.map((m) => memLine(m, nowSim)), "  (nothing in particular)"),
     sec("PEOPLE YOU KNOW (your own feelings, not facts):", people.map((p) => "  " + relPhrase(p)), "  (you don't have close ties yet)"),
     rosterLines.length ? sec("OTHER PEOPLE YOU'VE MET (by name):", rosterLines) : "",
@@ -349,6 +411,8 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     claimIds,
     communities: joined,
     hasSignal,
+    shownNewsIds: news.map((n) => n.postId),
+    quiet,
   };
 }
 

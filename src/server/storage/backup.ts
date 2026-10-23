@@ -130,7 +130,7 @@ export async function snapshotDatabase(db: DB, store: ObjectStore, now = Date.no
     const key = `snapshots/history/${stamp}.db.gz`;
     await store.put(key, gz, "application/gzip");
     await store.put("snapshots/latest.db.gz", gz, "application/gzip");
-    await store.put("snapshots/latest.json", JSON.stringify({ at: new Date(now).toISOString(), bytes: gz.length, worldId: getFlag(db, "world.id"), maxSeqs: maxSeqs(db) }), "application/json");
+    await store.put("snapshots/latest.json", JSON.stringify({ at: new Date(now).toISOString(), bytes: gz.length, worldId: getFlag(db, "world.id"), generation: getFlag(db, "world.generation"), maxSeqs: maxSeqs(db) }), "application/json");
     // keep the 8 newest history snapshots
     const hist = (await store.list("snapshots/history/")).sort((a, b) => b.key.localeCompare(a.key));
     for (const old of hist.slice(8)) await store.delete(old.key);
@@ -202,7 +202,9 @@ export async function restoreIfEmpty(store: ObjectStore, dbPath: string): Promis
   let replayed = 0;
   let skippedSegments = 0;
   try {
-    const segs = await store.list("characters/");
+    const owners = new Set((db.prepare(`SELECT id FROM characters`).all() as { id: string }[]).map((r) => r.id));
+    // only this world's characters: journals left behind by some other world must never be mixed in
+    const segs = (await store.list("characters/")).filter((s) => owners.has(s.key.split("/")[1]));
     for (const t of TABLES) {
       const mine = segs.filter((s) => s.key.includes(`/${t.table}/`) && s.key.endsWith(".jsonl.gz"));
       for (const s of mine.sort((a, b) => a.key.localeCompare(b.key))) {

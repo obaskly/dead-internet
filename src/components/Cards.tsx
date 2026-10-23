@@ -15,32 +15,30 @@ export function StatusDot({ status }: { status: PersonCard["status"] }) {
 
 export function PersonCardView({ p }: { p: PersonCard }) {
   return (
-    <Link href={`/u/${p.username}`} className="hud hud-hover block p-3.5 h-full">
+    <Link href={`/u/${p.username}`} className="card p-3.5 h-full">
       <div className="flex gap-3">
-        <Avatar seed={p.avatarSeed} human={p.isHuman} size={48} title={p.name} />
-        <div className="min-w-0">
-          <div className="font-semibold leading-tight truncate">{p.name}</div>
-          <div className="mono text-[12px] text-dim">@{p.username}</div>
+        <Avatar seed={p.avatarSeed} human={p.isHuman} size={44} title={p.name} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2"><span className="font-semibold leading-tight truncate">{p.name}</span><StatusDot status={p.status} /></div>
+          <div className="mono text-[12px] text-dim truncate">@{p.username}</div>
           <div className="text-[12px] text-dim mt-0.5 truncate">{p.age} · {p.occupation}</div>
         </div>
-        <div className="ml-auto"><StatusDot status={p.status} /></div>
       </div>
-      <p className="mt-2.5 text-[13px] text-ink/85 line-clamp-2 min-h-[2.6em]">{p.bio || p.personalitySummary}</p>
-      <div className="mt-2.5 flex flex-wrap gap-1.5">{p.interests.slice(0, 3).map((i) => <span key={i} className="chip">{i}</span>)}</div>
-      <div className="mt-2.5 flex items-center gap-4 label"><span>{p.postCount} posts</span><span>{p.followerCount} followers</span><span className="truncate">{p.location.replace("Port Vesper", "PV")}</span></div>
+      {p.wild ? <div className="mt-2.5"><span className="chip chip-alert" title={p.wild.headline}>{p.wild.tag}</span></div> : null}
+      <p className="mt-2.5 text-[13px] text-ink/85 line-clamp-2">{p.wild ? p.wild.headline : p.bio || p.personalitySummary}</p>
     </Link>
   );
 }
 
 export function CommunityCardView({ c }: { c: CommunityCard }) {
   return (
-    <Link href={`/c/${c.slug}`} className="hud hud-hover block p-4 h-full">
+    <Link href={`/c/${c.slug}`} className="card p-4 h-full">
       <div className="flex items-center gap-2">
-        <span className="label signal">{`// ${c.category}`}</span>
+        <span className="label">{c.category}</span>
         {c.anonymous ? <span className="chip chip-amber">anonymous</span> : null}
         {c.isMember ? <span className="chip chip-signal ml-auto">joined</span> : null}
       </div>
-      <h3 className="display text-3xl mt-2">{c.name}</h3>
+      <h3 className="display text-[1.7rem] mt-1.5">{c.name}</h3>
       <p className="text-dim text-[13px] mt-1.5 line-clamp-3">{c.description}</p>
       <div className="mt-3 flex gap-4 label"><span>{c.members} members</span><span>{c.posts24h} posts today</span></div>
     </Link>

@@ -36,6 +36,21 @@ export interface Schedule {
 
 export type SocialMode = "poster" | "replier" | "lurker" | "balanced" | "conversationalist";
 
+/** The one thing that makes a resident worth watching (a ragebaiter, a conspiracy theorist, a fixation...). Part of who they are. */
+export interface WildTrait {
+  kind: string;
+  /** short public label, e.g. "RAGEBAITER" */
+  tag: string;
+  /** public one-liner for their profile */
+  headline: string;
+  /** private: how it feels from the inside (goes into their persona; never shown publicly) */
+  persona: string;
+  /** private: concrete ways it shows up */
+  behaviours: string[];
+  /** private: the username of the one person they can't resist picking at */
+  nemesis?: string;
+}
+
 /** Stable sense-of-self: what makes this person *this* person, independent of any conversation. */
 export interface Identity {
   pronouns: string;
@@ -43,6 +58,7 @@ export interface Identity {
   values: string[]; // what they care about most
   catchphrases: string[]; // verbal habits they genuinely repeat
   formative: string[]; // defining life events; seeded as permanent personal memories
+  wild?: WildTrait;
 }
 
 export interface Character {
@@ -50,7 +66,7 @@ export interface Character {
   id: string;
   username: string;
   name: string;
-  kind: "ai" | "human";
+  kind: "ai" | "human" | "wire";
   age: number;
   occupation: string;
   education: string;

@@ -79,7 +79,29 @@ export function Observatory({ initial, map }: { initial: Status; map: React.Reac
         </Panel>
       </div>
 
+      <Panel title="REALISM METERS" aside={<span className="label">{s.realism.enough ? `last ${s.realism.windowHours} sim hours · ${s.realism.posts} posts` : "warming up…"}</span>}>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-6 gap-y-4">
+          {([
+            ["ORIGINAL POSTS", `${Math.round((1 - s.realism.replyShare) * 100)}%`, "share of posts that start a new topic"],
+            ["TOWN TALKING", `${Math.round(s.realism.authorShare * 100)}%`, "share of residents who spoke recently"],
+            ["BIGGEST THREAD", s.realism.biggestThread ? `${Math.round(s.realism.biggestThread.share * 100)}%` : "–", "share of all replies held by the single busiest thread"],
+            ["FRICTION", `${Math.round(s.realism.tone.friction * 100)}%`, "posts that disagree, snipe or dismiss"],
+            ["SHORT REPLIES", `${Math.round(s.realism.length.shortShare * 100)}%`, "posts of 40 characters or less"],
+            ["MEDIAN LENGTH", `${s.realism.length.median}`, "characters in the typical post"],
+          ] as const).map(([k, v, hint]) => <div key={k} title={hint}><div className="label">{k}</div><div className="tele text-2xl text-signal">{v}</div></div>)}
+        </div>
+        {s.realism.repeatedPhrases.length ? <p className="text-[12px] text-dim mt-3">Phrases spreading between residents: {s.realism.repeatedPhrases.map((p) => `“${p.phrase}” (${p.authors})`).join(", ")}</p> : null}
+        {s.realism.warnings.length ? <ul className="mt-3 space-y-1">{s.realism.warnings.map((w) => <li key={w} className="chip chip-amber !normal-case !tracking-normal text-[11px]">{w}</li>)}</ul> : s.realism.enough ? <p className="text-[12px] text-signal mt-3">Nothing looks off.</p> : null}
+      </Panel>
+
       <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
+        <Panel title="NEWS DESK" live={s.news.enabled}>
+          <Row k="desk" v={<span className={s.news.enabled ? "text-signal" : "text-amber"}>{s.news.enabled ? "relaying real headlines" : "paused"}</span>} />
+          <Row k="headlines · 24h" v={s.news.today} />
+          <Row k="headlines · all time" v={s.news.total} />
+          <Row k="last pull" v={s.news.lastRunAt ? `${dur(s.now - s.news.lastRunAt)} ago` : "not yet"} />
+          {s.news.lastError ? <Row k="last problem" v={<span className="text-amber">{s.news.lastError}</span>} /> : null}
+        </Panel>
         <Panel title="SCHEDULER HEALTH" live={s.scheduler.workerAlive}>
           <Row k="worker" v={<span className={s.scheduler.workerAlive ? "text-signal" : "text-alert"}>{s.scheduler.workerAlive ? "running" : "offline"}</span>} />
           <Row k="uptime" v={dur(s.scheduler.uptimeMs)} />

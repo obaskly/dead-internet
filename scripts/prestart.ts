@@ -10,12 +10,32 @@ import { PATHS } from "../src/server/config";
 import { objectStoreFromEnv } from "../src/server/storage/bucket";
 import { localHasWorld, restoreIfEmpty } from "../src/server/storage/backup";
 import { openDb } from "../src/server/db";
+import { applyWorldGeneration } from "../src/server/storage/generation";
 import { redact } from "../src/server/util/redact";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
   const store = objectStoreFromEnv();
+  const generation = process.env.WORLD_GENERATION?.trim();
+  if (generation) {
+    let done = false;
+    for (const wait of [0, 3000, 8000, 15000]) {
+      if (wait) await sleep(wait);
+      try {
+        const g = await applyWorldGeneration(store, PATHS.dbPath, generation);
+        console.log(`[prestart] world generation "${generation}": ${g.action}${g.purged ? ` (${g.purged} bucket objects removed)` : ""}`);
+        done = true;
+        break;
+      } catch (e) {
+        console.error(`[prestart] world-generation reset attempt failed: ${redact(e).slice(0, 200)}`);
+      }
+    }
+    if (!done) {
+      console.error("[prestart] refusing to start: could not complete the requested world reset (the bucket is unreachable). Nothing was deleted locally.");
+      process.exit(1);
+    }
+  }
   if (!store) {
     console.log("[prestart] no bucket configured; using local database only");
   } else {

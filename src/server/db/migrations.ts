@@ -37,7 +37,7 @@ CREATE TABLE characters (
   id TEXT NOT NULL UNIQUE,
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
   name TEXT NOT NULL,
-  kind TEXT NOT NULL DEFAULT 'ai' CHECK (kind IN ('ai','human')),
+  kind TEXT NOT NULL DEFAULT 'ai' CHECK (kind IN ('ai','human','wire')),
   age INTEGER NOT NULL CHECK (age BETWEEN 13 AND 110),
   occupation TEXT NOT NULL,
   education TEXT NOT NULL DEFAULT '',
@@ -250,7 +250,7 @@ CREATE TABLE posts (
   tone TEXT NOT NULL DEFAULT 'neutral',
   claim_id TEXT REFERENCES claims(id) ON DELETE SET NULL,
   claim_role TEXT NOT NULL DEFAULT 'none',
-  source TEXT NOT NULL DEFAULT 'agent' CHECK (source IN ('seed','agent','user')),
+  source TEXT NOT NULL DEFAULT 'agent' CHECK (source IN ('seed','agent','user','news')),
   event_id TEXT,
   sim_time INTEGER NOT NULL,
   created_real INTEGER NOT NULL,
@@ -627,8 +627,30 @@ CREATE TABLE post_views (
 );
 `;
 
+const m004 = `
+-- The news wire: real headlines from public feeds, each of which becomes one post by a "wire" account.
+CREATE TABLE news_items (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  feed TEXT NOT NULL,
+  outlet TEXT NOT NULL,
+  category TEXT NOT NULL,
+  guid TEXT NOT NULL,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL,
+  published_real INTEGER,
+  fetched_real INTEGER NOT NULL,
+  post_id TEXT REFERENCES posts(id) ON DELETE SET NULL,
+  UNIQUE (feed, guid)
+);
+CREATE INDEX news_items_post ON news_items(post_id);
+CREATE INDEX news_items_time ON news_items(fetched_real DESC);
+`;
+
 export const MIGRATIONS: Migration[] = [
   { id: "001_init", sql: m001 },
   { id: "002_ledger_search", sql: m002 },
   { id: "003_histories", sql: m003 },
+  { id: "004_news", sql: m004 },
 ];

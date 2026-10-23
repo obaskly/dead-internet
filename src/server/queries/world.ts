@@ -4,6 +4,7 @@ import { HOUR, simNow } from "../clock";
 import { getFlag, getSettings } from "../settings";
 import { startOfUtcDay, startOfUtcMonth, usageSince } from "../llm/gateway";
 import { eventChain } from "../world/events";
+import { computeRealism } from "../world/realism";
 import { safeJson } from "../util/text";
 import { getPost, simInfo, type PersonRef, type PostView } from "./social";
 
@@ -139,6 +140,7 @@ export function getStatus(db: DB, opts: { admin?: boolean } = {}) {
     const i = 29 - Math.floor((now - r.created_real) / 120_000);
     if (i >= 0 && i < 30) bins[i]++;
   }
+  const realism = computeRealism(db, sNow);
   const searchUnavailable = getFlag(db, "search.unavailable");
   const noKeys = keys.length === 0;
 
@@ -146,6 +148,7 @@ export function getStatus(db: DB, opts: { admin?: boolean } = {}) {
     now,
     sim: simInfo(db),
     mode: noKeys ? "demo" : data.aiState && data.aiState !== "ok" ? "paused" : "live",
+    realism,
     ai: { state: (data.aiState as string) ?? (noKeys ? "no_keys" : "unknown"), message: (data.aiMessage as string) ?? "", model: s["llm.model"], effort: s["llm.effort"], thinking: s["llm.thinking"],
       servedModels: (db.prepare(`SELECT model, COUNT(*) AS n FROM api_usage WHERE status = 'ok' AND created_real >= ? GROUP BY model ORDER BY n DESC LIMIT 5`).all(now - 6 * 3_600_000) as { model: string; n: number }[]) },
     population: {
@@ -204,6 +207,13 @@ export function getStatus(db: DB, opts: { admin?: boolean } = {}) {
     search: { enabled: s["search.enabled"], unavailable: searchUnavailable, today: day.webSearches, dailyLimit: s["search.dailyLimit"] },
     activity: bins,
     backup: data.background ?? null,
+    news: {
+      enabled: s["news.enabled"] && s["news.perDay"] > 0,
+      today: n(db, `SELECT COUNT(*) AS n FROM news_items WHERE post_id IS NOT NULL AND fetched_real >= ?`, now - 24 * 3_600_000),
+      total: n(db, `SELECT COUNT(*) AS n FROM news_items WHERE post_id IS NOT NULL`),
+      lastRunAt: (data.news?.lastRunAt as number | null) ?? null,
+      lastError: (data.news?.lastError as string | null) ?? null,
+    },
     settings: { running: s["sim.running"], speed: s["sim.speed"], maxActive: s["agents.maxActive"], targetPopulation: s["population.target"], maxConcurrency: s["llm.maxConcurrency"] },
   };
 }

@@ -14,7 +14,17 @@ export function rateLimit(key: string, limit: number, windowMs: number): { ok: b
   return { ok: true, retryAfterMs: 0 };
 }
 
+const looksLikeIp = (s: string) => /^[0-9a-f:.]{3,45}$/i.test(s);
+
+/**
+ * Who is this? Behind Cloudflare the real visitor address is in `CF-Connecting-IP` (Cloudflare overwrites it, so it can't
+ * be spoofed through the proxy); otherwise the first X-Forwarded-For entry; otherwise X-Real-IP.
+ */
 export function clientKey(req: Request): string {
-  const xf = req.headers.get("x-forwarded-for");
-  return (xf?.split(",")[0] ?? req.headers.get("x-real-ip") ?? "local").trim();
+  const cf = req.headers.get("cf-connecting-ip")?.trim();
+  if (cf && looksLikeIp(cf)) return cf;
+  const xf = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (xf && looksLikeIp(xf)) return xf;
+  const real = req.headers.get("x-real-ip")?.trim();
+  return real && looksLikeIp(real) ? real : "local";
 }

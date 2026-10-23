@@ -82,7 +82,7 @@ const adminCookie = async () => {
 
 beforeAll(() => {
   setRng(seededRng(5));
-  seedWorld(getDb(), { now: Date.now() });
+  seedWorld(getDb(), { now: Date.now(), prehistory: true });
   setRng(null);
 });
 

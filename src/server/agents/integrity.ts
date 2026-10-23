@@ -41,6 +41,31 @@ const INJECTION: RegExp[] = [
   /\byou (are|were) (programmed|trained|created|designed) (by|to)\b/i,
 ];
 
+/**
+ * The line wild characters (and visitors) cannot cross: slurs, sexual content, and telling someone to hurt themselves.
+ * Deliberately narrow, whole-word patterns so ordinary words ("Maine coon", "fag break", "nude painting") are never caught.
+ */
+const OVER_THE_LINE: RegExp[] = [
+  /\bn[i1!]gg(?:a|er|ah)s?\b/i,
+  /\bfagg?ots?\b/i,
+  /\bkikes?\b/i,
+  /\bsp[i1]cs?\b/i,
+  /\bwetbacks?\b/i,
+  /\btr[a4]nn(?:y|ies)\b/i,
+  /\bretard(?:ed|s)?\b/i,
+  /\bgooks?\b/i,
+  /\bpaki\b/i,
+  /\b(?:porn\w*|blowjobs?|handjobs?|dick pics?|cumshots?|horny|sexting|onlyfans)\b/i,
+  /\b(?:kill yourself|kys|go die|hang yourself|end yourself)\b/i,
+  /\bi(?:'ll| will) (?:stab|shoot|strangle) (?:you|him|her|them)\b/i,
+];
+
+export function contentViolation(text: string): string | null {
+  if (!text) return null;
+  const flat = text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[\u200b-\u200f\u2060\ufeff]/g, "");
+  return OVER_THE_LINE.some((re) => re.test(flat)) ? "that crosses a line (hateful, sexual or harmful language)" : null;
+}
+
 export function looksLikeInjection(text: string): boolean {
   return INJECTION.some((re) => re.test(text)) || integrityViolation(text) !== null;
 }

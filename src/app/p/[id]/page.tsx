@@ -7,7 +7,16 @@ import { PostCard } from "@/components/PostCard";
 import { Composer } from "@/components/Composer";
 import { AutoRefresh } from "@/components/AutoRefresh";
 
-export const metadata = { title: "Conversation" };
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const first = getThread(getDb(), id)?.items.find((p) => p.id === id);
+  if (!first) return { title: "Conversation" };
+  const who = first.author ? `${first.author.name} (@${first.author.username})` : "Anonymous"; // anonymous posts stay anonymous in link previews too
+  const text = first.text.replace(/\s+/g, " ").trim();
+  const title = `${who}: ${text.length > 70 ? `${text.slice(0, 69)}…` : text}`;
+  const description = first.news ? `${text} — via ${first.news.outlet}` : text.slice(0, 220);
+  return { title, description, openGraph: { title, description, type: "article" as const }, twitter: { card: "summary" as const, title, description } };
+}
 export default async function Thread({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const v = await currentViewer();

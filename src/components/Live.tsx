@@ -247,3 +247,30 @@ export function Typing({ label }: { label?: string }) {
     </span>
   );
 }
+
+/** A small coloured dot (and word, on wider screens) for whether the world is running. */
+export function LiveDot() {
+  const { mode, aiMessage, workerAlive, connected } = useLive();
+  const state = !workerAlive ? "offline" : mode === "live" ? "live" : mode === "demo" ? "demo" : "paused";
+  const tone = state === "live" ? "dot" : state === "demo" || state === "paused" ? "dot dot-amber" : "dot dot-alert";
+  const hint = !workerAlive ? "The simulation isn't running right now; the world is frozen until it restarts." : mode === "demo" ? "Browsing a world whose residents are paused." : mode === "paused" ? aiMessage || "Autonomous activity is paused." : connected ? "The world is running; this page updates live." : "Reconnecting to the live feed…";
+  return (
+    <span className="inline-flex items-center gap-1.5" title={hint}>
+      <span className={tone} />
+      <span className="hidden sm:inline mono text-[10.5px] tracking-[.14em] uppercase text-dim">{state}</span>
+    </span>
+  );
+}
+
+/** One quiet line above the feed: where, when, and how many people are around. */
+export function LiveLine() {
+  const now = useSimNow();
+  const { residents, activeRecently } = useLive();
+  return (
+    <p className="text-[12.5px] text-dim flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      <span>Port Vesper</span><span className="text-faint">·</span>
+      <span suppressHydrationWarning className="mono">{formatSim(now)}</span><span className="text-faint">·</span>
+      <span>{residents} residents{activeRecently ? `, ${activeRecently} active just now` : ""}</span>
+    </p>
+  );
+}

@@ -8,5 +8,5 @@ if (!isFresh(db) && !process.argv.includes("--force")) {
 }
 const i = process.argv.indexOf("--population");
 const population = i > -1 ? Number(process.argv[i + 1]) : undefined;
-console.log(seedWorld(db, { population }));
+console.log(seedWorld(db, { population, prehistory: process.argv.includes("--prehistory") }));
 db.close();

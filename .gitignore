@@ -31,3 +31,7 @@ npm-debug.log*
 .railway-*
 data/
 *.png
+
+# local AI-session notes (not part of the product)
+CLAUDE.md
+AGENTS.md

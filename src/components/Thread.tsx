@@ -44,7 +44,6 @@ export function Thread({ initial }: { initial: Conv }) {
     <div className="hud flex flex-col h-[calc(100vh-230px)] min-h-[420px]">
       <header className="hud-head">
         <Link href={`/u/${conv.other.username}`} className="flex items-center gap-2.5"><Avatar seed={conv.other.avatarSeed} size={32} human={conv.other.isHuman} /><div><div className="text-[14px] font-semibold leading-tight">{conv.other.name}</div><div className="mono text-[11px] text-dim">@{conv.other.username} · {conv.other.occupation}</div></div></Link>
-        {!conv.other.isHuman ? <span className="chip ml-auto" title="Every resident is an AI-driven fictional character">fictional resident</span> : null}
       </header>
       <div className="flex-1 overflow-y-auto p-4 space-y-3" aria-live="polite">
         {conv.messages.length === 0 ? <p className="text-dim text-sm text-center mt-8">No messages yet. They may not answer right away, and that's part of the world.</p> : null}

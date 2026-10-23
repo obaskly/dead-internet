@@ -24,6 +24,8 @@ export interface EngineOptions {
   /** called when the target population exceeds the current one */
   populate?: (count: number) => number;
   background?: BackgroundService | null;
+  /** the news desk (runs alongside backups; reported separately) */
+  news?: BackgroundService | null;
   log?: Logger;
   workerId?: string;
 }
@@ -160,6 +162,7 @@ export class Engine {
         this.gateway.persistKeyStatus();
       }
       if (this.o.background && s["sim.running"]) await this.o.background.tick(now).catch((e) => this.log.warn("background service failed", { err: redact(e) }));
+      if (this.o.news && s["sim.running"]) await this.o.news.tick(now).catch((e) => this.log.warn("news service failed", { err: redact(e) }));
       this.heartbeat(now);
     } catch (e) {
       this.lastError = redact(e).slice(0, 300);
@@ -213,6 +216,7 @@ export class Engine {
       llm: this.gateway.stats,
       startedReal: this.startedReal,
       background: this.o.background?.status() ?? null,
+      news: this.o.news?.status() ?? null,
     };
     this.db.prepare(`UPDATE worker_status SET heartbeat_real = ?, data = ? WHERE id = 1 AND instance_id = ?`).run(now, JSON.stringify(data), this.workerId);
   }
