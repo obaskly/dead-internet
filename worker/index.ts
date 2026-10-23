@@ -6,6 +6,7 @@
 import { closeDb, getDb, isFresh } from "../src/server/db";
 import { PATHS, DEFAULT_MODEL } from "../src/server/config";
 import { readClock, simNow } from "../src/server/clock";
+import { secretWarnings } from "../src/server/operatorCookie";
 import { getSettings } from "../src/server/settings";
 import { KeyManager, keyFilePermissionProblem, loadKeys } from "../src/server/llm/keys";
 import { LlmGateway } from "../src/server/llm/gateway";
@@ -40,6 +41,7 @@ async function main() {
 
   const loaded = loadKeys();
   for (const p of loaded.problems) log.warn(`key file note: ${redact(p)}`);
+  for (const w of secretWarnings()) log.warn(`security note: ${w}`);
   const loose = keyFilePermissionProblem();
   if (loose) log.warn(`key file note: ${loose}`);
   const keys = new KeyManager(loaded.keys, { perKeyConcurrency: () => getSettings(db)["llm.perKeyConcurrency"] });

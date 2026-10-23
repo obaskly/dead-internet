@@ -1,10 +1,9 @@
 import { z } from "zod";
-import { assertSameOrigin, db, handle, json, readBody, requireAdmin } from "@/server/http";
+import { db, handle, json, readBody, requireOperatorWrite } from "@/server/http";
 
 const Body = z.object({ id: z.string().max(40).optional(), all: z.boolean().optional() });
 export const POST = handle(async (req: Request) => {
-  assertSameOrigin(req);
-  requireAdmin(req);
+  requireOperatorWrite(req);
   const b = await readBody(req, Body);
   const d = db();
   const dead = (b.all ? d.prepare(`SELECT id, kind, char_id FROM jobs WHERE status = 'dead'`).all() : d.prepare(`SELECT id, kind, char_id FROM jobs WHERE status = 'dead' AND id = ?`).all(b.id ?? "")) as { id: string; kind: string; char_id: string | null }[];

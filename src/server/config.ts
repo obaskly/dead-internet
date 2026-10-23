@@ -33,6 +33,15 @@ export const PATHS = {
   },
 };
 
+/** The site's own public host (what a browser on the real domain sends as its Origin). Same default as the page metadata. */
+export function publicHost(): string {
+  try {
+    return new URL(process.env.PUBLIC_URL || "https://dead-world.xyz").host;
+  } catch {
+    return "dead-world.xyz";
+  }
+}
+
 export const STATIC = {
   /** Epoch of the fictional world when no prior state exists: today at 10:30 sim-time. */
   worldStartIso: process.env.WORLD_START_ISO || undefined,

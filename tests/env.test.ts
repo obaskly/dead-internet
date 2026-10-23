@@ -19,7 +19,7 @@ const used = new Set([...source.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)].ma
 const documented = new Set([...fs.readFileSync(path.join(ROOT, ".env.example"), "utf8").matchAll(/^#?\s*([A-Z][A-Z0-9_]+)=/gm)].map((m) => m[1]));
 
 /** Set by the platform, or only by the browser-test scripts: nobody configures these for the app. */
-const NOT_APP_CONFIG = new Set(["NODE_ENV", "BASE", "CHROME", "PLAYWRIGHT_CORE", "E2E_ALLOW_SIGNUP"]);
+const NOT_APP_CONFIG = new Set(["NODE_ENV", "BASE", "CHROME", "PLAYWRIGHT_CORE", "E2E_ALLOW_SIGNUP", "OPERATOR_TOKEN", "LOGIN_ATTEMPTS", "VIA_CF_SECRET", "LIVE_SAFE"]); // (the last four are inputs of scripts/probe-operator.mjs)
 
 describe(".env.example stays in step with the code", () => {
   it("documents every environment variable the app reads", () => {

@@ -1,12 +1,11 @@
 import { z } from "zod";
-import { assertSameOrigin, db, handle, json, readBody, requireAdmin, HttpError } from "@/server/http";
+import { db, handle, json, readBody, requireOperatorWrite, HttpError } from "@/server/http";
 import { setFlag, setSettings } from "@/server/settings";
 import { updateClock } from "@/server/clock";
 
 const Body = z.object({ patch: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])) });
 export const POST = handle(async (req: Request) => {
-  assertSameOrigin(req);
-  requireAdmin(req);
+  requireOperatorWrite(req);
   const b = await readBody(req, Body);
   try {
     setSettings(db(), b.patch);

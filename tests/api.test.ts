@@ -56,6 +56,8 @@ interface Opts { method?: string; body?: unknown; raw?: string; cookie?: string;
 async function call(handler: ((req: Request, ctx?: any) => Promise<Response> | Response) | undefined, url: string, o: Opts = {}) {
   if (!handler) throw new Error(`no handler for ${o.method ?? "GET"} ${url}`);
   const headers: Record<string, string> = { "x-forwarded-for": o.ip ?? ip(), host: "localhost:3000", ...(o.headers ?? {}) };
+  // a browser always sends Origin on a write, and the operator's writes REQUIRE it: default to this site's own, tests of CSRF override it
+  if ((o.method ?? (o.body !== undefined || o.raw !== undefined ? "POST" : "GET")) !== "GET" && headers.origin === undefined) headers.origin = "http://localhost:3000";
   if (o.cookie) headers.cookie = o.cookie;
   const hasBody = o.body !== undefined || o.raw !== undefined;
   if (hasBody && o.type !== null) headers["content-type"] = o.type ?? "application/json";
@@ -271,7 +273,8 @@ describe("accounts", () => {
     expect((await call(logout.POST, "/api/auth/logout", { cookie, headers: evil })).status).toBe(403);
     expect((await call(login.POST, "/api/auth/login", { headers: evil, body: { username: "dave_csrf", password: PW } })).status).toBe(403);
     expect((await call(posts.POST, "/api/posts", { cookie, headers: { origin: "http://localhost:3000" }, body: { text: "legit same-origin post" } })).status).toBe(201);
-    expect((await call(posts.POST, "/api/posts", { cookie, headers: { origin: "https://app.example.com", "x-forwarded-host": "app.example.com" }, body: { text: "legit behind the proxy" } })).status).toBe(201);
+    expect((await call(posts.POST, "/api/posts", { cookie, headers: { origin: "https://dead-world.xyz" }, body: { text: "legit: the site's own public address" } })).status).toBe(201); // whatever Host the proxy chain shows the app
+    expect((await call(posts.POST, "/api/posts", { cookie, headers: { origin: "https://app.example.com", "x-forwarded-host": "app.example.com" }, body: { text: "forged forwarding header" } })).status).toBe(403); // X-Forwarded-Host is never believed
     expect((await call(posts.POST, "/api/posts", { cookie, headers: { origin: "not a url" }, body: { text: "garbage origin" } })).status).toBe(403);
   });
 });
@@ -464,15 +467,17 @@ describe("operator controls", () => {
   });
   it("tells the operator whether visitor addresses are verified (so the Cloudflare rule can be checked from outside)", async () => {
     const cookie = await adminCookie();
-    const source = async (headers: Record<string, string> = {}) => (await call(adminOverview.GET, "/api/admin/overview", { cookie, headers })).data.client.source;
-    expect(await source()).toBe("unverified"); // no CF_ORIGIN_SECRET configured
+    const overview = (headers: Record<string, string> = {}) => call(adminOverview.GET, "/api/admin/overview", { cookie, headers });
+    expect((await overview()).data.client.source).toBe("unverified"); // no CF_ORIGIN_SECRET configured
     process.env.CF_ORIGIN_SECRET = "an-origin-secret-for-tests";
     try {
-      expect(await source()).toBe("direct");
-      expect(await source({ "cf-connecting-ip": "203.0.113.5" })).toBe("direct"); // forging the visitor header proves nothing
-      expect(await source({ "x-di-origin": "an-origin-secret-for-tests" })).toBe("cloudflare");
+      expect((await overview({ "x-di-origin": "an-origin-secret-for-tests" })).data.client.source).toBe("cloudflare");
+      process.env.ADMIN_ALLOW_DIRECT = "1"; // break-glass: the operator can see that THIS request skipped Cloudflare
+      expect((await overview()).data.client.source).toBe("direct");
+      expect((await overview({ "cf-connecting-ip": "203.0.113.5" })).data.client.source).toBe("direct"); // forging the visitor header proves nothing
     } finally {
       delete process.env.CF_ORIGIN_SECRET;
+      delete process.env.ADMIN_ALLOW_DIRECT;
     }
   });
   it("shows operators the keys' health without ever including a key", async () => {
@@ -513,6 +518,123 @@ describe("operator controls", () => {
     const retried = await call(adminJobs.POST, "/api/admin/jobs", { cookie, body: { all: true } });
     expect(retried.status).toBe(200);
     expect(retried.data.retried).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("operator session security", () => {
+  const signIn = async () => {
+    const r = await call(adminLogin.POST, "/api/admin/login", { body: { token: process.env.ADMIN_TOKEN } });
+    expect(r.status).toBe(200);
+    return { cookie: cookieOf(r.res, "di_admin")!, setCookie: r.res.headers.getSetCookie().find((c) => c.startsWith("di_admin="))! };
+  };
+  const works = async (cookie: string) => (await call(adminOverview.GET, "/api/admin/overview", { cookie })).status === 200;
+  const SECRET = "an-origin-secret-for-the-security-tests";
+  const viaCloudflare = { "x-di-origin": SECRET };
+
+  it("signing out revokes EVERY operator session (a copied cookie dies too), and signing in again works", async () => {
+    const phone = await signIn();
+    const stolen = await signIn(); // somebody who copied a cookie
+    expect(await works(phone.cookie)).toBe(true);
+    expect(await works(stolen.cookie)).toBe(true);
+    expect((await call(adminLogin.DELETE, "/api/admin/login", { method: "DELETE", cookie: phone.cookie })).status).toBe(200);
+    expect(await works(phone.cookie)).toBe(false);
+    expect(await works(stolen.cookie)).toBe(false); // the other session is gone as well
+    const again = await signIn();
+    expect(await works(again.cookie)).toBe(true);
+  });
+
+  it("only the operator can sign everyone out: a stranger's sign-out, with no cookie or a forged one, changes nothing", async () => {
+    const { cookie } = await signIn();
+    for (const c of [undefined, "di_admin=1.2", `di_admin=9999999999999.${"a".repeat(64)}`, "di_session=whatever"]) {
+      const r = await call(adminLogin.DELETE, "/api/admin/login", { method: "DELETE", cookie: c });
+      expect(r.status, String(c)).toBe(200); // they just get their own (non-)cookie cleared
+      expect(await works(cookie), `after a stranger's sign-out with ${c}`).toBe(true);
+    }
+  });
+
+  it("the cookie can't be read by scripts, isn't sent cross-site, covers the whole site, has no Domain, lives at most 12 hours and never contains the token", async () => {
+    const { setCookie } = await signIn();
+    expect(setCookie).toMatch(/HttpOnly/i);
+    expect(setCookie).toMatch(/SameSite=strict/i);
+    expect(setCookie).toMatch(/Path=\//i);
+    expect(setCookie).not.toMatch(/Domain=/i);
+    expect(Number(setCookie.match(/Max-Age=(\d+)/i)![1])).toBeLessThanOrEqual(12 * 3600);
+    expect(setCookie).not.toContain(process.env.ADMIN_TOKEN!);
+    expect(setCookie).not.toContain(process.env.SESSION_SECRET!);
+  });
+
+  it("every operator action must come from this site's own page: no Origin, or a browser saying 'another site / subdomain', is refused", async () => {
+    const { cookie } = await signIn();
+    const act = (headers: Record<string, string | undefined>) => call(adminSim.POST, "/api/admin/sim", { cookie, headers: headers as Record<string, string>, body: { action: "resume" } });
+    expect((await act({ origin: "http://localhost:3000" })).status).toBe(200);
+    expect((await act({ origin: "http://localhost:3000", "sec-fetch-site": "same-origin" })).status).toBe(200);
+    for (const bad of [{ origin: "https://evil.example" }, { origin: "null" }, { origin: "http://localhost:3000", "sec-fetch-site": "cross-site" }, { origin: "http://localhost:3000", "sec-fetch-site": "same-site" }, { origin: "http://localhost.evil.example" }]) {
+      expect((await act(bad)).status, JSON.stringify(bad)).toBe(403);
+    }
+    // no Origin at all: the helper adds one by default, so remove it explicitly
+    const noOrigin = await adminSim.POST(new Request("http://localhost:3000/api/admin/sim", { method: "POST", headers: { host: "localhost:3000", "content-type": "application/json", cookie, "x-forwarded-for": ip() }, body: '{"action":"resume"}' }));
+    expect(noOrigin.status).toBe(403);
+    const signInNoOrigin = await adminLogin.POST(new Request("http://localhost:3000/api/admin/login", { method: "POST", headers: { host: "localhost:3000", "content-type": "application/json", "x-forwarded-for": ip() }, body: JSON.stringify({ token: process.env.ADMIN_TOKEN }) }));
+    expect(signInNoOrigin.status).toBe(403);
+  });
+
+  it("refused sign-ins are logged with who tried (never what they tried), and so are successful ones and sign-outs", async () => {
+    vi.stubEnv("LOG_LEVEL", "info"); // the test run keeps logging quiet by default
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const info = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const who = "10.99.1.1";
+      await call(adminLogin.POST, "/api/admin/login", { ip: who, body: { token: "a-guess-that-must-never-be-logged" } });
+      const lines = warn.mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => /operator sign-in refused: wrong token/.test(l) && l.includes(who))).toBe(true);
+      expect(lines.join("\n")).not.toContain("a-guess-that-must-never-be-logged");
+      const { cookie } = await signIn();
+      await call(adminLogin.DELETE, "/api/admin/login", { method: "DELETE", cookie });
+      const all = info.mock.calls.map((c) => String(c[0])).join("\n");
+      expect(all).toMatch(/operator signed in/);
+      expect(all).toMatch(/every operator session revoked/);
+      expect(all).not.toContain(process.env.ADMIN_TOKEN!);
+    } finally {
+      warn.mockRestore();
+      info.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("when Cloudflare is the only door the operator area does not exist on any other route; the break-glass switch brings it back", async () => {
+    const { cookie } = await signIn();
+    process.env.CF_ORIGIN_SECRET = SECRET;
+    try {
+      const direct = { cookie };
+      expect((await call(adminOverview.GET, "/api/admin/overview", direct)).status).toBe(404); // even with a perfectly good cookie
+      expect((await call(adminSim.POST, "/api/admin/sim", { ...direct, body: { action: "resume" } })).status).toBe(404);
+      expect((await call(adminLogin.POST, "/api/admin/login", { body: { token: process.env.ADMIN_TOKEN } })).status).toBe(404); // and signing in
+      expect((await call(adminLogin.DELETE, "/api/admin/login", { method: "DELETE", ...direct })).status).toBe(404);
+      expect(await works(cookie)).toBe(false);
+      // through Cloudflare (it adds the secret): fine
+      expect((await call(adminOverview.GET, "/api/admin/overview", { cookie, headers: viaCloudflare })).status).toBe(200);
+      expect((await call(adminLogin.POST, "/api/admin/login", { headers: viaCloudflare, body: { token: process.env.ADMIN_TOKEN } })).status).toBe(200);
+      // a forged secret header is not the secret
+      expect((await call(adminOverview.GET, "/api/admin/overview", { cookie, headers: { "x-di-origin": "guess" } })).status).toBe(404);
+      process.env.ADMIN_ALLOW_DIRECT = "1";
+      expect((await call(adminOverview.GET, "/api/admin/overview", direct)).status).toBe(200);
+    } finally {
+      delete process.env.CF_ORIGIN_SECRET;
+      delete process.env.ADMIN_ALLOW_DIRECT;
+    }
+  });
+
+  it("X-Forwarded-Host is never believed: a write's Origin must be the Host it was sent to or the site's public host, and nothing a client adds changes that", async () => {
+    const attempt = (headers: Record<string, string>) => call(login.POST, "/api/auth/login", { headers, body: { username: "no_such_visitor", password: "not-the-password" } });
+    for (const extra of [{}, viaCloudflare]) {
+      // the same answers whether or not the request came through Cloudflare (the header is simply not consulted)
+      expect((await attempt({ origin: "https://evil.example", "x-forwarded-host": "evil.example", ...extra })).status, "forged forwarding header").toBe(403);
+      expect((await attempt({ origin: "https://evil.example", ...extra })).status).toBe(403);
+      expect((await attempt({ origin: "https://dead-world.xyz", "x-forwarded-host": "evil.example", ...extra })).status, "the public host, whatever a client says about forwarding").toBe(401);
+      expect((await attempt({ origin: "http://localhost:3000", "x-forwarded-host": "evil.example", ...extra })).status, "the Host it was sent to").toBe(401);
+      expect((await attempt({ origin: "https://dead-world.xyz.evil.example", ...extra })).status, "look-alike host").toBe(403);
+      expect((await attempt({ origin: "https://evil.example/dead-world.xyz", ...extra })).status, "look-alike path").toBe(403);
+    }
   });
 });
 

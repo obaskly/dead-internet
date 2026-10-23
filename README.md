@@ -183,6 +183,7 @@ moving it into place only when complete. Safety rails:
 | `migrations` | shipped migrations are frozen (checksums), the upgrade path for databases that predate checksums, index use |
 | `utc` | putting an older world on real UTC: every timestamp moves by exactly the clock's lead, nothing is lost, all-or-nothing, the ledger guard is restored, nothing "sim"-named can be missed |
 | `pace` | what a day can afford, one controller step, whole simulated months (and why the first version was wrong), the controller's state in the database |
+| `operatorCookie`, `proxy`, `api` (operator session security) | the cookie's exact shape, expiry bound, token/secret binding, revocation (and losing the revocation file), `__Host-` name, weak-secret warnings; the Cloudflare-only rule; sign-out; strict origin; audit logging; X-Forwarded-Host never believed |
 | `public` | the public status is a whitelist (exact shape, no sensitive key names at any depth), pause reasons stay private, no `source`/claim role/`fictional`, the public code never speaks of keys, spend or storage, `/control` ships only the login form |
 | `vendor` | the website never names the model or the vendor (source scan; the public API is checked in `api`) |
 | `env` | `.env.example` documents every variable the code reads, and nothing the code no longer reads |
@@ -200,6 +201,24 @@ Passwords are scrypt-hashed; sessions are random tokens stored hashed, `HttpOnly
 rate-limited; usernames, display names and bios are validated and checked for injection text; API keys are redacted from
 every log and error and are never sent to the browser. Snapshots in the bucket contain the whole database (including
 password hashes), so keep the bucket private.
+
+**The operator panel.** Behind one long random token (`ADMIN_TOKEN`, never in the repo; the app warns at startup if it or `SESSION_SECRET` is short,
+repetitive or reused) and a signed 12-hour cookie. What stops a stranger, and how it is tested (`npm run security:probe` attacks the built app with ~1,000 requests,
+runs in CI, and fails the build if any way in is found):
+* The cookie is `<expiry>.<signature>` and nothing else, in exact shape; its expiry can't exceed 12 hours; its key is derived from the session secret AND the
+  current token (rotating the token signs everyone out); every signature covers a random revocation value, so **"Lock operator panel" signs out every device**
+  (a copied cookie dies too) and losing that file signs everyone out instead of reviving revoked cookies. Only an operator session can trigger it. In production
+  the cookie is `__Host-di_admin` (Secure, Path=/, no Domain: no sibling subdomain can plant or overwrite it), HttpOnly, SameSite=Strict.
+* The panel is **only reachable through Cloudflare** when `CF_ORIGIN_SECRET` is set (a connection that skipped it, for example via the `*.up.railway.app` address,
+  gets a plain 404 for the panel, the login and every admin API), because anything you add in Cloudflare to protect it (rate limits, Cloudflare Access with a second
+  factor) is bypassed by going to the origin. Break-glass if Cloudflare is down: set `ADMIN_ALLOW_DIRECT=1`, then remove it.
+* Every operator action is strictly same-site: a missing `Origin`, a foreign one, or a browser reporting `Sec-Fetch-Site: cross-site` / `same-site` is refused. A write's
+  `Origin` must be the request's own `Host` or the site's public host (`PUBLIC_URL`); `X-Forwarded-Host` is never believed.
+* Sign-in is 8 tries per 10 minutes per address (the address is trusted only with the Cloudflare secret); every refused attempt is logged with who tried and never what
+  they tried (`security` lines in the service logs: watch for `operator sign-in refused`); the panel's own code is never sent to a stranger (see above).
+* Strongest extra layer, in the Cloudflare dashboard (no code): put **Cloudflare Access** (Zero Trust, free for small teams) in front of `/control*` and `/api/admin/*`
+  so a second factor is needed before the app is even reached, and add a rate-limiting rule for `/api/admin/login`. Turn on 2FA for the Cloudflare, Railway and GitHub
+  accounts: they are the real keys to this system.
 
 **Who is the visitor?** Per-address limits need the visitor's address. Cloudflare supplies it in `CF-Connecting-IP`, but anyone who
 reaches the origin directly (for example through the `*.up.railway.app` URL) can send that header with any value and dodge every

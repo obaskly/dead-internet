@@ -21,7 +21,8 @@
     "typecheck": "tsc --noEmit",
     "news": "tsx scripts/news.ts",
     "test:night": "FAKE_UTC_HOUR=3.5 NODE_OPTIONS=--require=./scripts/fakeclock.cjs vitest run",
-    "test:day": "FAKE_UTC_HOUR=14.5 NODE_OPTIONS=--require=./scripts/fakeclock.cjs vitest run"
+    "test:day": "FAKE_UTC_HOUR=14.5 NODE_OPTIONS=--require=./scripts/fakeclock.cjs vitest run",
+    "security:probe": "bash scripts/security-probe.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.1.0",

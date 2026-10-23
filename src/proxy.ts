@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ADMIN_COOKIE, isAdminCookie } from "@/server/operatorCookie";
+import { adminReachable } from "@/server/adminChannel";
 
 /**
  * Keeps the operator panel away from strangers, before anything renders.
@@ -14,6 +15,8 @@ import { ADMIN_COOKIE, isAdminCookie } from "@/server/operatorCookie";
  * thinks it has behind Cloudflare and the platform proxy (a proxy redirect must be an absolute URL).
  */
 export function proxy(req: NextRequest) {
+  // Not through Cloudflare (e.g. the *.up.railway.app address) while Cloudflare is the only door: there is no operator area here at all (a plain 404)
+  if (!adminReachable(req)) return NextResponse.rewrite(new URL("/control/_not_here", req.url));
   const operator = isAdminCookie(req.cookies.get(ADMIN_COOKIE)?.value);
   const { pathname } = req.nextUrl;
   if (pathname === "/control/panel" && !operator) return NextResponse.rewrite(new URL("/control", req.url));

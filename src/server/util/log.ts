@@ -2,11 +2,12 @@ import { redact } from "./redact";
 
 type Level = "debug" | "info" | "warn" | "error";
 const ORDER: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
-const threshold = ORDER[(process.env.LOG_LEVEL as Level) ?? "info"] ?? 20;
+/** Read each time (not once at import) so the level can be changed while running, and raised for a single test. */
+const threshold = () => ORDER[(process.env.LOG_LEVEL as Level) ?? "info"] ?? 20;
 const json = process.env.LOG_FORMAT === "json";
 
 function emit(level: Level, scope: string, msg: string, fields?: Record<string, unknown>) {
-  if (ORDER[level] < threshold) return;
+  if (ORDER[level] < threshold()) return;
   const ts = new Date().toISOString();
   let line: string;
   if (json) {

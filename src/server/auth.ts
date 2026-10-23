@@ -1,7 +1,7 @@
 import path from "node:path";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { ADMIN_COOKIE, isAdminCookie, issueAdminCookie, readOrCreate } from "./operatorCookie";
-export { ADMIN_COOKIE, isAdminCookie, issueAdminCookie };
+import { ADMIN_COOKIE, adminToken, isAdminCookie, issueAdminCookie, revokeOperatorSessions } from "./operatorCookie";
+export { ADMIN_COOKIE, adminToken, isAdminCookie, issueAdminCookie, revokeOperatorSessions };
 import type { DB } from "./db";
 import { tx } from "./db";
 import { PATHS, STATIC } from "./config";
@@ -133,10 +133,6 @@ export function viewerFromCookieHeader(db: DB, header: string | null | undefined
 // ---------------------------------------------------------------------------------------------
 // Admin: a single bearer-style token, from ADMIN_TOKEN or auto-generated into data/admin_token.
 // ---------------------------------------------------------------------------------------------
-
-export function adminToken(): string {
-  return process.env.ADMIN_TOKEN?.trim() || readOrCreate(path.join(PATHS.dataDir, "admin_token"), () => randomBytes(24).toString("base64url"));
-}
 
 export function checkAdminToken(input: string): boolean {
   const a = Buffer.from(sha256(input ?? ""));

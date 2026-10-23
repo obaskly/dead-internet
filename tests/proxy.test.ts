@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 beforeAll(() => {
@@ -8,7 +8,7 @@ beforeAll(() => {
 async function load() {
   const { proxy } = await import("../src/proxy");
   const { issueAdminCookie, ADMIN_COOKIE } = await import("@/server/operatorCookie");
-  const call = (path: string, cookie?: string) => proxy(new NextRequest(`http://internal-host:8080${path}`, { headers: cookie ? { cookie } : {} }));
+  const call = (path: string, cookie?: string, extra: Record<string, string> = {}) => proxy(new NextRequest(`http://internal-host:8080${path}`, { headers: { ...(cookie ? { cookie } : {}), ...extra } }));
   return { call, ADMIN_COOKIE, operator: () => `${ADMIN_COOKIE}=${issueAdminCookie()}` };
 }
 const rewrittenTo = (r: Response) => {
@@ -42,6 +42,28 @@ describe("the request proxy keeps the operator panel away from strangers", () =>
   it("leaves the login form alone for strangers", async () => {
     const { call } = await load();
     expect(passesThrough(call("/control"))).toBe(true);
+  });
+
+  it("when Cloudflare is the only door, a request that skipped it finds no operator area at all (not even the login), whatever the cookie", async () => {
+    const { call, operator } = await load();
+    vi.stubEnv("CF_ORIGIN_SECRET", "an-origin-secret-for-the-proxy-test");
+    try {
+      for (const path of ["/control", "/control/panel"]) {
+        expect(rewrittenTo(call(path)), path).toBe("/control/_not_here"); // a page that does not exist: a plain 404
+        expect(rewrittenTo(call(path, operator())), `${path} with a valid operator cookie`).toBe("/control/_not_here");
+        expect(rewrittenTo(call(path, undefined, { "x-di-origin": "guess" })), `${path} with a guessed secret`).toBe("/control/_not_here");
+      }
+      // through Cloudflare (it adds the secret) everything is as before
+      const cf = { "x-di-origin": "an-origin-secret-for-the-proxy-test" };
+      expect(rewrittenTo(call("/control/panel", undefined, cf))).toBe("/control");
+      expect(rewrittenTo(call("/control", operator(), cf))).toBe("/control/panel");
+      expect(passesThrough(call("/control", undefined, cf))).toBe(true);
+      // break-glass
+      vi.stubEnv("ADMIN_ALLOW_DIRECT", "1");
+      expect(passesThrough(call("/control"))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("only guards those two paths", async () => {

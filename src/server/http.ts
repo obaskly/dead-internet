@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import type { ZodType } from "zod";
 import { getDb, type DB } from "./db";
 import { clientKey, rateLimit } from "./ratelimit";
+import { publicHost } from "./config";
+import { adminReachable } from "./adminChannel";
 import { AuthError, isAdminRequest, viewerFromCookieHeader, type Viewer, SESSION_COOKIE } from "./auth";
 import { redact } from "./util/redact";
 
@@ -23,18 +25,43 @@ export function requireViewer(req: Request): Viewer {
   if (!v) throw new HttpError(401, "Sign in to do that (or keep observing).");
   return v;
 }
+/**
+ * The operator, or a refusal. The panel is only reachable through Cloudflare when that is configured (see adminChannel.ts): over any other
+ * route the answer is a plain 404, the same as for a page that doesn't exist.
+ */
 export function requireAdmin(req: Request): void {
+  if (!adminReachable(req)) throw new HttpError(404, "Not found.");
   if (!isAdminRequest(req.headers.get("cookie"))) throw new HttpError(401, "Operator authentication required.");
 }
 
-/** CSRF defence for cookie-authenticated writes: the Origin (when sent) must match this host. */
-export function assertSameOrigin(req: Request): void {
+/** An operator action that changes something: authenticated, AND provably sent by this site's own page (strict origin check). */
+export function requireOperatorWrite(req: Request): void {
+  requireAdmin(req);
+  assertSameOrigin(req, { strict: true });
+}
+
+/**
+ * CSRF defence for cookie-authenticated writes: the Origin (when sent) must be this site: either the host this request was addressed to, or the
+ * site's public host. Nothing a client can add to a request widens that: in particular X-Forwarded-Host is NOT consulted (anybody can send it to
+ * the origin, and what protected us was only that the platform happens to overwrite it).
+ *
+ * `strict` (used for everything the operator can do) is tighter: a missing Origin is refused too, and so is any request the browser itself says
+ * came from another site or even another subdomain of this one (Sec-Fetch-Site). Browsers set those; a page on another origin can't fake them.
+ */
+export function assertSameOrigin(req: Request, o: { strict?: boolean } = {}): void {
+  if (o.strict) {
+    const site = req.headers.get("sec-fetch-site");
+    if (site && site !== "same-origin" && site !== "none") throw new HttpError(403, "Cross-origin request blocked.");
+  }
   const origin = req.headers.get("origin");
-  if (!origin) return;
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+  if (!origin) {
+    if (o.strict) throw new HttpError(403, "Cross-origin request blocked.");
+    return;
+  }
   let ok = false;
   try {
-    ok = new URL(origin).host === host;
+    const host = new URL(origin).host;
+    ok = host === req.headers.get("host") || host === publicHost();
   } catch {
     ok = false;
   }

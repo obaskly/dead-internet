@@ -34,3 +34,6 @@ jobs:
         run: npm run build
         env:
           DATA_DIR: ${{ runner.temp }}/di-data
+      # Attack the operator panel the way a stranger would (path tricks, forged cookies, header tricks, session replay...) against the real build
+      - name: Operator panel probe (tries to get in without the token)
+        run: npm run security:probe
