@@ -654,6 +654,35 @@ const m005 = `
 CREATE INDEX events_public_seq ON events(is_public, seq);
 `;
 
+// The Bot Spotter's public list and the rumours visitors plant. Both only ever grow.
+const m006 = `
+-- Every "VERDICT: BOT / HUMAN" the bot-spotting resident has publicly handed down. The newest verdict per subject is the current one; the rest is history.
+CREATE TABLE spotter_verdicts (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  spotter_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  subject_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  verdict TEXT NOT NULL CHECK (verdict IN ('bot','human')),
+  post_id TEXT REFERENCES posts(id) ON DELETE SET NULL,
+  quote TEXT NOT NULL DEFAULT '',
+  sim_time INTEGER NOT NULL,
+  created_real INTEGER NOT NULL
+);
+CREATE INDEX spotter_verdicts_subject ON spotter_verdicts(subject_id, seq DESC);
+CREATE INDEX spotter_verdicts_spotter ON spotter_verdicts(spotter_id, seq DESC);
+
+-- A rumour a visitor whispered to the town gossip. The claim itself lives in \`claims\`; this says who planted it and who they told.
+CREATE TABLE rumour_seeds (
+  claim_id TEXT PRIMARY KEY REFERENCES claims(id) ON DELETE CASCADE,
+  planter_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  whisper_to_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  created_sim INTEGER NOT NULL,
+  created_real INTEGER NOT NULL
+);
+CREATE INDEX rumour_seeds_time ON rumour_seeds(created_real DESC);
+CREATE INDEX rumour_seeds_planter ON rumour_seeds(planter_id, created_real DESC);
+`;
+
 /**
  * RULE: a migration that has shipped is never edited. Change the schema with a NEW migration (for a CHECK constraint, rebuild
  * the table). tests/migrations.test.ts pins the checksum of every shipped migration, and the runner records each one in
@@ -665,4 +694,5 @@ export const MIGRATIONS: Migration[] = [
   { id: "003_histories", sql: m003 },
   { id: "004_news", sql: m004 },
   { id: "005_events_public_index", sql: m005 },
+  { id: "006_spotter_rumours", sql: m006 },
 ];

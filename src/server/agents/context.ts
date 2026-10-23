@@ -3,6 +3,8 @@ import { DAY, HOUR, MIN, formatSim, hourOfDay, simAgo, simNow } from "../clock";
 import { clamp01, ftsQuery, oneLine, safeJson } from "../util/text";
 import { rng } from "../util/rng";
 import { beliefsFor, claimsKnownBy } from "../world/claims";
+import { SPOTTER_KIND, SPOTTER_RULE } from "../world/spotter";
+import { freshRumourFor } from "../world/rumours";
 import { describeActivity, getCharacter, getState } from "../world/characters";
 import { retrieveMemories } from "../world/memory";
 import { contactsRoster, describePairHistory, interactionTotal, peopleNamedIn } from "../world/ledger";
@@ -367,6 +369,12 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   // ordinary residents often post about their own day; the wild ones mostly do their thing instead
   const impulse = !searchLine && rng.chance(wild ? 0.2 : 0.75) ? dayImpulse(char, activity, hour, rng, state.concerns) : ""; // a lookup hook replaces it (two competing suggestions help nobody)
   const wildLine = wild && rng.chance(0.9) ? wildReminder(wild, rng) : "";
+  // the bot spotter's verdicts become his public list, so every turn he is told how to stamp one; the town gossip is told about a fresh rumour she hasn't passed on
+  const spotterLine = wild?.kind === SPOTTER_KIND ? SPOTTER_RULE : "";
+  const fresh = freshRumourFor(db, charId);
+  const rumourLine = fresh
+    ? `SOMETHING YOU WERE JUST TOLD (a rumour you haven't passed on yet): “${oneLine(fresh.text, 160)}” [claim ${fresh.claimId}]. It's juicy and you can't help yourself: pass it on in your own words (a "no names, but…" post, or a DM to someone), with claim_ref set to ${fresh.claimId} and claim_status "rumor". Embroider it if you like.`
+    : "";
   const styleLines = [
     LENGTH_HINT[pickLength(char.voice, state, hour, rng)],
     ...moodTexture(state, hour, { wild: !!wild, rand: rng }),
@@ -383,6 +391,8 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     sec("YOUR FEED (what you scrolled past just now):", feedLines, "  (nothing new)"),
     news.length ? sec("THE NEWS (real headlines that just came across your phone; react the way you naturally would, or ignore them. To comment on one, REPLY to its id so people see it under the story):", newsLines) : "",
     wildLine,
+    spotterLine,
+    rumourLine,
     impulse ? `FROM YOUR OWN DAY (if you feel like posting, a fresh post about something like this beats chiming into someone else's thread): ${impulse}` : "",
     `HOW THIS ONE SHOULD COME OUT: ${styleLines.join(" ")}`,
     overused.length ? `PHRASES THAT ARE EVERYWHERE LATELY (you're sick of them; don't use them): ${overused.map((o) => `“${o.phrase}”`).join(", ")}` : "",

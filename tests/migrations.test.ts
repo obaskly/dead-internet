@@ -14,6 +14,7 @@ const SHIPPED: Record<string, string> = {
   "003_histories": "37341f385dca84d241cc4ea4b9d24b3d3e675094aff77a375fb2624bf85a4a70",
   "004_news": "12890a9adc7dc4f230af19551d4a5710adf9568a34e8e888dceb2a607c5f2a3d",
   "005_events_public_index": "8095d20a4cc921a0eb91ee6cd085d64d17d3966c94b2f5b393e5155f615bbb39",
+  "006_spotter_rumours": "8987be0a17d20c1c3d7154a50722c9faf6ff4aab215738e3bb63a5a931f956a4",
 };
 
 describe("migrations are append-only", () => {
@@ -38,16 +39,16 @@ describe("the migration runner", () => {
     expect(driftedMigrations(db)).toEqual([]);
   });
 
-  it("upgrades a database that predates checksums (like the live one): only the new migration runs, the rest are recorded as-is", () => {
+  it("upgrades a database that predates checksums (like the live one): only the newer migrations run, the rest are recorded as-is", () => {
     const db = new Database(":memory:");
     db.exec(`CREATE TABLE _migrations (id TEXT PRIMARY KEY, applied_real INTEGER NOT NULL)`); // the old shape
     for (const m of MIGRATIONS.slice(0, 4)) {
       db.exec(m.sql);
       db.prepare(`INSERT INTO _migrations (id, applied_real) VALUES (?, 1)`).run(m.id);
     }
-    expect(migrate(db)).toEqual(["005_events_public_index"]);
+    expect(migrate(db)).toEqual(["005_events_public_index", "006_spotter_rumours"]);
     const rows = db.prepare(`SELECT id, checksum FROM _migrations ORDER BY id`).all() as { id: string; checksum: string }[];
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
     for (const r of rows) expect(r.checksum, r.id).toBe(SHIPPED[r.id]);
     expect(db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'events_public_seq'`).get()).toBeTruthy();
     expect(migrate(db)).toEqual([]);

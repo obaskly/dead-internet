@@ -14,6 +14,7 @@ import { applyPublication, createClaim, noteSpread } from "./claims";
 import type { ClaimRole, Tone } from "./types";
 import { contagionViolation, sentenceEcho, threadViolation } from "./texture";
 import { contentViolation } from "../agents/integrity";
+import { recordSpotterVerdict } from "./spotter";
 
 export class RuleError extends Error {
   constructor(message: string, public code = "rule_violation") {
@@ -175,6 +176,9 @@ export function createPost(db: DB, input: CreatePostInput): CreatedPost {
     if (tone === "apologetic" && parent) significance = 3;
     const eventId = recordEvent(db, { kind: evKind, actorId: input.authorId, subjectIds: parent ? [parent.author_id] : original ? [original.author_id] : [], communityId, postId: id, summary, causeEventId: cause, significance, topics: [...topics], simTime, isPublic: true });
     db.prepare(`UPDATE posts SET event_id = ? WHERE id = ?`).run(eventId, id);
+
+    // the bot spotter's public list is built from the verdicts he stamps on his own posts
+    if (author.kind === "ai" && text) recordSpotterVerdict(db, { postId: id, authorId: input.authorId, text, parentAuthorId: parent?.author_id ?? null, parentIsWire: parentWire, anonymous: anon, simTime });
 
     if (claimId) {
       noteSpread(db, claimId, input.authorId, eventId, simTime);

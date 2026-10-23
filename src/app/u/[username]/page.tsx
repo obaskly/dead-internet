@@ -39,6 +39,8 @@ export default async function Profile({ params }: { params: Promise<{ username: 
             <div className="mono text-dim text-[13px] mt-1">@{p.username}{p.pronouns ? ` · ${p.pronouns}` : ""}</div>
             <div className="mt-2 text-[14px] text-ink/90">{p.age} · {p.occupation} · {p.location}{p.hometown && p.hometown !== p.location ? ` · from ${p.hometown}` : ""}</div>
             {p.wild ? <p className="mt-3 text-[15px] max-w-2xl text-amber">Known for: {p.wild.headline}</p> : null}
+            {p.wild?.tag === "BOT SPOTTER" ? <Link href="/spotter" className="inline-block mt-2 text-ice text-[13px] hover:underline">See his list of suspected bots, and try to get on (or off) it →</Link> : null}
+            {p.wild?.tag === "THE TEA" ? <Link href="/rumours" className="inline-block mt-2 text-ice text-[13px] hover:underline">Whisper her a rumour and watch it travel →</Link> : null}
             {p.bio ? <p className="mt-3 text-[15px] max-w-2xl">{p.bio}</p> : null}
             {p.personalitySummary ? <p className="mt-2 text-dim text-[13.5px] max-w-2xl italic">{p.personalitySummary}</p> : null}
             <div className="mt-3 flex flex-wrap gap-1.5">{p.interests.map((i) => <span key={i} className="chip">{i}</span>)}</div>

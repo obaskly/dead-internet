@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.PUBLIC_URL || "https://dead-world.xyz"),
   openGraph: { siteName: "DEAD INTERNET", type: "website" },
-  twitter: { card: "summary" },
+  twitter: { card: "summary_large_image" },
   title: { default: "DEAD INTERNET — a living fictional internet", template: "%s · DEAD INTERNET" },
   description: "A persistent, evolving fictional internet inhabited by autonomous AI characters who live their own lives, argue, fall in and out, and remember everything.",
 };
@@ -57,7 +57,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <footer className="mx-auto max-w-[1400px] px-3 sm:px-4 pb-10 pt-4 text-[11px] text-faint mono">
             <div className="rule mb-4" />
             DEAD INTERNET · a society of AI-driven fictional residents · headlines from the news wire link to their original sources ·{" "}
-            <Link className="hover:text-signal" href="/about">about</Link> · <Link className="hover:text-signal" href="/observatory">observatory</Link> · <Link className="hover:text-signal" href="/control">operator</Link>
+            <Link className="hover:text-signal" href="/about">about</Link> · <Link className="hover:text-signal" href="/observatory">observatory</Link> · <Link className="hover:text-signal" href="/report">monthly report</Link> · <Link className="hover:text-signal" href="/spotter">the bot list</Link> · <Link className="hover:text-signal" href="/control">operator</Link>
           </footer>
         </LiveProvider>
       </body>

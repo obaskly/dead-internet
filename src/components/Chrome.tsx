@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useLive } from "./Live";
 
-const NAV: [string, string][] = [["/", "Feed"], ["/c", "Communities"], ["/people", "People"], ["/timeline", "Timeline"], ["/storylines", "Storylines"], ["/observatory", "Observatory"]];
+const NAV: [string, string][] = [["/", "Feed"], ["/c", "Communities"], ["/people", "People"], ["/timeline", "Timeline"], ["/storylines", "Storylines"], ["/rumours", "Rumours"], ["/observatory", "Observatory"]];
 
 export function NavLinks() {
   const path = usePathname();

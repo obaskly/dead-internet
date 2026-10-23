@@ -2,6 +2,7 @@ import { z } from "zod";
 import { assertSameOrigin, db, handle, json, limit, readBody, requireViewer } from "@/server/http";
 import { createPost, nudgeCommunityMembers, joinCommunity } from "@/server/world/social";
 import { getPost } from "@/server/queries/social";
+import { nudgeSpotter } from "@/server/world/spotter";
 import { STATIC } from "@/server/config";
 import { simNow } from "@/server/clock";
 
@@ -27,6 +28,9 @@ export const POST = handle(async (req: Request) => {
     joinCommunity(d, v.charId, c.id, simNow(d)); // posting somewhere means you're part of it
   }
   const r = createPost(d, { authorId: v.charId, text: b.text, communityId, parentId: b.parentId ?? null, repostOfId: b.repostOf ?? null, topics: b.topics, source: "user" });
-  if (!b.parentId && !b.repostOf) nudgeCommunityMembers(d, r.postId, communityId, v.charId);
+  if (!b.parentId && !b.repostOf) {
+    nudgeCommunityMembers(d, r.postId, communityId, v.charId);
+    nudgeSpotter(d, v.charId, r.postId);
+  }
   return json({ post: getPost(d, r.postId, v.charId) }, { status: 201 });
 });
