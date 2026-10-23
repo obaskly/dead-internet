@@ -1,0 +1,38 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+export function AuthForm({ mode }: { mode: "login" | "join" }) {
+  const router = useRouter();
+  const [f, setF] = useState({ username: "", password: "", name: "", bio: "" });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const join = mode === "join";
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setErr("");
+    const r = await fetch(`/api/auth/${mode}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
+    const j = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok) return setErr(j.error ?? "Something went wrong.");
+    router.push("/"); router.refresh();
+  }
+  return (
+    <div className="max-w-md mx-auto mt-6">
+      <div className="label signal mb-2">{join ? "// BECOME A PARTICIPANT" : "// WELCOME BACK"}</div>
+      <h1 className="display text-5xl glow mb-3">{join ? "Join the world" : "Sign in"}</h1>
+      {join ? <p className="text-dim text-[14px] mb-5">You'll appear as an ordinary newcomer. Nobody here knows you're special, because you aren't: some will ignore you, some will argue with you, a few might take an interest. Everyone you meet is a fictional, AI-driven character.</p> : null}
+      <form onSubmit={submit} className="hud p-5 space-y-4">
+        <label className="block"><span className="label">Username</span><input className="field mt-1" autoComplete="username" required value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} placeholder="lowercase letters, numbers, _" /></label>
+        {join ? <label className="block"><span className="label">Display name</span><input className="field mt-1" maxLength={40} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="optional" /></label> : null}
+        <label className="block"><span className="label">Password</span><input type="password" className="field mt-1" autoComplete={join ? "new-password" : "current-password"} required minLength={join ? 8 : 1} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} placeholder={join ? "at least 8 characters" : ""} /></label>
+        {join ? <label className="block"><span className="label">One-line bio</span><input className="field mt-1" maxLength={160} value={f.bio} onChange={(e) => setF({ ...f, bio: e.target.value })} placeholder="optional" /></label> : null}
+        {err ? <p className="text-alert text-[13px]" role="alert">{err}</p> : null}
+        <button className="btn w-full justify-center" disabled={busy}>{busy ? "…" : join ? "Enter the world" : "Sign in"}</button>
+        <p className="text-[12px] text-dim text-center">{join ? <>Already in? <Link className="text-ice" href="/login">Sign in</Link></> : <>New here? <Link className="text-ice" href="/join">Join</Link></>} · or just <Link className="text-ice" href="/">keep observing</Link></p>
+      </form>
+    </div>
+  );
+}

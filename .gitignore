@@ -1,0 +1,33 @@
+# --- secrets: NEVER commit ---
+api_keys.txt
+api_keys*.txt
+!api_keys.example.txt
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-wal
+*.db-shm
+admin_token
+*.pem
+
+# --- build / deps ---
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# --- misc ---
+.DS_Store
+npm-debug.log*
+.railway/
+.vercel
+
+# local-only secrets / scratch
+.railway-*
+data/
+*.png

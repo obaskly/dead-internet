@@ -1,0 +1,17 @@
+# Copy this file to api_keys.txt and put your real Anthropic API keys in it.
+# api_keys.txt is git-ignored and is only ever read by the server-side worker.
+#
+# Supported formats (mix freely, blank lines and # comments are ignored):
+#
+#   1) Named
+#      ANTHROPIC_API_KEY_1=sk-ant-REPLACE_ME
+#      ANTHROPIC_API_KEY_2=sk-ant-REPLACE_ME
+#
+#   2) Plain, one key per line
+#      sk-ant-REPLACE_ME
+#
+ANTHROPIC_API_KEY_1=sk-ant-REPLACE_ME_1
+ANTHROPIC_API_KEY_2=sk-ant-REPLACE_ME_2
+ANTHROPIC_API_KEY_3=sk-ant-REPLACE_ME_3
+ANTHROPIC_API_KEY_4=sk-ant-REPLACE_ME_4
+ANTHROPIC_API_KEY_5=sk-ant-REPLACE_ME_5

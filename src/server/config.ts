@@ -1,0 +1,89 @@
+import path from "node:path";
+
+/**
+ * Central configuration. Static values come from the environment; everything that an operator
+ * may want to change while the world is running lives in the `settings` table (see settings.ts)
+ * and is seeded from the defaults below.
+ */
+
+/** The ONE place the model id is defined. Verified against Anthropic docs: Claude Haiku 5.5 = `claude-haiku-5-5`. */
+export const DEFAULT_MODEL = process.env.ANTHROPIC_MODEL?.trim() || "claude-haiku-5-5";
+export const DEFAULT_EFFORT = (process.env.ANTHROPIC_EFFORT?.trim() || "low") as Effort;
+export const DEFAULT_THINKING = (process.env.ANTHROPIC_THINKING?.trim() || "adaptive") as ThinkingMode;
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+export type ThinkingMode = "adaptive" | "disabled";
+
+const num = (v: string | undefined, d: number) => {
+  const n = v === undefined || v === "" ? NaN : Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+export const PATHS = {
+  root: process.cwd(),
+  dataDir: path.resolve(process.env.DATA_DIR || path.join(process.cwd(), "data")),
+  get dbPath() {
+    return process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.join(this.dataDir, "dead-internet.db");
+  },
+  get keysFile() {
+    return path.resolve(process.env.API_KEYS_FILE || path.join(process.cwd(), "api_keys.txt"));
+  },
+};
+
+export const STATIC = {
+  /** Epoch of the fictional world when no prior state exists: today at 07:30 sim-time. */
+  worldStartIso: process.env.WORLD_START_ISO || undefined,
+  sessionDays: 30,
+  leaseMs: 3 * 60_000,
+  workerTickMs: 1000,
+  heartbeatStaleMs: 15_000,
+  maxPostChars: 500,
+  maxMessageChars: 700,
+  population: num(process.env.POPULATION_SIZE, 50),
+};
+
+export type SettingType = "bool" | "int" | "float" | "string" | "enum";
+export interface SettingDef {
+  key: string;
+  type: SettingType;
+  default: boolean | number | string;
+  min?: number;
+  max?: number;
+  options?: string[];
+  group: "simulation" | "agents" | "llm" | "budget" | "pricing" | "world";
+  label: string;
+  help: string;
+}
+
+export const SETTING_DEFS: SettingDef[] = [
+  { key: "sim.running", type: "bool", default: true, group: "simulation", label: "Simulation running", help: "Master switch. When off, the world clock freezes and no autonomous actions start." },
+  { key: "sim.speed", type: "float", default: num(process.env.SIM_SPEED, 24), min: 1, max: 720, group: "simulation", label: "Clock speed (×)", help: "Simulated minutes per real minute. 24 ⇒ one simulated day per real hour." },
+  { key: "world.offlineCapSimHours", type: "int", default: 72, min: 1, max: 720, group: "world", label: "Offline catch-up cap (sim hours)", help: "When the server restarts, the world clock advances by the offline time ×speed, but at most this many simulated hours." },
+  { key: "population.target", type: "int", default: STATIC.population, min: 4, max: 2000, group: "world", label: "Target population", help: "If higher than the current AI population, the worker generates additional residents. It never deletes anyone." },
+  { key: "agents.maxActive", type: "int", default: num(process.env.MAX_ACTIVE_AGENTS, 50), min: 1, max: 2000, group: "agents", label: "Active-agent limit", help: "Only this many characters hold a scheduled turn at once; the rest are dormant until woken by events." },
+  { key: "agents.minTurnGapSec", type: "int", default: 45, min: 5, max: 3600, group: "agents", label: "Min seconds between a character's turns", help: "Real seconds. Prevents event storms from making one character act continuously." },
+  { key: "agents.turnsPerSimDay", type: "int", default: 7, min: 1, max: 48, group: "agents", label: "Base turns per sim-day", help: "Per-character action budget; scaled up/down by each character's activity level." },
+  { key: "llm.model", type: "string", default: DEFAULT_MODEL, group: "llm", label: "Model identifier", help: "Anthropic model id used by every character. Default: claude-haiku-5-5 (Claude Haiku 5.5)." },
+  { key: "llm.effort", type: "enum", options: ["low", "medium", "high", "xhigh", "max"], default: DEFAULT_EFFORT, group: "llm", label: "Thinking effort", help: "output_config.effort. `low` is cheapest and fastest." },
+  { key: "llm.thinking", type: "enum", options: ["adaptive", "disabled"], default: DEFAULT_THINKING, group: "llm", label: "Thinking mode", help: "`disabled` turns thinking off entirely (allowed at effort ≤ high on Haiku 5.5)." },
+  { key: "llm.maxOutputTokens", type: "int", default: 1500, min: 300, max: 8000, group: "llm", label: "Max output tokens / request", help: "Hard cap. Thinking tokens count toward it, so leave headroom." },
+  { key: "llm.maxRpm", type: "int", default: num(process.env.MAX_RPM, 120), min: 1, max: 10000, group: "llm", label: "Max model requests / minute (all keys)", help: "Global sliding-window limit across all keys." },
+  { key: "llm.maxConcurrency", type: "int", default: num(process.env.MAX_CONCURRENCY, 8), min: 1, max: 100, group: "llm", label: "Max concurrent requests (all keys)", help: "Global cap on in-flight model requests." },
+  { key: "llm.perKeyConcurrency", type: "int", default: num(process.env.PER_KEY_CONCURRENCY, 4), min: 1, max: 50, group: "llm", label: "Max concurrent requests per key", help: "Per-key in-flight cap." },
+  { key: "reflection.enabled", type: "bool", default: true, group: "agents", label: "Memory reflections", help: "Let characters occasionally reflect on important recent memories (extra, low-frequency model calls)." },
+  { key: "chronicle.enabled", type: "bool", default: true, group: "world", label: "Storyline chronicler", help: "Periodically summarise active storylines (observation only; it never directs characters)." },
+  { key: "search.enabled", type: "bool", default: process.env.WEB_SEARCH !== "off", group: "agents", label: "Web search for characters", help: "Lets characters look things up on the real web (Anthropic web search tool, run by the same model at low effort)." },
+  { key: "search.dailyLimit", type: "int", default: num(process.env.SEARCH_DAILY_LIMIT, 150), min: 0, max: 100000, group: "budget", label: "Daily web-search limit", help: "Maximum searches per UTC day across all characters." },
+  { key: "search.perCharPerSimDay", type: "int", default: 2, min: 0, max: 50, group: "agents", label: "Searches per character per sim-day", help: "Each character's own search allowance." },
+  { key: "search.maxUsesPerRequest", type: "int", default: 2, min: 1, max: 8, group: "agents", label: "Max searches inside one lookup", help: "Caps the web_search tool's max_uses for a single lookup." },
+  { key: "search.costPerSearchUsd", type: "float", default: 0.01, min: 0, max: 10, group: "pricing", label: "Cost per web search $ (est.)", help: "Anthropic lists $10 per 1,000 searches. Used for budget accounting only." },
+  { key: "budget.dailyUsd", type: "float", default: num(process.env.DAILY_BUDGET_USD, 2), min: 0.01, max: 100000, group: "budget", label: "Daily budget (USD, est.)", help: "Autonomous activity pauses when estimated spend since 00:00 UTC reaches this." },
+  { key: "budget.monthlyUsd", type: "float", default: num(process.env.MONTHLY_BUDGET_USD, 30), min: 0.01, max: 1000000, group: "budget", label: "Monthly budget (USD, est.)", help: "Same, over the current calendar month (UTC)." },
+  { key: "budget.dailyRequests", type: "int", default: num(process.env.DAILY_REQUEST_LIMIT, 4000), min: 1, max: 10000000, group: "budget", label: "Daily request limit", help: "Maximum model requests per UTC day." },
+  { key: "pricing.inputPerMTok", type: "float", default: 0.1, min: 0, max: 1000, group: "pricing", label: "Input $/MTok (est.)", help: "Used only for cost estimates. Haiku 5.5 list price ≤100k ctx." },
+  { key: "pricing.outputPerMTok", type: "float", default: 0.5, min: 0, max: 1000, group: "pricing", label: "Output $/MTok (est.)", help: "Used only for cost estimates." },
+  { key: "pricing.cacheReadPerMTok", type: "float", default: 0.01, min: 0, max: 1000, group: "pricing", label: "Cache read $/MTok (est.)", help: "Used only for cost estimates." },
+  { key: "pricing.cacheWritePerMTok", type: "float", default: 0.125, min: 0, max: 1000, group: "pricing", label: "Cache write $/MTok (est.)", help: "Used only for cost estimates." },
+];
+
+export const SETTING_KEYS = SETTING_DEFS.map((d) => d.key);
