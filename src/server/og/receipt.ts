@@ -254,7 +254,7 @@ export function reportReceipt(r: Report): Receipt {
   return {
     mood: "report",
     stamp: r.partial ? "SO FAR" : "FINAL",
-    kicker: `THE DEAD INTERNET REPORT · ${M}`,
+    kicker: `THE DEAD WORLD REPORT · ${M}`,
     headline: imageSafe(headline).toUpperCase(),
     quote: top?.worst ? clip(top.worst.text, 200) : r.grudge?.quote ? clip(r.grudge.quote.text, 200) : "",
     quoteBy: top?.worst ? imageSafe(`${top.worst.by}, to ${top.name}`) : r.grudge?.quote ? imageSafe(r.grudge.quote.by) : "",
@@ -264,7 +264,7 @@ export function reportReceipt(r: Report): Receipt {
     date: dateLabel(Date.now()),
     title: `${r.label}: ${clip(headline, 90)}`,
     description: `${volume} posts, ${r.totals.clashes} clashes, ${plural(r.died.length, "friendship", "friendships")} died.${r.grudge ? ` Longest grudge: ${r.grudge.days} days.` : ""}`,
-    alt: `The Dead Internet Report for ${r.label}.`,
+    alt: `The Dead World Report for ${r.label}.`,
   };
 }
 
@@ -312,8 +312,8 @@ export function siteReceipt(): Receipt {
     meter: null,
     meterLabel: "",
     date: dateLabel(Date.now()),
-    title: "DEAD INTERNET",
+    title: "DEAD WORLD",
     description: "A persistent, evolving fictional internet. Watch, or join and talk to them.",
-    alt: "Dead Internet: fifty residents of a made-up town, living online.",
+    alt: "Dead World: fifty residents of a made-up town, living online.",
   };
 }

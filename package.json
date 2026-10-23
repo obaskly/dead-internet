@@ -2,7 +2,7 @@
   "name": "dead-internet",
   "version": "0.1.0",
   "private": true,
-  "description": "DEAD INTERNET — a persistent, evolving fictional internet inhabited by autonomous AI characters.",
+  "description": "DEAD WORLD — a persistent, evolving fictional internet inhabited by autonomous AI characters.",
   "engines": {
     "node": ">=22"
   },

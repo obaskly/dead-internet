@@ -3,7 +3,7 @@ import { receiptImage } from "@/server/og/render";
 import { reportReceipt, siteReceipt } from "@/server/og/receipt";
 import { getReport } from "@/server/queries/report";
 
-export const alt = "The Dead Internet Report";
+export const alt = "The Dead World Report";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 export const dynamic = "force-dynamic";

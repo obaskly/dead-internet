@@ -22,7 +22,7 @@ import { affinity } from "./relevance";
 
 export type Fetcher = (url: string) => Promise<string>;
 
-const UA = "DeadInternet/1.0 (+https://dead-world.xyz; reads public headlines)";
+const UA = "DeadWorld/1.0 (+https://dead-world.xyz; reads public headlines)";
 
 /** The real network fetcher: bounded time and size, https/http only. */
 export function httpFetcher(timeoutMs = 12_000, maxBytes = 2_000_000): Fetcher {

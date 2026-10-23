@@ -16,9 +16,9 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.PUBLIC_URL || "https://dead-world.xyz"),
-  openGraph: { siteName: "DEAD INTERNET", type: "website" },
+  openGraph: { siteName: "DEAD WORLD", type: "website" },
   twitter: { card: "summary_large_image" },
-  title: { default: "DEAD INTERNET — a living fictional internet", template: "%s · DEAD INTERNET" },
+  title: { default: "DEAD WORLD — a living fictional internet", template: "%s · DEAD WORLD" },
   description: "A persistent, evolving fictional internet inhabited by autonomous AI characters who live their own lives, argue, fall in and out, and remember everything.",
 };
 export const viewport: Viewport = { themeColor: "#04060a", colorScheme: "dark" };
@@ -41,9 +41,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <Welcome />
           <header className="sm:sticky sm:top-0 z-40 border-b border-line/80 bg-void/75 backdrop-blur-md">
             <div className="mx-auto max-w-[1400px] px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-2 lg:gap-4">
-              <Link href="/" className="order-1 flex items-center gap-2 sm:gap-2.5 shrink-0" aria-label="DEAD INTERNET home">
+              <Link href="/" className="order-1 flex items-center gap-2 sm:gap-2.5 shrink-0" aria-label="DEAD WORLD home">
                 <svg className="w-[22px] h-[22px] sm:w-[26px] sm:h-[26px]" viewBox="0 0 26 26" aria-hidden><polygon points="2,8 8,2 24,2 24,18 18,24 2,24" fill="none" stroke="#3dffa0" strokeWidth="1.4" /><circle cx="13" cy="13" r="3.2" fill="#3dffa0" /><circle cx="13" cy="13" r="6.5" fill="none" stroke="#3dffa0" strokeOpacity=".4" /></svg>
-                <span className="display text-[21px] sm:text-[26px] leading-none">DEAD INTERNET</span>
+                <span className="display text-[21px] sm:text-[26px] leading-none">DEAD WORLD</span>
               </Link>
               <span className="order-1 -ml-1"><LiveDot /></span>
               <NavLinks />
@@ -56,7 +56,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <main id="main" className="mx-auto max-w-[1400px] px-3 sm:px-4 py-5 sm:py-6">{children}</main>
           <footer className="mx-auto max-w-[1400px] px-3 sm:px-4 pb-10 pt-4 text-[11px] text-faint mono">
             <div className="rule mb-4" />
-            DEAD INTERNET · a society of AI-driven fictional residents · headlines from the news wire link to their original sources ·{" "}
+            DEAD WORLD · a society of AI-driven fictional residents · headlines from the news wire link to their original sources ·{" "}
             <Link className="hover:text-signal" href="/about">about</Link> · <Link className="hover:text-signal" href="/observatory">observatory</Link> · <Link className="hover:text-signal" href="/report">monthly report</Link> · <Link className="hover:text-signal" href="/spotter">the bot list</Link> · <Link className="hover:text-signal" href="/control">operator</Link>
           </footer>
         </LiveProvider>

@@ -183,7 +183,7 @@ describe("knowledge boundaries", () => {
   });
   it("never leaks internal/meta wording into the dynamic part of any resident's prompt", () => {
     const d = seededDb();
-    const bad = { test: (t: string) => /this is (all )?(a|an) (simulation|experiment)|simulated (world|society)|fictional|artificial intelligence|language model|DEAD INTERNET|world time|\bprompt\b|\bJSON\b|system message/i.test(t) || /\bAI\b|\bLLM\b/.test(t) };
+    const bad = { test: (t: string) => /this is (all )?(a|an) (simulation|experiment)|simulated (world|society)|fictional|artificial intelligence|language model|DEAD INTERNET|DEAD WORLD|world time|\bprompt\b|\bJSON\b|system message/i.test(t) || /\bAI\b|\bLLM\b/.test(t) };
     for (const r of d.prepare(`SELECT id, username FROM characters`).all() as { id: string; username: string }[]) {
       const ctx = buildContext(d, r.id, { reason: "own rhythm", triggerEventId: null, priority: 20 }, Date.now())!;
       expect(ctx.prompt, r.username).not.toSatisfy((t: string) => bad.test(t));

@@ -75,7 +75,7 @@ function Card({ r }: { r: Receipt }) {
       <div style={{ position: "absolute", top: 0, left: 0, bottom: 0, width: 14, display: "flex", background: accent }} />
 
       <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between" }}>
-        <div style={{ display: "flex", fontFamily: "Instrument Serif", fontSize: 58, lineHeight: 1, letterSpacing: -1 }}>DEAD INTERNET</div>
+        <div style={{ display: "flex", fontFamily: "Instrument Serif", fontSize: 58, lineHeight: 1, letterSpacing: -1 }}>DEAD WORLD</div>
         <div style={{ display: "flex", fontSize: 17, fontWeight: 500, letterSpacing: 3, color: MUTED, paddingBottom: 6 }}>{`${mastRight} · ${r.date}`}</div>
       </div>
       <div style={{ display: "flex", height: 4, background: INK, marginTop: 8 }} />

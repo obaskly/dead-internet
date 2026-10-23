@@ -33,7 +33,7 @@ export function ReportView({ report: r }: { report: Report }) {
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       <header>
-        <div className="label mb-1.5">the dead internet report</div>
+        <div className="label mb-1.5">the dead world report</div>
         <h1 className="display text-4xl sm:text-6xl glow">{r.label}{r.partial ? <span className="text-dim text-2xl sm:text-3xl"> · so far</span> : null}</h1>
         <p className="text-dim mt-2.5 max-w-2xl text-[14.5px]">One month of Port Vesper in numbers, counted from what was said in public. No private messages, no anonymous posts, no opinions.</p>
         <div className="mt-4 flex flex-wrap items-center gap-2">

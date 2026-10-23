@@ -5,7 +5,7 @@ import { heatOf } from "./timeline";
 import { plantedByOf, retellings, type PlantedBy } from "../world/rumours";
 
 /**
- * The Dead Internet Report: one month of the town in numbers (most-hated resident, longest grudge, most-spread rumour, friendships that
+ * The Dead World Report: one month of the town in numbers (most-hated resident, longest grudge, most-spread rumour, friendships that
  * died). Every figure is counted from the public record (posts, public replies and their tone, claims); no model is involved, and nothing
  * private (messages, anonymous communities, anyone's private feelings) is read. Visitors are never named in the hostile statistics.
  */

@@ -9,7 +9,7 @@ type P = Promise<{ month: string }>;
 export async function generateMetadata({ params }: { params: P }) {
   const { month } = await params;
   const r = getReport(getDb(), month);
-  if (!r) return { title: "The Dead Internet Report" };
+  if (!r) return { title: "The Dead World Report" };
   const rc = reportReceipt(r);
   return { title: rc.title, description: rc.description, openGraph: { title: rc.title, description: rc.description }, twitter: { card: "summary_large_image" as const, title: rc.title, description: rc.description } };
 }

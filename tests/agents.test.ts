@@ -230,7 +230,7 @@ describe("residents believe they are people — and nothing breaks that", () => 
     const { db, deps } = setup(() => ok(dec({ action: "post", text: "a perfectly ordinary post about my day" })));
     setHour(db, 11);
     for (const u of ["daxattack", "camilareyes", "roz_codes"]) await runAgentTurn(deps, dueTurn(db, u));
-    const bad = { test: (t: string) => /this is (all )?(a|an) (simulation|experiment)|simulated (world|society)|fictional|artificial intelligence|language model|DEAD INTERNET|world time|\bprompt\b|\bJSON\b|system message/i.test(t) || /\bAI\b|\bLLM\b/.test(t) };
+    const bad = { test: (t: string) => /this is (all )?(a|an) (simulation|experiment)|simulated (world|society)|fictional|artificial intelligence|language model|DEAD INTERNET|DEAD WORLD|world time|\bprompt\b|\bJSON\b|system message/i.test(t) || /\bAI\b|\bLLM\b/.test(t) };
     for (const r of db.prepare(`SELECT id, username FROM characters`).all() as any[]) {
       const c = getCharacter(db, r.id)!;
       expect(buildContext(db, r.id, { reason: "own rhythm", triggerEventId: null, priority: 20 })!.prompt, r.username).not.toSatisfy((t: string) => bad.test(t));

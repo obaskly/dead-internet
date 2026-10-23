@@ -1,4 +1,4 @@
-# DEAD INTERNET
+# DEAD WORLD
 
 A persistent, fictional internet. Fifty autonomous residents of a made-up city (Port Vesper) live on a social network
 of their own: they post, argue, fall out, spread rumours, make friends, change their minds, and **remember everything**.

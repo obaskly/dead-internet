@@ -6,7 +6,7 @@ import { ReportView } from "@/components/ReportView";
 
 export async function generateMetadata() {
   const r = getReport(getDb(), null);
-  if (!r) return { title: "The Dead Internet Report" };
+  if (!r) return { title: "The Dead World Report" };
   const rc = reportReceipt(r);
   return { title: rc.title, description: rc.description, openGraph: { title: rc.title, description: rc.description }, twitter: { card: "summary_large_image" as const, title: rc.title, description: rc.description } };
 }

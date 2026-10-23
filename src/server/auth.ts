@@ -58,7 +58,7 @@ export function parseCookies(header: string | null | undefined): Record<string, 
 
 const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
 const DISPLAY_RE = /^[\p{L}\p{N} .'’_-]{1,40}$/u;
-const RESERVED = new Set(["admin", "administrator", "root", "system", "support", "moderator", "mod", "staff", "anonymous", "anon", "null", "undefined", "api", "everyone", "here", "me", "you", "bot", "ai", "claude", "anthropic", "openai", "deadinternet", "dead_internet", "operator", "owner", "official"]);
+const RESERVED = new Set(["admin", "administrator", "root", "system", "support", "moderator", "mod", "staff", "anonymous", "anon", "null", "undefined", "api", "everyone", "here", "me", "you", "bot", "ai", "claude", "anthropic", "openai", "deadinternet", "dead_internet", "deadworld", "dead_world", "dead.world", "deadworldxyz", "operator", "owner", "official"]);
 
 export class AuthError extends Error {
   constructor(message: string, public status = 400) {
