@@ -7,7 +7,7 @@ import {
   activateCharacter, claimJobs, completeJob, enqueueJob, failJob, parkQuietest, planNextTurnSim, queueStats, rebalanceActiveSet, reactionDelaySimMs, releaseLeasedBy, renewLeases,
   scheduleMissingTurns, scheduleNextTurn, staggerOverdue,
 } from "@/server/sim/scheduler";
-import { resetPaceCacheForTests } from "@/server/sim/pace";
+import { readPaceFactor, resetPaceCacheForTests } from "@/server/sim/pace";
 import { pruneSessions, runMaintenance, wakeFromHiatus } from "@/server/sim/maintenance";
 import { setFlag } from "@/server/settings";
 import { getCharacter } from "@/server/world/characters";
@@ -132,12 +132,15 @@ describe("planning when people act", () => {
     const id = idOf(db, "vik_d");
     db.prepare(`DELETE FROM jobs WHERE char_id = ?`).run(id);
     db.prepare(`INSERT INTO notifications (id, char_id, kind, text, sim_time, created_real) VALUES ('n1', ?, 'reply', 'hey', ?, ?)`).run(id, simNow(db), Date.now());
+    const tuesday7pm = Date.UTC(2026, 9, 27, 19); // an evening, so they are free (the answer to "how soon" depends on whether they are asleep or at work)
+    db.prepare(`UPDATE sim_clock SET sim_ms = ?, real_ms = ?, speed = 1, running = 1`).run(tuesday7pm, Date.now());
+    db.prepare(`UPDATE notifications SET sim_time = ?`).run(tuesday7pm);
     scheduleNextTurn(db, id, "several_days");
     const j = turnOf(db, "vik_d");
     expect(j.priority).toBe(55);
     expect(j.reason).toBe("unread notifications");
-    // "several days" (40-90 h) became a few minutes; at the real-time clock a reply takes a person a few real minutes to notice
-    expect(j.run_at - Date.now()).toBeLessThan(20 * 60_000);
+    // "several days" (40-90 h) became a few minutes: at the real-time clock a free person notices a reply within the hour
+    expect(j.run_at - Date.now()).toBeLessThan(45 * 60_000);
     expect(j.run_at - Date.now()).toBeGreaterThan(30_000);
   });
   it("the pace setting speeds up everyday check-ins and replies, but not a resident's own long gaps", () => {
@@ -165,27 +168,54 @@ describe("planning when people act", () => {
     expect(dm).toBeLessThan(ordinary);
     expect(reactionDelaySimMs(c, "free", 1)).toBeGreaterThan(ordinary * 2); // and both are quicker than the natural delay
   });
-  it("when the month's budget is running short the world slows its own check-ins (never replies), and recovers by itself", () => {
+  it("when the month's budget is running short the world slows its own check-ins (never replies), gradually, and recovers by itself", () => {
     const db = fresh();
     setHour(db, 10);
     setRng({ next: () => 0.5 });
     const c = getCharacter(db, idOf(db, "vik_d"))!;
     setting(db, "budget.monthlyUsd", 30);
     resetPaceCacheForTests();
-    const calm = planNextTurnSim(db, c, "a_few_hours") - simNow(db);
+    const t0 = Date.now();
+    const gap = (at: number) => planNextTurnSim(db, c, "a_few_hours", at) - simNow(db, at);
+    const calm = gap(t0);
+    expect(readPaceFactor(db)).toBe(1);
     // $10 in the last hour: far above what the rest of the month can afford per day
-    db.prepare(`INSERT INTO api_usage (key_label, model, kind, status, cost_usd, created_real) VALUES ('key-1','m','agent_turn','ok',10,?)`).run(Date.now() - 3_600_000);
+    db.prepare(`INSERT INTO api_usage (key_label, model, kind, status, cost_usd, created_real) VALUES ('key-1','m','agent_turn','ok',10,?)`).run(t0);
     resetPaceCacheForTests();
-    const strained = planNextTurnSim(db, c, "a_few_hours") - simNow(db);
-    expect(strained).toBeGreaterThan(calm * 2);
-    expect(strained).toBeLessThanOrEqual(calm * 4.01); // never more than 4x
+    const hourLater = gap(t0 + 3_600_000); // six 10-minute steps of the controller
+    expect(hourLater).toBeGreaterThan(calm * 1.3);
+    resetPaceCacheForTests();
+    const manyHoursLater = gap(t0 + 3_600_000 + 6 * 3_600_000);
+    expect(manyHoursLater).toBeGreaterThan(hourLater); // it keeps pushing while spending stays over the allowance
+    expect(manyHoursLater).toBeLessThanOrEqual(calm * 6.01); // never more than the maximum
     // replies to people are not slowed by it
     db.prepare(`DELETE FROM jobs WHERE char_id = ?`).run(idOf(db, "vik_d"));
     expect(activateCharacter(db, idOf(db, "vik_d"), { reason: "x replied to your post", priority: 55 })).toBe("scheduled");
     expect(turnOf(db, "vik_d").run_at - Date.now()).toBeLessThan(30 * 60_000);
+    // and as soon as spending is back inside the allowance it is fully back to normal
     db.prepare(`DELETE FROM api_usage`).run();
     resetPaceCacheForTests();
-    expect(Math.abs(planNextTurnSim(db, c, "a_few_hours") - simNow(db) - calm)).toBeLessThan(60_000); // back to normal as soon as the spend is back in line (the 24x test clock moves between readings)
+    expect(Math.abs(gap(t0 + 12 * 3_600_000) - calm)).toBeLessThan(60_000);
+    expect(readPaceFactor(db)).toBe(1);
+  });
+  it("while the month's budget is short, low-priority nudges are thinned out in proportion; replies and messages from people never are", () => {
+    const db = fresh();
+    const id = idOf(db, "vik_d");
+    const fresh1 = () => db.prepare(`DELETE FROM jobs WHERE char_id = ?`).run(id);
+    const nudge = (priority: number) => { fresh1(); return activateCharacter(db, id, { reason: "x just posted", priority }); };
+    setFlag(db, "pace.factor", "4"); // 75% of nudges dropped
+    setRng({ next: () => 0.5 });
+    expect(nudge(28)).toBe("skipped"); // a headline, someone posting
+    expect(nudge(35)).toBe("skipped");
+    expect(nudge(55)).toBe("scheduled"); // a reply to them
+    expect(nudge(62)).toBe("scheduled"); // a message from a person
+    setRng({ next: () => 0.9 }); // the other 25%
+    expect(nudge(28)).toBe("scheduled");
+    setFlag(db, "pace.factor", "1.2"); // barely over: leave the nudges alone
+    setRng({ next: () => 0.01 });
+    expect(nudge(28)).toBe("scheduled");
+    setFlag(db, "pace.factor", "1");
+    expect(nudge(28)).toBe("scheduled");
   });
   it("a second turn can't be planned while one is open", () => {
     const db = fresh();

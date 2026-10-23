@@ -137,7 +137,10 @@ describe("thread hygiene", () => {
     db.prepare(`UPDATE jobs SET run_at = 9e15 WHERE kind='agent_turn' AND char_id <> ?`).run(newcomer.id);
     db.prepare(`UPDATE jobs SET run_at = 0, reason = 'boot' WHERE kind='agent_turn' AND char_id = ?`).run(newcomer.id);
     const job = claimJobs(db, 5, Date.now(), "t", 60_000).find((j) => j.charId === newcomer.id)!;
-    db.prepare(`UPDATE sim_clock SET sim_ms = ?, real_ms = ?`).run(simNow(db) , Date.now());
+    // the world's clock is the real UTC time, so make sure this resident is awake whatever hour the test runs at (an asleep resident skips the turn instead of being refused)
+    const h = new Date(simNow(db)).getUTCHours();
+    const sched = { ...getCharacter(db, newcomer.id)!.schedule, sleep: (h + 12) % 24, wake: (h + 20) % 24, workStart: null, workEnd: null };
+    db.prepare(`UPDATE characters SET schedule = ? WHERE id = ?`).run(JSON.stringify(sched), newcomer.id);
     const before = count(db, `SELECT COUNT(*) AS n FROM posts`);
     await runAgentTurn({ db, gateway, log }, job);
     const a = db.prepare(`SELECT status, reason FROM agent_actions WHERE char_id = ?`).get(newcomer.id) as any;

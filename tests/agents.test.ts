@@ -12,11 +12,11 @@ import { parseDecision } from "@/server/agents/schema";
 import { integrityViolation, injectionHint, looksLikeInjection } from "@/server/agents/integrity";
 import { performSearch, sanitizeSearchQuery, searchAllowance } from "@/server/agents/search";
 import { SHARED_RULES, buildPersona } from "@/server/agents/persona";
-import { claimJobs, enqueueJob, type Job } from "@/server/sim/scheduler";
-import { getCharacter } from "@/server/world/characters";
+import { claimJobs, enqueueJob, scheduleNextTurn, type Job } from "@/server/sim/scheduler";
+import { availabilityAt, dailyTurnBudget, getCharacter, nextWakeTime } from "@/server/world/characters";
 import { getRel } from "@/server/world/relationships";
 import { sendMessage } from "@/server/world/social";
-import { simNow } from "@/server/clock";
+import { HOUR, simNow } from "@/server/clock";
 import { getFlag, getSettings } from "@/server/settings";
 import { LlmError, ZERO_USAGE } from "@/server/llm/provider";
 import { ScriptedProvider, count, dec, idOf, makeGateway, ok, seededDb, setting, type Handler } from "./helpers";
@@ -236,6 +236,70 @@ describe("residents believe they are people — and nothing breaks that", () => 
       expect(buildContext(db, r.id, { reason: "own rhythm", triggerEventId: null, priority: 20 })!.prompt, r.username).not.toSatisfy((t: string) => bad.test(t));
       expect(buildPersona(c), r.username).not.toSatisfy((t: string) => bad.test(t));
     }
+  });
+});
+
+describe("a resident who can't act is not re-woken every minute (the skip loop seen live at real speed)", () => {
+  /** Run one due turn that is going to be skipped, and say how many real minutes until the next turn is queued. */
+  async function minutesToNextTurn(db: DB, deps: any, username: string) {
+    const before = Date.now();
+    await runAgentTurn(deps, dueTurn(db, username));
+    const next = db.prepare(`SELECT run_at, reason FROM jobs WHERE char_id = ? AND kind = 'agent_turn' AND status = 'queued'`).get(idOf(db, username)) as { run_at: number; reason: string };
+    return { minutes: (next.run_at - before) / 60_000, reason: next.reason };
+  }
+  const unread = (db: DB, username: string) =>
+    db.prepare(`INSERT INTO notifications (id, char_id, kind, text, sim_time, created_real) VALUES (?, ?, 'reply', 'hey', ?, ?)`).run(`n_${username}`, idOf(db, username), simNow(db), Date.now());
+  const skipReason = (db: DB, username: string) => (db.prepare(`SELECT reason FROM agent_actions WHERE char_id = ? AND status = 'skipped' ORDER BY seq DESC`).get(idOf(db, username)) as { reason: string } | undefined)?.reason;
+
+  it("asleep: with unread notifications the next turn is when they wake up, not about a minute later", async () => {
+    const { db, deps } = setup(() => ok(dec({ action: "do_nothing" })));
+    const c = getCharacter(db, idOf(db, "cap_isaksen"))!;
+    setHour(db, (c.schedule.sleep + 1) % 24); // an hour after bedtime
+    expect(availabilityAt(c, simNow(db))).toBe("asleep");
+    unread(db, "cap_isaksen");
+    const wakeInRealMin = (nextWakeTime(c, simNow(db)) - simNow(db)) / 24 / 60_000; // the test clock runs 24x
+    const { minutes, reason } = await minutesToNextTurn(db, deps, "cap_isaksen");
+    expect(skipReason(db, "cap_isaksen")).toBe("asleep");
+    expect(wakeInRealMin).toBeGreaterThan(10);
+    expect(minutes).toBeGreaterThan(wakeInRealMin * 0.9); // not before they wake...
+    expect(minutes).toBeLessThan(wakeInRealMin + 6); // ...and soon after (a short reaction delay), not a lazy gap
+    expect(reason).toBe("unread notifications"); // they still get to the notification first thing
+  });
+
+  it("on a break: the next turn waits for the break to end", async () => {
+    const { db, deps } = setup(() => ok(dec({ action: "do_nothing" })));
+    setHour(db, 11);
+    db.prepare(`UPDATE character_state SET hiatus_until_sim = ? WHERE char_id = ?`).run(simNow(db) + 6 * HOUR, idOf(db, "roz_codes"));
+    unread(db, "roz_codes");
+    const { minutes } = await minutesToNextTurn(db, deps, "roz_codes");
+    expect(skipReason(db, "roz_codes")).toBe("on a break");
+    expect(minutes).toBeGreaterThan(6 * 60 / 24 * 0.9); // six sim hours at 24x = 15 real minutes
+  });
+
+  it("past the day's allowance: the next turn is tomorrow morning, not a minute later, however many people wrote to them", async () => {
+    const { db, deps } = setup(() => ok(dec({ action: "do_nothing" })));
+    setHour(db, 11);
+    const c = getCharacter(db, idOf(db, "daxattack"))!;
+    const ceiling = Math.ceil(dailyTurnBudget(c, getSettings(db)["agents.turnsPerSimDay"]) * 1.5);
+    for (let i = 0; i < ceiling; i++) db.prepare(`INSERT INTO agent_actions (id, job_id, char_id, action, status, reason, sim_time, created_real) VALUES (?,?,?,'post','executed','',?,?)`).run(`act_full_${i}`, `job_full_${i}`, c.id, simNow(db), Date.now());
+    for (let i = 0; i < 3; i++) db.prepare(`INSERT INTO notifications (id, char_id, kind, text, sim_time, created_real) VALUES (?, ?, 'reply', 'again', ?, ?)`).run(`n_many_${i}`, c.id, simNow(db), Date.now());
+    const tomorrowInRealMin = (nextWakeTime(c, Math.floor(simNow(db) / (24 * HOUR)) * 24 * HOUR + 24 * HOUR) - simNow(db)) / 24 / 60_000;
+    const { minutes } = await minutesToNextTurn(db, deps, "daxattack");
+    expect(skipReason(db, "daxattack")).toBe("action budget for today used");
+    expect(minutes).toBeGreaterThan(tomorrowInRealMin * 0.9);
+  });
+
+  it("a resident who is awake and free is still pulled in quickly by a notification (the gate only applies while it is shut)", async () => {
+    const { db, deps } = setup(() => ok(dec({ action: "do_nothing" })));
+    setHour(db, 19);
+    const c = getCharacter(db, idOf(db, "cap_isaksen"))!;
+    expect(availabilityAt(c, simNow(db))).not.toBe("asleep");
+    unread(db, "cap_isaksen");
+    db.prepare(`DELETE FROM jobs WHERE char_id = ?`).run(c.id);
+    expect(scheduleNextTurn(db, c.id, "several_days")).toBeTruthy();
+    const j = db.prepare(`SELECT run_at, priority FROM jobs WHERE char_id = ? AND kind='agent_turn' AND status='queued'`).get(c.id) as { run_at: number; priority: number };
+    expect(j.priority).toBe(55);
+    expect(j.run_at - Date.now()).toBeLessThan(10 * 60_000);
   });
 });
 

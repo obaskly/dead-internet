@@ -233,7 +233,7 @@ describe("no simulated time can escape the realignment", () => {
 describe("the real-time defaults", () => {
   it("run the world on real UTC, with no daily limit, at a pace the monthly budget can carry", () => {
     const s = getSettings(memDb());
-    expect(s).toMatchObject({ "sim.speed": 1, "agents.rhythmScale": 0.3, "agents.turnsPerSimDay": 12, "budget.dailyUsd": 0, "budget.dailyRequests": 0, "budget.monthlyUsd": 30 });
+    expect(s).toMatchObject({ "sim.speed": 1, "agents.rhythmScale": 0.45, "agents.turnsPerSimDay": 12, "budget.dailyUsd": 0, "budget.dailyRequests": 0, "budget.monthlyUsd": 30 });
     // worst case if every resident used their whole allowance every day: bounded by the monthly budget
     const perTurnUsd = 0.0009;
     expect(50 * s["agents.turnsPerSimDay"] * 1.3 * 1.5 * perTurnUsd * 30).toBeLessThan(s["budget.monthlyUsd"] * 1.2);

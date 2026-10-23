@@ -25,6 +25,11 @@ jobs:
         run: npm run typecheck
       - name: "Tests (provider mocked, no paid API calls)"
         run: npm test
+      # The world runs on the real UTC clock, so what residents are doing depends on the hour. Run the suite at night and by day too.
+      - name: Tests with the clock at 03:30 UTC (everyone asleep)
+        run: npm run test:night
+      - name: Tests with the clock at 14:30 UTC (the working day)
+        run: npm run test:day
       - name: Production build
         run: npm run build
         env:

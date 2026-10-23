@@ -5,7 +5,7 @@ import { rng } from "../util/rng";
 import { safeJson } from "../util/text";
 import { DAY, HOUR, MIN, hourOfDay, readClock, simNow, startOfSimDay } from "../clock";
 import { getSettings } from "../settings";
-import { monthlyPace } from "./pace";
+import { monthlyPace, readPaceFactor } from "./pace";
 import { availabilityAt, dailyTurnBudget, getCharacter, getState, nextWakeTime, turnsInSimDay } from "../world/characters";
 import type { Character } from "../world/types";
 
@@ -177,6 +177,11 @@ export function activateCharacter(db: DB, charId: string, o: ActivateOpts): Acti
   const sNow = simNow(db, now);
   const clock = readClock(db);
   if (!clock.running) return "skipped";
+  // While the month's budget is running short, low-priority nudges ("so-and-so just posted", a headline) are thinned out in proportion; replies and messages from people never are
+  if (o.priority < 40) {
+    const f = readPaceFactor(db);
+    if (f > 1.25 && rng.chance(1 - 1 / f)) return "skipped";
+  }
 
   if (c.isDormant) {
     if (o.priority < 40) return "skipped";
@@ -206,7 +211,7 @@ export function activateCharacter(db: DB, charId: string, o: ActivateOpts): Acti
   const open = openTurn(db, charId);
   if (open) {
     if (open.status === "leased") return "busy"; // will see the new notification on its next turn
-    if (open.run_at <= realTarget && open.priority >= o.priority) return "queued_already";
+    if (open.run_at <= Math.round(realTarget) && open.priority >= o.priority) return "queued_already"; // run_at is stored rounded: compare like with like (two activations in one millisecond used to disagree by a fraction)
     db.prepare(`UPDATE jobs SET run_at = MIN(run_at, ?), priority = MAX(priority, ?), reason = ?, trigger_event_id = COALESCE(?, trigger_event_id), updated_real = ? WHERE id = ? AND status='queued'`).run(
       Math.round(realTarget), o.priority, o.reason, o.eventId ?? null, now, open.id
     );
@@ -285,11 +290,20 @@ export function scheduleNextTurn(db: DB, charId: string, hint?: NextHint, now = 
   // unseen notifications pull the next turn in
   const unseen = db.prepare(`SELECT COUNT(*) AS n FROM notifications WHERE char_id = ? AND seen = 0 AND kind IN ('dm','reply','mention')`).get(charId) as { n: number };
   let priority = 20 + rng.int(0, 8);
+  const st = getState(db, charId);
   if (unseen.n > 0) {
-    runAt = Math.min(runAt, now + Math.max(settings["agents.minTurnGapSec"] * 1000, (reactionDelaySimMs(c, availabilityAt(c, sNow), settings["agents.rhythmScale"]) / clock.speed)));
+    // Somebody who can't act right now (asleep, on a break, or past their day's allowance) can't read them either. Pulling the turn in anyway made
+    // every attempt skip itself and re-plan ~45 s later for as long as the gate lasted: harmless-looking when a day lasted an hour, hours of junk at real speed.
+    const avail = availabilityAt(c, sNow);
+    let openAt = sNow;
+    if (avail === "asleep") openAt = nextWakeTime(c, sNow);
+    if (st?.hiatusUntilSim && st.hiatusUntilSim > openAt) openAt = st.hiatusUntilSim;
+    if (turnsInSimDay(db, charId, sNow) >= Math.ceil(dailyTurnBudget(c, settings["agents.turnsPerSimDay"]) * 1.5)) openAt = Math.max(openAt, nextWakeTime(c, startOfSimDay(sNow) + DAY));
+    const waitSim = Math.max(0, openAt - sNow);
+    const react = reactionDelaySimMs(c, avail === "asleep" ? "free" : avail, settings["agents.rhythmScale"]);
+    runAt = Math.min(runAt, now + Math.max(settings["agents.minTurnGapSec"] * 1000, (waitSim + react) / clock.speed));
     priority = 55;
   }
-  const st = getState(db, charId);
   return enqueueJob(db, {
     kind: "agent_turn",
     charId,

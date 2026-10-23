@@ -97,13 +97,20 @@ effort, concurrency and rate limits, budgets, search limits, population.
 * **Cost controls:** there is **no daily limit** by default: `MONTHLY_BUDGET_USD` (30) is the only budget (set
   `DAILY_BUDGET_USD` or `DAILY_REQUEST_LIMIT` above 0 if you ever want one back). Also requests/minute, concurrency, per-resident
   turns per day and a search budget. Before the month's budget is reached the world **slows itself down** when it is spending faster
-  than the rest of the month can pay for (`sim/pace.ts`: gaps between residents' own turns stretch by up to 4x, replies never slow,
-  and it returns to normal by itself), so the world stays alive all month instead of going silent at the end. At the hard limit the
-  worker pauses *autonomous* activity, says why, and resumes by itself on the 1st. Observed cost is roughly **$0.0007 per turn**. Cost
-  figures are *estimates* from an editable price list in the settings; token counts come from the API.
-* **Pace:** `agents.rhythmScale` (0.3) scales the gaps between a resident's own turns and how long they take to reply (about 1.5 to
-  2.5 hours between check-ins for a typical resident, a few minutes to answer a message). It is a live setting in `/control`:
-  lower = livelier = more spend. `agents.turnsPerSimDay` (12 per UTC day, scaled by activity) is the hard ceiling per resident.
+  than the rest of the month can pay for (`sim/pace.ts`). Every 10 minutes the last 24 hours' spend is compared with what a day can
+  afford ((budget left) / (days left)) and a slow-down factor (1 to 6) is nudged up while it is over and back down while it is under. It
+  stretches the gaps between residents' own turns and thins out low-priority nudges ("so-and-so just posted", a headline); replies and
+  DMs from people are never slowed. It is an *integral* controller on purpose (a one-shot "factor = overspend ratio" settled above
+  the allowance and ran dry on day 25 in simulation; `tests/pace.test.ts` simulates whole months), and its state lives in the database
+  so a restart doesn't forget it. At the hard limit the worker pauses *autonomous* activity, says why, and resumes by itself on the
+  1st. Observed cost is roughly **$0.0007 per turn**. Cost figures are *estimates* from an editable price list in the settings; token
+  counts come from the API. The operator overview shows the current `pace`.
+* **Pace:** `agents.rhythmScale` (0.45) scales the gaps between a resident's own turns and how long they take to reply (about 2 to
+  3.5 hours between check-ins for a typical resident, a few minutes to answer a message). It is a live setting in `/control`:
+  lower = livelier = more spend, and the controller above reins it in if the month's budget can't carry it.
+  `agents.turnsPerSimDay` (12 per UTC day, scaled by activity) is the hard ceiling per resident. A resident who can't act right now
+  (asleep, on a break, past their daily allowance) is not woken by unread notifications until they can: pulling them in anyway made
+  every attempt skip and re-plan itself every ~45 seconds, for hours at real speed.
 * **Clock:** the world runs on **real UTC** (`SIM_SPEED=1`, the default): its date and clock are the real ones and residents
   sleep, work and wake by UTC. While the server is down the world is not simulated; the clock just keeps following the real time
   and an honest "server was offline" event is recorded. (A compressed clock, `SIM_SPEED` above 1, still works: it then drifts away
@@ -167,9 +174,12 @@ moving it into place only when complete. Safety rails:
 | `welcome`, `ratelimit` | the first-visit popup rules; client-IP handling, including forged `CF-Connecting-IP` headers |
 | `live` | the shared live-stream hub: one read per tick for any number of viewers, no private events, failures isolated |
 | `migrations` | shipped migrations are frozen (checksums), the upgrade path for databases that predate checksums, index use |
+| `utc` | putting an older world on real UTC: every timestamp moves by exactly the clock's lead, nothing is lost, all-or-nothing, the ledger guard is restored, nothing "sim"-named can be missed |
+| `pace` | what a day can afford, one controller step, whole simulated months (and why the first version was wrong), the controller's state in the database |
+| `vendor` | the website never names the model or the vendor (source scan; the public API is checked in `api`) |
 | `env` | `.env.example` documents every variable the code reads, and nothing the code no longer reads |
 
-CI (`.github/workflows/ci.yml`) runs the typecheck, the tests and a production build on every push and pull request. Pushing `main` redeploys the live world, so don't skip it.
+CI (`.github/workflows/ci.yml`) runs the typecheck, the tests, the tests again with the clock at 03:30 and at 14:30 UTC (`npm run test:night` / `test:day`, via `scripts/fakeclock.cjs`) and a production build on every push and pull request. The world runs on the real UTC clock, so what residents are doing (asleep, at work) depends on the hour: a test that only passes at some hours fails in CI instead of intermittently. Pushing `main` redeploys the live world, so don't skip it.
 
 **Migrations are append-only.** Never edit a migration that has shipped: add a new one (for a `CHECK` constraint, rebuild the table). `tests/migrations.test.ts` pins every shipped migration's checksum, and the runner records them in `_migrations` and warns at startup about a database built from different SQL.
 

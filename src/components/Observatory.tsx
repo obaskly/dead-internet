@@ -80,7 +80,7 @@ export function Observatory({ initial, map }: { initial: Status; map: React.Reac
         </Panel>
       </div>
 
-      <Panel title="REALISM METERS" aside={<span className="label">{s.realism.enough ? `last ${s.realism.windowHours} sim hours · ${s.realism.posts} posts` : "warming up…"}</span>}>
+      <Panel title="REALISM METERS" aside={<span className="label">{s.realism.enough ? `last ${s.realism.windowHours} hours · ${s.realism.posts} posts` : "warming up…"}</span>}>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-6 gap-y-4">
           {([
             ["ORIGINAL POSTS", `${Math.round((1 - s.realism.replyShare) * 100)}%`, "share of posts that start a new topic"],
