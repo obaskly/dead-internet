@@ -11,7 +11,7 @@ import { LlmGateway } from "../src/server/llm/gateway";
 import { AnthropicProvider } from "../src/server/llm/provider";
 import { Engine } from "../src/server/sim/engine";
 import { reconcileOnStart } from "../src/server/sim/reconcile";
-import { seedWorld } from "../src/server/seed/world";
+import { ensureWorldId, seedWorld } from "../src/server/seed/world";
 import { generateResidents } from "../src/server/seed/generator";
 import { objectStoreFromEnv } from "../src/server/storage/bucket";
 import { BackupService } from "../src/server/storage/backup";
@@ -28,6 +28,7 @@ async function main() {
     const r = seedWorld(db);
     log.info("seeded a new world", r as unknown as Record<string, unknown>);
   }
+  ensureWorldId(db);
 
   const loaded = loadKeys();
   for (const p of loaded.problems) log.warn(`key file note: ${redact(p)}`);

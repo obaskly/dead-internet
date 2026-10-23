@@ -9,6 +9,7 @@ import { registerUser } from "@/server/auth";
 import { addMemory } from "@/server/world/memory";
 import { createPost, sendMessage } from "@/server/world/social";
 import { getFlag, setFlag } from "@/server/settings";
+import { ensureWorldId } from "@/server/seed/world";
 import { simNow } from "@/server/clock";
 import { count, idOf, seededDb, tmpDir } from "./helpers";
 
@@ -249,6 +250,15 @@ describe("snapshot and restore: the world survives losing the disk", () => {
 });
 
 describe("a saved world is never overwritten by a different one", () => {
+  it("worlds created before identities existed get one, once, and keep it", () => {
+    const db = seededDb();
+    setFlag(db, "world.id", null);
+    expect(getFlag(db, "world.id")).toBeNull();
+    const id = ensureWorldId(db);
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ensureWorldId(db)).toBe(id);
+    expect(getFlag(db, "world.id")).toBe(id);
+  });
   it("archives a foreign snapshot before the new world's first upload; leaves the same world's alone", async () => {
     const saved = seededDb();
     const store = new MemoryStore();

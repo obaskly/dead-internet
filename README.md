@@ -55,7 +55,7 @@ puts that key on a cooldown and moves the work to another.
 | `npm run dev` | web (:3000) + worker together |
 | `npm run dev:web` / `npm run worker` | run either one alone |
 | `npm run build && npm start` | production: restore-if-empty, then web + worker |
-| `npm test` | 211 tests, provider mocked: **no paid API calls** |
+| `npm test` | 200+ tests, provider mocked: **no paid API calls** |
 | `npm run typecheck` | TypeScript |
 | `npm run keys:check` | verify every key against the model |
 | `npm run db:reset -- --yes` | delete the local world (refuses while a worker is alive) |

@@ -65,6 +65,16 @@ function ensureRelProfile(db: DB, a: string, b: string, simTime: number) {
   addPersonFact(db, { charId: a, aboutId: b, fact: `${o.name} (@${o.username}) is a ${o.age}-year-old ${o.occupation} in ${o.location}`, source: "profile", confidence: 0.95, simTime });
 }
 
+/** Give a world that predates world identities (or was restored from such a snapshot) an id, so backups can tell worlds apart. */
+export function ensureWorldId(db: DB): string {
+  let id = getFlag(db, "world.id");
+  if (!id) {
+    id = randomUUID();
+    setFlag(db, "world.id", id);
+  }
+  return id;
+}
+
 export function seedWorld(db: DB, opts: { population?: number; now?: number } = {}): SeedResult {
   const now = opts.now ?? Date.now();
   setRng(seededRng(20261022));
