@@ -309,7 +309,10 @@ export function scheduleNextTurn(db: DB, charId: string, hint?: NextHint, now = 
     charId,
     priority,
     runAt,
-    idempotencyKey: `turn:${charId}:${(st?.turnsTotal ?? 0) + 1}`,
+    // Unique per scheduling. It used to be just turn:<id>:<turns so far + 1>, but a SKIPPED turn (asleep, on a break, over the day's allowance) does not
+    // count as a turn, so the next scheduling reused the same key, the insert silently failed (UNIQUE), and the "residents with no pending turn" fallback
+    // re-woke the resident ~30 s later, again and again. (openTurn above already guarantees one open turn per resident.)
+    idempotencyKey: `turn:${charId}:${(st?.turnsTotal ?? 0) + 1}:${Math.floor(now)}`,
     reason: unseen.n ? "unread notifications" : "own rhythm",
     now,
   });

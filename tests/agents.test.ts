@@ -289,6 +289,21 @@ describe("a resident who can't act is not re-woken every minute (the skip loop s
     expect(minutes).toBeGreaterThan(tomorrowInRealMin * 0.9);
   });
 
+  it("two skipped turns in a row: the second still queues the next turn for later (it used to fail silently and a fallback re-woke them within ~30 s)", async () => {
+    const { db, deps } = setup(() => ok(dec({ action: "do_nothing" })));
+    const c = getCharacter(db, idOf(db, "cap_isaksen"))!;
+    setHour(db, (c.schedule.sleep + 1) % 24); // asleep, with no notifications at all: the plain skip path
+    expect(availabilityAt(c, simNow(db))).toBe("asleep");
+    const wakeInRealMin = (nextWakeTime(c, simNow(db)) - simNow(db)) / 24 / 60_000;
+    for (let skip = 1; skip <= 3; skip++) {
+      const before = Date.now();
+      await runAgentTurn(deps, dueTurn(db, "cap_isaksen"));
+      const queued = db.prepare(`SELECT run_at FROM jobs WHERE char_id = ? AND kind = 'agent_turn' AND status = 'queued'`).all(c.id) as { run_at: number }[];
+      expect(queued, `after skip #${skip} there must be exactly one queued turn`).toHaveLength(1);
+      expect((queued[0].run_at - before) / 60_000, `after skip #${skip} the next turn must wait until they wake`).toBeGreaterThan(wakeInRealMin * 0.5);
+    }
+    expect(count(db, `SELECT COUNT(*) AS n FROM agent_actions WHERE char_id = ? AND status = 'skipped'`, c.id)).toBe(3); // one row per real attempt, not a flood
+  });
   it("a resident who is awake and free is still pulled in quickly by a notification (the gate only applies while it is shut)", async () => {
     const { db, deps } = setup(() => ok(dec({ action: "do_nothing" })));
     setHour(db, 19);
