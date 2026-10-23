@@ -23,7 +23,7 @@ export interface Phrase {
  * Phrases (2-3 words) that many DIFFERENT residents have used lately: the "sad crisps" effect, where one person's joke
  * becomes everyone's. Residents are told to drop them; extreme ones are refused outright.
  */
-export function overusedPhrases(db: DB, nowSim: number, o: { hours?: number; minAuthors?: number; limit?: number; excludeAuthorId?: string } = {}): Phrase[] {
+export function overusedPhrases(db: DB, nowSim: number, o: { hours?: number; minAuthors?: number; minAuthors2?: number; minAuthors3?: number; limit?: number; excludeAuthorId?: string } = {}): Phrase[] {
   const rows = db
     .prepare(`SELECT p.author_id, p.text FROM posts p JOIN characters c ON c.id = p.author_id WHERE c.kind = 'ai' AND p.kind <> 'repost' AND p.sim_time >= ? ORDER BY p.seq DESC LIMIT 220`)
     .all(nowSim - (o.hours ?? 12) * HOUR) as { author_id: string; text: string }[];
@@ -48,8 +48,10 @@ export function overusedPhrases(db: DB, nowSim: number, o: { hours?: number; min
       }
     }
   }
-  const min = o.minAuthors ?? 3;
-  const hits = [...byGram].filter(([, e]) => e.authors.size >= min).map(([phrase, e]) => ({ phrase, authors: e.authors.size, uses: e.uses }));
+  // a three-word phrase shared by two different people is already a pattern; a two-word one needs three
+  const min2 = o.minAuthors2 ?? o.minAuthors ?? 3;
+  const min3 = o.minAuthors3 ?? o.minAuthors ?? 2;
+  const hits = [...byGram].filter(([g, e]) => e.authors.size >= (g.split(" ").length >= 3 ? min3 : min2)).map(([phrase, e]) => ({ phrase, authors: e.authors.size, uses: e.uses }));
   hits.sort((a, b) => b.authors - a.authors || b.phrase.split(" ").length - a.phrase.split(" ").length);
   const out: Phrase[] = [];
   for (const h of hits) {
@@ -106,9 +108,40 @@ export function threadViolation(db: DB, authorId: string, rootId: string, nowSim
 /** If this text leans on a phrase that is already everywhere (many other residents used it), say which. */
 export function contagionViolation(db: DB, authorId: string, text: string, nowSim: number): string | null {
   if (!text) return null;
-  const strong = overusedPhrases(db, nowSim, { excludeAuthorId: authorId, minAuthors: 5, limit: 12 }).filter((p) => p.phrase.split(" ").length >= 3 || p.authors >= 7);
+  const strong = overusedPhrases(db, nowSim, { excludeAuthorId: authorId, minAuthors2: 7, minAuthors3: 4, limit: 12 });
   const hit = strong.find((p) => containsPhrase(text, p.phrase));
   return hit ? `“${hit.phrase}” is already everywhere right now; say it your own way` : null;
+}
+
+const OPENER_SKIP = new Set([...STOP, "and", "so", "well", "yeah", "yes", "no", "oh", "um", "hey"]);
+
+/** The first word many different residents have been starting their posts with lately (one big "Morning." at launch). */
+export function overusedOpeners(db: DB, nowSim: number, o: { hours?: number; minAuthors?: number; excludeAuthorId?: string; limit?: number } = {}): { opener: string; authors: number }[] {
+  const rows = db
+    .prepare(`SELECT p.author_id, p.text FROM posts p JOIN characters c ON c.id = p.author_id WHERE c.kind = 'ai' AND p.kind <> 'repost' AND p.sim_time >= ? ORDER BY p.seq DESC LIMIT 160`)
+    .all(nowSim - (o.hours ?? 12) * HOUR) as { author_id: string; text: string }[];
+  const by = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (o.excludeAuthorId && r.author_id === o.excludeAuthorId) continue;
+    const w = tokens(r.text)[0];
+    if (!w || w.length < 2 || OPENER_SKIP.has(w)) continue;
+    (by.get(w) ?? by.set(w, new Set()).get(w)!).add(r.author_id);
+  }
+  return [...by].filter(([, a]) => a.size >= (o.minAuthors ?? 4)).map(([opener, a]) => ({ opener, authors: a.size })).sort((a, b) => b.authors - a.authors).slice(0, o.limit ?? 3);
+}
+
+const sentencesOf = (text: string): string[] =>
+  text.split(/(?<=[.!?…])\s+|\n+/).map((s) => tokens(s).join(" ")).filter((s) => s.split(" ").length >= 3 && s.length >= 14);
+
+/** If a sentence in this text was already posted word for word by a DIFFERENT resident lately, return it. */
+export function sentenceEcho(db: DB, authorId: string, text: string, nowSim: number, hours = 24): string | null {
+  const mine = sentencesOf(text);
+  if (!mine.length) return null;
+  const rows = db
+    .prepare(`SELECT p.text FROM posts p JOIN characters c ON c.id = p.author_id WHERE c.kind = 'ai' AND p.author_id <> ? AND p.kind <> 'repost' AND p.sim_time >= ? ORDER BY p.seq DESC LIMIT 300`)
+    .all(authorId, nowSim - hours * HOUR) as { text: string }[];
+  const said = new Set(rows.flatMap((r) => sentencesOf(r.text)));
+  return mine.find((s) => said.has(s)) ?? null;
 }
 
 /** How a resident has been opening their messages lately (for gentle variation hints). */

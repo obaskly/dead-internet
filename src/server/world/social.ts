@@ -12,7 +12,7 @@ import { touchInteraction, getRel } from "./relationships";
 import { recordInteraction } from "./ledger";
 import { applyPublication, createClaim, noteSpread } from "./claims";
 import type { ClaimRole, Tone } from "./types";
-import { contagionViolation, threadViolation } from "./texture";
+import { contagionViolation, sentenceEcho, threadViolation } from "./texture";
 import { contentViolation } from "../agents/integrity";
 
 export class RuleError extends Error {
@@ -116,6 +116,8 @@ export function createPost(db: DB, input: CreatePostInput): CreatedPost {
         }
         const cv = contagionViolation(db, input.authorId, text, simTime);
         if (cv) throw new RuleError(cv, "contagion");
+        const echo = sentenceEcho(db, input.authorId, text, simTime);
+        if (echo) throw new RuleError(`someone else already posted “${echo.slice(0, 60)}” word for word; say your own thing`, "echo");
       }
     }
 

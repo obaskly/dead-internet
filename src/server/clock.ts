@@ -18,7 +18,7 @@ export function defaultWorldStart(realNow = Date.now()): number {
     if (Number.isFinite(t)) return t;
   }
   const d = new Date(realNow);
-  d.setUTCHours(7, 30, 0, 0);
+  d.setUTCHours(10, 30, 0, 0); // late morning: not the "everyone has just woken up" moment that made the first posts all alike
   return d.getTime();
 }
 

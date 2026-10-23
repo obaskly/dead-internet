@@ -20,6 +20,8 @@ export interface Realism {
   tone: { warm: number; friction: number; other: number };
   length: { median: number; p10: number; p90: number; shortShare: number };
   nameFirstShare: number;
+  /** the single most common first word, and the share of posts that start with it */
+  topOpener: { word: string; share: number } | null;
   repeatedPhrases: Phrase[];
   warnings: string[];
   enough: boolean;
@@ -47,6 +49,12 @@ export function computeRealism(db: DB, nowSim: number, windowHours = 12): Realis
   const friction = rows.filter((r) => FRICTION.has(r.tone)).length;
   const nameFirst = replies.filter((r) => /^@?[A-Z][\p{L}'’-]{1,18},/u.test(r.text.trim())).length;
   const phrases = overusedPhrases(db, nowSim, { hours: windowHours, limit: 4 });
+  const openCount = new Map<string, number>();
+  for (const r of rows) {
+    const w = (r.text.toLowerCase().match(/[a-z0-9']+/) ?? [""])[0];
+    if (w.length >= 2) openCount.set(w, (openCount.get(w) ?? 0) + 1);
+  }
+  const topOpen = [...openCount].sort((a, b) => b[1] - a[1])[0];
   const n = rows.length || 1;
   const out: Realism = {
     windowHours,
@@ -59,6 +67,7 @@ export function computeRealism(db: DB, nowSim: number, windowHours = 12): Realis
     tone: { warm: round(warm / n), friction: round(friction / n), other: round((rows.length - warm - friction) / n) },
     length: { median: pct(lens, 0.5), p10: pct(lens, 0.1), p90: pct(lens, 0.9), shortShare: round(lens.filter((l) => l <= 40).length / n) },
     nameFirstShare: round(nameFirst / Math.max(1, replies.length)),
+    topOpener: topOpen ? { word: topOpen[0], share: round(topOpen[1] / n) } : null,
     repeatedPhrases: phrases,
     warnings: [],
     enough: rows.length >= 20,
@@ -70,6 +79,7 @@ export function computeRealism(db: DB, nowSim: number, windowHours = 12): Realis
     if (out.length.shortShare < 0.1) out.warnings.push("Almost nothing is short: replies are all polished paragraphs.");
     if (out.authorShare < 0.4) out.warnings.push("Only a small part of the town is talking.");
     if (out.repeatedPhrases.length >= 3) out.warnings.push("The same phrases are spreading between residents.");
+    if (out.topOpener && out.topOpener.share > 0.2 && out.topOpener.word.length > 2) out.warnings.push(`Too many posts start with the same word (“${out.topOpener.word}”).`);
     if (out.nameFirstShare > 0.3) out.warnings.push("Too many replies open with the other person's name.");
   }
   return out;

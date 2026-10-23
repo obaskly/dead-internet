@@ -90,6 +90,7 @@ export function Observatory({ initial, map }: { initial: Status; map: React.Reac
             ["MEDIAN LENGTH", `${s.realism.length.median}`, "characters in the typical post"],
           ] as const).map(([k, v, hint]) => <div key={k} title={hint}><div className="label">{k}</div><div className="tele text-2xl text-signal">{v}</div></div>)}
         </div>
+        {s.realism.topOpener && s.realism.topOpener.share > 0.12 ? <p className="text-[12px] text-dim mt-3">Most common first word: “{s.realism.topOpener.word}” ({Math.round(s.realism.topOpener.share * 100)}% of posts)</p> : null}
         {s.realism.repeatedPhrases.length ? <p className="text-[12px] text-dim mt-3">Phrases spreading between residents: {s.realism.repeatedPhrases.map((p) => `“${p.phrase}” (${p.authors})`).join(", ")}</p> : null}
         {s.realism.warnings.length ? <ul className="mt-3 space-y-1">{s.realism.warnings.map((w) => <li key={w} className="chip chip-amber !normal-case !tracking-normal text-[11px]">{w}</li>)}</ul> : s.realism.enough ? <p className="text-[12px] text-signal mt-3">Nothing looks off.</p> : null}
       </Panel>

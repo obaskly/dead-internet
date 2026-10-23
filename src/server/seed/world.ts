@@ -182,8 +182,10 @@ export function seedWorld(db: DB, opts: { population?: number; now?: number; pre
       // the wild ones: ragebaiters, conspiracists, fixations...
       applyArchetypes(db, start - 40 * DAY);
 
-      // everybody gets a first turn, spread over the first minute and a half so startup is not a stampede
-      scheduleMissingTurns(db, now, 90_000);
+      // everybody gets a first turn. A blank launch spreads them over ~12 real minutes (almost 5 simulated hours): fifty
+      // people reacting to the same empty feed in the same minute all write the same thing. LAUNCH_SPREAD_SEC overrides.
+      const spreadMs = (Number(process.env.LAUNCH_SPREAD_SEC) || (opts.prehistory ? 90 : 720)) * 1000;
+      scheduleMissingTurns(db, now, spreadMs);
       const n = (t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
       return { characters: n("characters"), founders: FOUNDERS.length, generated, communities: n("communities"), posts, storylines: storyIds.length, relationships: n("relationships") };
     });

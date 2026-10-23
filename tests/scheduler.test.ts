@@ -330,7 +330,7 @@ describe("the worker engine (no browser, no HTTP: it runs on its own)", () => {
   it("on its own: claims due turns, calls the model, applies the results, heartbeats, and plans the next turn", async () => {
     const db = fresh();
     setHour(db, 11);
-    const { engine, provider } = makeEngine(db, () => ok(dec({ action: "post", text: "an unprompted thought from the engine", next_check_in: "tomorrow" })));
+    const { engine, provider } = makeEngine(db, (_i, _c, n) => ok(dec({ action: "post", text: ["an unprompted thought about the ferry timetable", "completely different: my sourdough starter has opinions", "why is the lamp outside the library flickering again"][n % 3], next_check_in: "tomorrow" })));
     expect((await engine.acquireLock(0)).ok).toBe(true);
     dueAll(db, ["kabir_marinebio", "rafa_moves", "leila_h"]);
     await engine.tick();
@@ -460,7 +460,7 @@ describe("the worker engine (no browser, no HTTP: it runs on its own)", () => {
 
   it("a worker that lost the lock stops instead of running alongside another", async () => {
     const db = fresh();
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => { throw new Error("process.exit"); }) as never); // a real exit never returns
     const { engine, provider } = makeEngine(db, () => ok(dec()));
     await engine.acquireLock(0);
     db.prepare(`UPDATE worker_status SET instance_id = 'usurper'`).run();

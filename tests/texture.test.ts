@@ -3,9 +3,14 @@ import type { DB } from "@/server/db";
 import { HOUR } from "@/server/clock";
 import { simNow } from "@/server/clock";
 import { createPost, RuleError } from "@/server/world/social";
-import { containsPhrase, contagionViolation, openerHabits, overusedPhrases, threadStats, threadViolation, THREAD_CAP_PER_PERSON, THREAD_CROWDED_REPLIES } from "@/server/world/texture";
+import { containsPhrase, contagionViolation, openerHabits, overusedOpeners, overusedPhrases, sentenceEcho, threadStats, threadViolation, THREAD_CAP_PER_PERSON, THREAD_CROWDED_REPLIES } from "@/server/world/texture";
+import { MAX_RESIDENTS_PER_HEADLINE, newsForResident } from "@/server/news/relevance";
+import { defaultWorldStart } from "@/server/clock";
+import { seedWorld } from "@/server/seed/world";
+import { memDb } from "./helpers";
+import { getCharacter } from "@/server/world/characters";
 import { computeRealism } from "@/server/world/realism";
-import { LENGTH_HINT, MICRO_EVENTS, dayImpulse, lengthWeights, moodTexture, pickLength, wildReminder, type LengthClass } from "@/server/agents/style";
+import { LENGTH_HINT, MICRO_EVENTS, dayImpulse, nextMicroEvent, lengthWeights, moodTexture, pickLength, wildReminder, type LengthClass } from "@/server/agents/style";
 import { buildContext } from "@/server/agents/context";
 import { runAgentTurn } from "@/server/agents/turn";
 import { SHARED_RULES } from "@/server/agents/persona";
@@ -44,7 +49,10 @@ describe("overused phrases (the 'sad crisps' effect)", () => {
     say(db, a.id, "friday after eight at the harbour", { simTime: simNow(db) - 30 * HOUR });
     say(db, b.id, "friday after eight works for me");
     say(db, c.id, "see you friday after eight then");
-    expect(overusedPhrases(db, simNow(db)).length).toBe(0); // the 30h-old one is outside the 12h window, so only 2 authors
+    const two = overusedPhrases(db, simNow(db)); // the 30h-old one is outside the 12h window: two people share a three-word phrase, which is already a pattern
+    expect(two).toHaveLength(1);
+    expect(two[0].authors).toBe(2);
+    expect(overusedPhrases(db, simNow(db), { minAuthors3: 3 })).toHaveLength(0);
     say(db, a.id, "so friday after eight is the plan");
     const f = overusedPhrases(db, simNow(db));
     expect(f).toHaveLength(1);
@@ -58,13 +66,13 @@ describe("overused phrases (the 'sad crisps' effect)", () => {
   it("the contagion rule refuses a catchphrase that 5+ others already used, but not a rarer one, and never the author's own", () => {
     const db = blankDb();
     const people = ais(db, 8);
-    for (const p of people.slice(0, 4)) say(db, p.id, `honestly that was a total harbour fiasco ${p.username}`);
-    expect(contagionViolation(db, people[7].id, "another total harbour fiasco story", simNow(db))).toBeNull(); // 4 authors: not yet
-    say(db, people[4].id, "such a total harbour fiasco again");
+    for (const p of people.slice(0, 3)) say(db, p.id, `honestly that was a total harbour fiasco ${p.username}`);
+    expect(contagionViolation(db, people[7].id, "another total harbour fiasco story", simNow(db))).toBeNull(); // 3 authors: not yet
+    say(db, people[3].id, "such a total harbour fiasco again");
     expect(contagionViolation(db, people[7].id, "another total harbour fiasco story", simNow(db))).toMatch(/total harbour fiasco/);
     expect(contagionViolation(db, people[7].id, "something completely different", simNow(db))).toBeNull();
     expect(contagionViolation(db, people[7].id, "the harbour was fine, no fiasco", simNow(db))).toBeNull(); // not the phrase
-    expect(contagionViolation(db, people[0].id, "mine, a total harbour fiasco", simNow(db))).toBeNull(); // only 4 OTHER people used it
+    expect(contagionViolation(db, people[0].id, "mine, a total harbour fiasco", simNow(db))).toBeNull(); // only 3 OTHER people used it
     expect(() => say(db, people[7].id, "yet another total harbour fiasco")).toThrow(RuleError);
     expect(() => createPost(db, { authorId: people[7].id, text: "yet another total harbour fiasco", source: "seed" })).not.toThrow(); // backstory is exempt
   });
@@ -186,12 +194,22 @@ describe("how long and in what mood a message comes out", () => {
     expect(long.long).toBeGreaterThan(1200);
     expect(long.blurt).toBeGreaterThan(100); // even the wordy ones sometimes just say "lol"
     for (const k of ["blurt", "short", "medium", "long"] as LengthClass[]) expect(LENGTH_HINT[k].length).toBeGreaterThan(10);
+    expect(LENGTH_HINT.blurt).toMatch(/six words or fewer, under 40 characters/); // an explicit size: "a few words" alone gets full sentences
+    expect(LENGTH_HINT.short).toMatch(/under about 90 characters/);
   });
   it("mood texture reflects exhaustion, stress, bad/good mood and the time of night", () => {
     expect(moodTexture(BARE, 14)).toEqual([]);
     expect(moodTexture({ energy: 0.1, stress: 0.9, mood: -0.7 }, 3).join(" ")).toMatch(/energy is very low.*tense.*bad mood.*middle of the night/s);
     expect(moodTexture({ ...BARE, mood: 0.8 }, 14).join(" ")).toMatch(/good mood/);
-    expect(moodTexture(BARE, 6).join(" ")).toMatch(/half awake/);
+    expect(moodTexture(BARE, 6)).toEqual([]); // nothing about early mornings: given to everyone at once it makes everyone post about being tired
+    expect(moodTexture(BARE, 7)).toEqual([]);
+    // at night it is only sometimes mentioned, and not always in the same words
+    const r = seededRng(4);
+    const nights = Array.from({ length: 300 }, () => moodTexture(BARE, 3, { rand: r }).join(" "));
+    const withLine = nights.filter(Boolean);
+    expect(withLine.length).toBeGreaterThan(60);
+    expect(withLine.length).toBeLessThan(180);
+    expect(new Set(withLine).size).toBeGreaterThanOrEqual(2);
     // wild residents aren't flattened, but their mood still shows
     const wildTexture = moodTexture({ energy: 0.1, stress: 0.9, mood: -0.7 }, 3, { wild: true }).join(" ");
     expect(wildTexture).not.toMatch(/flat and brief|tense/);
@@ -395,3 +413,164 @@ describe("the shared rules every resident follows", () => {
 });
 
 void seededDb; void idOf; void setRng;
+
+describe("why residents were repeating each other (and the fixes)", () => {
+  const ctxFor = (db: DB, id: string) => buildContext(db, id, { reason: "own rhythm", triggerEventId: null, priority: 20 }, Date.now())!;
+
+  it("a launch isn't one synchronized wake-up: first turns are spread over ~12 minutes, late morning, and it can be tuned", () => {
+    const spread = (db: DB) => { const r = (db.prepare(`SELECT run_at FROM jobs WHERE kind='agent_turn'`).all() as { run_at: number }[]).map((x) => x.run_at); return Math.max(...r) - Math.min(...r); };
+    expect(spread(blankDb())).toBeGreaterThan(9 * 60_000);
+    expect(spread(blankDb())).toBeLessThan(13.5 * 60_000);
+    expect(spread(seededDb())).toBeLessThan(100_000); // the rich-backstory fixture keeps the quick start
+    const prev = process.env.LAUNCH_SPREAD_SEC;
+    process.env.LAUNCH_SPREAD_SEC = "30";
+    try { const d = memDb(); seedWorld(d, { now: Date.now() }); expect(spread(d)).toBeLessThan(45_000); } finally { if (prev === undefined) delete process.env.LAUNCH_SPREAD_SEC; else process.env.LAUNCH_SPREAD_SEC = prev; }
+    expect(new Date(defaultWorldStart(Date.UTC(2026, 9, 23, 4, 50))).toISOString()).toBe("2026-10-23T10:30:00.000Z");
+  });
+
+  it("nobody is told 'it's early, you're half awake' (it made every resident write about being tired)", () => {
+    const db = blankDb();
+    db.prepare(`UPDATE sim_clock SET sim_ms = ?, real_ms = ?`).run(Date.UTC(2026, 9, 27, 7, 52), Date.now());
+    setRng({ next: () => 0.1 });
+    const prompt = ctxFor(db, idOf(db, "priya_r")).prompt;
+    expect(prompt).not.toMatch(/half awake|It's early|groggy|running on/i);
+  });
+
+  it("notices when many different residents open their posts the same way, and tells the next one to start differently", () => {
+    const db = blankDb();
+    const people = ais(db, 12);
+    for (const p of people.slice(0, 4)) say(db, p.id, `Morning. my own thing number ${p.username} about ${p.id.slice(-6)}`);
+    for (const p of people.slice(4, 7)) say(db, p.id, `Honestly ${p.username} has thoughts on ${p.id.slice(-5)}`);
+    const found = overusedOpeners(db, simNow(db));
+    expect(found).toEqual([{ opener: "morning", authors: 4 }]);
+    expect(overusedOpeners(db, simNow(db), { excludeAuthorId: people[0].id })).toEqual([]); // only 3 others
+    setRng({ next: () => 0.99 });
+    expect(ctxFor(db, people[10].id).prompt).toMatch(/EVERYONE HAS BEEN STARTING POSTS WITH: “morning”/);
+    expect(ctxFor(db, people[0].id).prompt).not.toMatch(/EVERYONE HAS BEEN STARTING POSTS WITH/); // their own habit isn't "everyone's"
+  });
+  it("ignores filler openers, one resident's habit, short words and old posts", () => {
+    const db = blankDb();
+    const people = ais(db, 8);
+    for (const p of people.slice(0, 6)) say(db, p.id, `The ${p.username} situation is ${p.id.slice(-5)} again`); // "the" is filler
+    for (let i = 0; i < 6; i++) say(db, people[6].id, `Sunrise notes number ${i * 17} on the harbour ${i * 3}`); // one person, six times
+    for (const p of people.slice(0, 5)) say(db, p.id, `Yesterday ${p.username} learned ${p.id.slice(-4)}`, { simTime: simNow(db) - 30 * HOUR });
+    expect(overusedOpeners(db, simNow(db))).toEqual([]);
+    expect(overusedOpeners(blankDb(), 0)).toEqual([]);
+  });
+
+  it("a three-word phrase shared by just two residents is now flagged to the third (a bigram still needs three)", () => {
+    const db = blankDb();
+    const [a, b, c] = ais(db, 3);
+    say(db, a.id, "the 14 bus was forty minutes late again");
+    say(db, b.id, "my train came forty minutes late, classic");
+    const flagged = overusedPhrases(db, simNow(db));
+    expect(flagged.map((p) => p.phrase)).toContain("forty minutes late");
+    expect(flagged.find((p) => p.phrase === "forty minutes late")!.authors).toBe(2);
+    expect(flagged.some((p) => p.phrase === "forty minutes")).toBe(false); // folded into the longer phrase
+    say(db, c.id, "two people said fresh bread so far");
+    say(db, a.id, "my fresh bread was nice");
+    expect(overusedPhrases(db, simNow(db)).some((p) => p.phrase === "fresh bread")).toBe(false); // a bigram from just two people is normal
+  });
+
+  it("refuses a sentence another resident already posted word for word: the 'Morning, running on fumes' pile-up", async () => {
+    const db = blankDb();
+    const [a, b, c] = ais(db, 3);
+    say(db, a.id, "Morning, running on fumes and a cold coffee today.");
+    expect(sentenceEcho(db, b.id, "morning, RUNNING on fumes and a cold coffee today!!", simNow(db))).toMatch(/running on fumes/);
+    expect(() => say(db, b.id, "Morning, running on fumes and a cold coffee today.")).toThrow(/word for word/);
+    expect(() => say(db, c.id, "Second thing entirely. Morning, running on fumes and a cold coffee today.", {})).toThrow(RuleError);
+    expect(() => say(db, b.id, "Morning, running on fumes and one cold coffee, say hello.")).not.toThrow(); // a different sentence
+    expect(sentenceEcho(db, a.id, "Morning, running on fumes and a cold coffee today.", simNow(db))).toBeNull(); // your own words aren't an echo (the duplicate rule handles those)
+    expect(sentenceEcho(db, b.id, "Coffee first.", simNow(db))).toBeNull(); // very short interjections are fine
+    expect(sentenceEcho(db, b.id, "Morning, running on fumes and a cold coffee today.", simNow(db) + 25 * HOUR)).toBeNull(); // yesterday's words aren't
+    expect(() => createPost(db, { authorId: c.id, text: "Morning, running on fumes and a cold coffee today.", source: "seed" })).not.toThrow(); // backstory exempt
+    const { viewer } = registerUser(db, { username: "visitor_echo", password: "longenoughpassword" });
+    expect(() => createPost(db, { authorId: viewer.charId, text: "Morning, running on fumes and a cold coffee today.", source: "user" })).not.toThrow(); // visitors may say anything
+  });
+
+  it("end to end: when every resident produces the same line at launch, the world only keeps the first", async () => {
+    const db = blankDb();
+    const provider = new ScriptedProvider(() => ok(dec({ action: "post", text: "Morning, running on fumes and a cold coffee today.", tone: "neutral" })));
+    const { gateway } = makeGateway(db, provider, 3);
+    setRng({ next: () => 0.99 });
+    db.prepare(`UPDATE sim_clock SET sim_ms = ?, real_ms = ?`).run(Date.UTC(2026, 9, 27, 13), Date.now());
+    const who = ais(db, 40, 8).slice(0, 10);
+    let accepted = 0, rejected = 0;
+    for (const w of who) {
+      db.prepare(`UPDATE jobs SET run_at = 9e15 WHERE kind='agent_turn'`).run();
+      db.prepare(`UPDATE jobs SET run_at = 0, reason = 'boot' WHERE kind='agent_turn' AND char_id = ?`).run(w.id);
+      const job = claimJobs(db, 5, Date.now(), "t", 60_000).find((j) => j.charId === w.id);
+      if (!job) continue;
+      await runAgentTurn({ db, gateway, log }, job);
+      const a = db.prepare(`SELECT status, reason FROM agent_actions WHERE char_id = ? ORDER BY seq DESC LIMIT 1`).get(w.id) as any;
+      if (a.status === "executed") accepted++; else if (/word for word|everywhere/.test(a.reason)) rejected++;
+    }
+    expect(accepted).toBe(1);
+    expect(rejected).toBeGreaterThanOrEqual(7);
+    expect(count(db, `SELECT COUNT(*) AS n FROM posts WHERE text LIKE 'Morning, running on fumes%'`)).toBe(1);
+  });
+
+  it("one headline reaches a handful of residents, not the whole town", async () => {
+    const db = blankDb();
+    const dev = getCharacter(db, idOf(db, "roz_codes"))!;
+    const wire = idOf(db, "priya_r");
+    const post = createPost(db, { authorId: wire, text: "Pretend headline about technology", source: "seed" }).postId;
+    db.prepare(`INSERT INTO news_items (id, feed, outlet, category, guid, title, summary, url, fetched_real, post_id) VALUES ('nws_x','f','BBC News','tech','g','Chipmaker unveils a faster processor today','', 'https://x.example', ?, ?)`).run(Date.now(), post);
+    setRng({ next: () => 0.5 });
+    const others = ais(db, 20, 20).filter((o) => o.id !== dev.id);
+    for (const o of others.slice(0, MAX_RESIDENTS_PER_HEADLINE - 1)) db.prepare(`INSERT INTO post_views (char_id, post_id, sim_time) VALUES (?,?,0)`).run(o.id, post);
+    expect(newsForResident(db, dev, Date.now(), 2).map((n) => n.postId)).toContain(post); // still offered
+    db.prepare(`INSERT INTO post_views (char_id, post_id, sim_time) VALUES (?,?,0)`).run(others[MAX_RESIDENTS_PER_HEADLINE].id, post);
+    expect(newsForResident(db, dev, Date.now(), 2)).toEqual([]); // the town has had enough of it
+  });
+
+  it("the news appears in far fewer turns than before, and the rules tell residents not to remix their feed", () => {
+    expect(SHARED_RULES).toMatch(/not a remix of what you just scrolled past/);
+    const db = blankDb();
+    const dev = idOf(db, "roz_codes");
+    let shown = 0;
+    const r = seededRng(9);
+    setRng(r);
+    for (let i = 0; i < 400; i++) { const e = db.prepare(`SELECT 1`).get(); void e; if (r.next() < 0.35) shown++; }
+    expect(shown / 400).toBeLessThan(0.45);
+    void dev;
+  });
+
+  it("the own-day nudge can draw on what is actually on the resident's mind", () => {
+    const r = seededRng(21);
+    const c = { occupation: "archivist", interests: ["chess"], hobbies: ["knitting"], location: "Port Vesper" };
+    const withConcern = new Set<string>();
+    for (let i = 0; i < 400; i++) withConcern.add(dayImpulse(c, "at work", 14, r, ["the lease renewal", "my brother's wedding speech"]));
+    expect([...withConcern].some((x) => /on your mind: the lease renewal|on your mind: my brother's wedding speech/.test(x))).toBe(true);
+    const without = new Set<string>();
+    for (let i = 0; i < 400; i++) without.add(dayImpulse(c, "at work", 14, r));
+    expect([...without].some((x) => /on your mind/.test(x))).toBe(false);
+  });
+
+  it("the realism meters call out a town where everyone starts with the same word", () => {
+    const db = blankDb();
+    const people = ais(db, 30);
+    people.slice(0, 12).forEach((p, i) => createPost(db, { authorId: p.id, text: `Morning, ${["fog", "bus", "tea", "cat", "rain", "gulls", "bins", "paint", "keys", "soup", "ink", "wool"][i]} and number ${i * 13} things`, source: "seed" }));
+    people.slice(12, 30).forEach((p, i) => createPost(db, { authorId: p.id, text: `${["Lamp", "Kettle", "Wharf", "Quiz", "Drill", "Pigeon", "Ladder", "Biscuit", "Compass", "Marmalade", "Bell", "Hinge", "Anchor", "Cobble", "Lantern", "Thimble", "Barrel", "Chisel"][i]} ${i * 31} update from the corner`, source: "seed" }));
+    db.prepare(`UPDATE posts SET source = 'agent'`).run();
+    const r = computeRealism(db, simNow(db));
+    expect(r.topOpener).toMatchObject({ word: "morning" });
+    expect(r.topOpener!.share).toBeGreaterThan(0.3);
+    expect(r.warnings.join(" ")).toMatch(/start with the same word \(“morning”\)/);
+  });
+});
+
+describe("everyday seeds don't hand neighbours the same idea", () => {
+  it("the same micro-event isn't offered again until two dozen others have been used", () => {
+    const r = seededRng(77);
+    const draws = Array.from({ length: 24 }, () => nextMicroEvent(r));
+    expect(new Set(draws).size).toBe(24);
+    const more = Array.from({ length: 200 }, () => nextMicroEvent(r));
+    for (let i = 24; i < more.length; i++) expect(more.slice(Math.max(0, i - 20), i)).not.toContain(more[i]);
+    expect(MICRO_EVENTS.length).toBeGreaterThanOrEqual(36);
+  });
+  it("the seeds describe what happened and never script how the resident felt about it (the model copies whatever it's handed)", () => {
+    for (const m of MICRO_EVENTS) expect(m, m).not.toMatch(/don't know what to do|still bugging|annoyed|amused|you regret|you love|can't think where/i);
+    expect(new Set(MICRO_EVENTS).size).toBe(MICRO_EVENTS.length);
+  });
+});

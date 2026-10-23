@@ -11,7 +11,7 @@ import { storylinesFor } from "../world/storylines";
 import { searchAllowance } from "./search";
 import { injectionHint } from "./integrity";
 import { computeTrends } from "../world/trends";
-import { openerHabits, overusedPhrases, threadStats } from "../world/texture";
+import { openerHabits, overusedOpeners, overusedPhrases, threadStats } from "../world/texture";
 import { LENGTH_HINT, dayImpulse, moodTexture, pickLength, wildReminder } from "./style";
 import { newsForResident } from "../news/relevance";
 import type { Character, CharacterState, Memory } from "../world/types";
@@ -343,7 +343,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   const causeEventId = dms[0]?.eventId ?? reps[0]?.eventId ?? job.triggerEventId ?? null;
 
   // real headlines they'd plausibly notice (not every time: people don't read the news on every glance at their phone)
-  const news = rng.chance(0.6) ? newsForResident(db, char, nowReal, 2) : [];
+  const news = rng.chance(0.35) ? newsForResident(db, char, nowReal, 2) : [];
   const newsLines = news.map((n) => `  [${n.postId}] ${n.outlet} · ${n.categoryLabel}, ${n.ageMinutes < 2 ? "just now" : n.ageMinutes < 90 ? `${n.ageMinutes} min ago` : `${Math.round(n.ageMinutes / 60)}h ago`}: “${oneLine(n.title, 200)}”${n.summary ? ` — ${oneLine(n.summary, 200)}` : ""}`);
   const freshTop = scored.filter(({ p }) => p.kind === "post").length;
   const quiet = dms.length === 0 && notifications.length === 0 && freshTop === 0 && news.length === 0 && !goals.some((g) => g.due_sim && g.due_sim < nowSim);
@@ -357,13 +357,14 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   const hour = hourOfDay(nowSim);
   const habits = openerHabits(db, charId);
   const overused = overusedPhrases(db, nowSim, { excludeAuthorId: charId, limit: 5 });
+  const openers = overusedOpeners(db, nowSim, { excludeAuthorId: charId });
   const wild = char.identity.wild;
   // ordinary residents often post about their own day; the wild ones mostly do their thing instead
-  const impulse = rng.chance(wild ? 0.2 : 0.75) ? dayImpulse(char, activity, hour, rng) : "";
+  const impulse = rng.chance(wild ? 0.2 : 0.75) ? dayImpulse(char, activity, hour, rng, state.concerns) : "";
   const wildLine = wild && rng.chance(0.9) ? wildReminder(wild, rng) : "";
   const styleLines = [
     LENGTH_HINT[pickLength(char.voice, state, hour, rng)],
-    ...moodTexture(state, hour, { wild: !!wild }),
+    ...moodTexture(state, hour, { wild: !!wild, rand: rng }),
     habits.repeatedOpener ? `You've been opening with “${habits.repeatedOpener}…” a lot lately; start differently.` : "",
     habits.nameFirstShare >= 0.4 ? "You keep opening with the other person's name and a comma; just start talking." : "",
   ].filter(Boolean);
@@ -380,6 +381,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     impulse ? `FROM YOUR OWN DAY (if you feel like posting, a fresh post about something like this beats chiming into someone else's thread): ${impulse}` : "",
     `HOW THIS ONE SHOULD COME OUT: ${styleLines.join(" ")}`,
     overused.length ? `PHRASES THAT ARE EVERYWHERE LATELY (you're sick of them; don't use them): ${overused.map((o) => `“${o.phrase}”`).join(", ")}` : "",
+    openers.length ? `EVERYONE HAS BEEN STARTING POSTS WITH: ${openers.map((o) => `“${o.opener}”`).join(", ")}. Start yours some other way.` : "",
     sec("WHAT YOU REMEMBER (relevant to now):", memories.map((m) => memLine(m, nowSim)), "  (nothing in particular)"),
     sec("PEOPLE YOU KNOW (your own feelings, not facts):", people.map((p) => "  " + relPhrase(p)), "  (you don't have close ties yet)"),
     rosterLines.length ? sec("OTHER PEOPLE YOU'VE MET (by name):", rosterLines) : "",

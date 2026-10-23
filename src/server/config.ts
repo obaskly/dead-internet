@@ -31,7 +31,7 @@ export const PATHS = {
 };
 
 export const STATIC = {
-  /** Epoch of the fictional world when no prior state exists: today at 07:30 sim-time. */
+  /** Epoch of the fictional world when no prior state exists: today at 10:30 sim-time. */
   worldStartIso: process.env.WORLD_START_ISO || undefined,
   sessionDays: 30,
   leaseMs: 3 * 60_000,

@@ -18,8 +18,8 @@ const BASE: Record<Voice["length"], Record<LengthClass, number>> = {
 };
 
 export const LENGTH_HINT: Record<LengthClass, string> = {
-  blurt: "This time: just a few words, the way people really reply (\"lol\", \"wait what\", \"same\", \"nope\", half a sentence). Nothing polished.",
-  short: "This time: one short sentence.",
+  blurt: "This time: six words or fewer, under 40 characters, the way people really reply (\"lol\", \"wait what\", \"same\", \"nope\", half a sentence). Nothing polished.",
+  short: "This time: one short sentence, under about 90 characters.",
   medium: "This time: two or three sentences at most.",
   long: "This time you've got something to get off your chest: a short paragraph is fine (still under ~350 characters).",
 };
@@ -60,7 +60,7 @@ export function pickLength(v: Voice, state: Pick<CharacterState, "energy" | "str
  * Mood nudges are worded so the model can't parrot them: it copies whatever phrase it is handed ("running on empty"), and
  * fifty residents then say the same thing. Wild residents skip the flattening ones so their thing isn't suppressed.
  */
-export function moodTexture(state: Pick<CharacterState, "energy" | "stress" | "mood">, hour: number, o: { wild?: boolean } = {}): string[] {
+export function moodTexture(state: Pick<CharacterState, "energy" | "stress" | "mood">, hour: number, o: { wild?: boolean; rand?: Rand } = {}): string[] {
   const out: string[] = [];
   if (!o.wild) {
     if (state.energy < 0.3) out.push("Your energy is very low, so whatever you write comes out flat and brief.");
@@ -68,8 +68,13 @@ export function moodTexture(state: Pick<CharacterState, "energy" | "stress" | "m
   }
   if (state.mood <= -0.4) out.push("You're in a bad mood and it leaks into how you talk.");
   else if (state.mood >= 0.55) out.push("You're in a good mood and a bit generous with it.");
-  if (hour >= 0 && hour < 5) out.push("It's the middle of the night: loose, unfiltered, a typo or two is fine.");
-  else if (hour >= 5 && hour < 8) out.push("It's early and you're only half awake.");
+  // Nothing about the time of day for everyone at once: a line like "it's early, you're half awake" given to all fifty
+  // residents in the same minute makes all fifty post about being tired. Late at night it's occasional and varied.
+  if (hour >= 0 && hour < 5) {
+    const variants = ["It's the middle of the night: loose, unfiltered, a typo or two is fine.", "It's very late and your guard is down.", "It's the small hours; you're not filtering much."];
+    if (!o.rand) out.push(variants[0]);
+    else if (o.rand.next() < 0.4) out.push(variants[Math.floor(o.rand.next() * variants.length) % variants.length]);
+  }
   return out;
 }
 
@@ -77,18 +82,31 @@ const pick = <T>(a: readonly T[], r: Rand): T => a[Math.floor(r.next() * a.lengt
 
 /** Concrete little things that happen to people. Sampled per turn, so fifty residents don't all reach for the same topic. */
 export const MICRO_EVENTS = [
-  "a stranger said something odd to you", "you found, or lost, something small", "a sound you can't place keeps repeating nearby", "a song is stuck in your head and you can't think where from",
-  "somebody did something unexpectedly kind", "somebody was unexpectedly rude to you", "you saw an animal doing something funny", "something you own broke at the worst possible moment",
-  "an old photo or message turned up", "you overheard half of a conversation", "a delivery or an appointment went wrong", "you made a small mistake that is still bugging you",
-  "you changed your mind about something trivial", "a smell took you straight back to childhood", "you're oddly proud of something tiny you did", "a sign, ad or poster annoyed or amused you",
-  "you ran into someone you hadn't seen in years", "you tried something new (a food, a route, a habit) and have a verdict", "a small disagreement with someone close to you",
+  "a stranger said something odd to you", "you found, or lost, something small", "a sound you can't place keeps repeating nearby", "a song keeps going round your head",
+  "somebody did something unexpectedly kind", "somebody was unexpectedly rude to you", "you saw an animal doing something funny", "something you own broke",
+  "an old photo or message turned up", "you overheard half of a conversation", "a delivery or an appointment went wrong", "you made a small mistake today",
+  "you changed your mind about something trivial", "a smell reminded you of your childhood", "you did something tiny that you're oddly proud of", "a sign, ad or poster caught your eye",
+  "you ran into someone you hadn't seen in years", "you tried something new (a food, a route, a habit)", "a small disagreement with someone close to you",
   "you realised something about yourself", "a neighbour did something that baffled you", "you caught yourself repeating an old habit", "an unexpected message arrived",
-  "a form, rule or queue that makes no sense", "you're avoiding one specific task and know it", "you saw someone being very good at something ordinary", "a stranger's outfit, car or dog made you smile",
-  "you got a compliment and don't know what to do with it", "you remembered something you were meant to do days ago", "a small purchase you regret or love",
+  "a form, rule or queue that made no sense", "there's one specific task you keep putting off", "you saw someone being very good at something ordinary", "a stranger's outfit, car or dog",
+  "someone paid you a compliment", "you remembered something you were meant to do days ago", "you bought something small",
+  "someone asked you for directions", "you waited for something for far too long", "you were given advice you didn't ask for", "you noticed something that has changed in your street",
+  "a tiny thing went right for once", "you got a strange question from someone", "you were reminded of someone you used to know", "you saw a stranger do something kind",
 ];
 
+/** The last few seeds handed out (across residents): the same one isn't offered again straight away, so neighbours don't get the same idea. */
+const recentMicro: string[] = [];
+export function nextMicroEvent(r: Rand): string {
+  const fresh = MICRO_EVENTS.filter((m) => !recentMicro.includes(m)); // always at least a dozen: the pool is bigger than the memory
+  const list = fresh.length ? fresh : MICRO_EVENTS;
+  const chosen = list[Math.floor(r.next() * list.length) % list.length];
+  recentMicro.push(chosen);
+  if (recentMicro.length > 24) recentMicro.shift();
+  return chosen;
+}
+
 /** A small, ordinary thing from the resident's own life: something to post about that isn't the people in their feed. */
-export function dayImpulse(c: Pick<Character, "occupation" | "interests" | "hobbies" | "location">, activity: string, hour: number, r: Rand): string {
+export function dayImpulse(c: Pick<Character, "occupation" | "interests" | "hobbies" | "location">, activity: string, hour: number, r: Rand, concerns: string[] = []): string {
   const interest = c.interests.length || c.hobbies.length ? pick([...c.interests, ...c.hobbies], r) : "something you enjoy";
   const time = hour < 5 || hour >= 22 ? "tonight" : hour < 11 ? "this morning" : hour < 17 ? "today" : "this evening";
   const personal = [
@@ -100,9 +118,10 @@ export function dayImpulse(c: Pick<Character, "occupation" | "interests" | "hobb
     `a random memory that surfaced out of nowhere`,
     `a question you want other people's answers to (not about anyone in your feed)`,
     `a small thing that happened ${time} while you were ${activity.replace(/^at |^in /, "") || "out and about"}`,
+    ...concerns.slice(0, 2).map((x) => `where you've got to with something that's on your mind: ${x}`),
   ];
   // mostly something concrete and different each time; sometimes something rooted in who they are
-  return r.next() < 0.55 ? pick(MICRO_EVENTS, r) : pick(personal, r);
+  return r.next() < 0.55 ? nextMicroEvent(r) : pick(personal, r);
 }
 
 /** The reminder a wild resident gets every turn: what they're known for, and one concrete way to show it right now. */

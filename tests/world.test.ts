@@ -338,7 +338,8 @@ describe("rumors vs facts", () => {
     const d = seededDb();
     const claim = d.prepare(`SELECT id FROM claims WHERE text LIKE '%flights%'`).get() as { id: string }; // ground truth: false
     const gossip = ["wren_wonders", "junopark", "rafa_moves", "barber_deshawn", "tacos_sergio"];
-    for (const g of gossip) createPost(d, { authorId: idOf(d, g), text: "Everyone says Dax is leaving with the money", claimRole: "rumor", claimId: claim.id, source: "agent" });
+    const wordings = ["Everyone says Dax is leaving with the money", "heard Dax is about to disappear with the investors' cash", "word on the street: Dax has one foot out the door and the funds with him", "so apparently Dax is cashing out and leaving town?", "not saying it's true but Dax and the money are leaving together, people say"];
+    for (const [i, g] of gossip.entries()) createPost(d, { authorId: idOf(d, g), text: wordings[i], claimRole: "rumor", claimId: claim.id, source: "agent" });
     expect(getClaim(d, claim.id)!.status).toBe("unverified");
     expect(getClaim(d, claim.id)!.spreadCount).toBeGreaterThanOrEqual(5);
     // a confident correction from someone with no proof only makes it "disputed"
