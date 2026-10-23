@@ -17,9 +17,9 @@ export interface ReconcileResult {
  * out rather than fired in one burst, expired job leases are reclaimed by the normal claim path, and a clear
  * "server was offline" event is recorded so nobody is misled about what happened.
  */
-export function reconcileOnStart(db: DB, now = Date.now()): ReconcileResult {
+export function reconcileOnStart(db: DB, now = Date.now(), previousHeartbeat?: number): ReconcileResult {
   const ws = db.prepare(`SELECT heartbeat_real FROM worker_status WHERE id = 1`).get() as { heartbeat_real: number | null } | undefined;
-  const last = ws?.heartbeat_real ?? 0;
+  const last = previousHeartbeat ?? ws?.heartbeat_real ?? 0;
   const clock = readClock(db);
   const offlineMs = last ? Math.max(0, now - last) : 0;
   let applied = 0;

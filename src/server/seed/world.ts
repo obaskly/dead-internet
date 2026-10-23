@@ -1,7 +1,8 @@
 import type { DB } from "../db";
 import { tx } from "../db";
 import { HOUR, DAY, defaultWorldStart, initClock } from "../clock";
-import { getSettings } from "../settings";
+import { randomUUID } from "node:crypto";
+import { getFlag, getSettings, setFlag } from "../settings";
 import { rng, seededRng, setRng } from "../util/rng";
 import { addPersonFact, recordInteraction } from "../world/ledger";
 import { addMemory } from "../world/memory";
@@ -73,6 +74,7 @@ export function seedWorld(db: DB, opts: { population?: number; now?: number } = 
       const target = Math.max(opts.population ?? settings["population.target"], FOUNDERS.length);
       const start = defaultWorldStart(now);
       initClock(db, { speed: settings["sim.speed"], realNow: now, simStart: start });
+      if (!getFlag(db, "world.id")) setFlag(db, "world.id", randomUUID());
 
       // communities
       for (const c of COMMUNITIES) createCommunity(db, { name: c.name, description: c.description, norms: c.norms, category: c.category, anonymous: c.anonymous, keywords: c.keywords, simTime: start - 60 * DAY, quiet: true });
@@ -123,7 +125,7 @@ export function seedWorld(db: DB, opts: { population?: number; now?: number } = 
         const r = createPost(db, {
           authorId: id(p.by), text: p.text, communityId, parentId: p.replyTo ? postIds.get(p.replyTo) ?? null : null,
           tone: p.tone ?? "neutral", claimRole: p.role ?? "none", claimId: p.claim && !p.newClaim ? claimIds.get(p.claim) ?? null : null,
-          newClaim: p.newClaim && def ? { groundTruth: def.truth, note: def.note, keywords: def.keywords } : undefined,
+          newClaim: p.newClaim && def ? { text: def.text, groundTruth: def.truth, note: def.note, keywords: def.keywords } : undefined,
           topics: p.topics, source: "seed", quiet: true, simTime: start - p.hoursAgo * HOUR,
         });
         postIds.set(p.key, r.postId);

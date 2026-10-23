@@ -42,11 +42,12 @@ async function main() {
   log.info(store ? `bucket backups enabled (${store.describe()})` : "bucket backups not configured (set BUCKET_* variables to enable)");
 
   const engine = new Engine({ db, gateway, populate: (n) => generateResidents(db, n), background: backup });
-  if (!(await engine.acquireLock())) {
+  const lock = await engine.acquireLock();
+  if (!lock.ok) {
     log.error("another worker is already running against this database; exiting");
     process.exit(1);
   }
-  const rec = reconcileOnStart(db);
+  const rec = reconcileOnStart(db, Date.now(), lock.previousHeartbeat);
   if (rec.offlineMs > 60_000) log.info("reconciled after downtime", rec as unknown as Record<string, unknown>);
   engine.start();
 

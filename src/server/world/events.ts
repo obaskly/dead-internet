@@ -67,7 +67,11 @@ export function recordEvent(db: DB, e: NewEvent): string {
     e.simTime,
     Date.now()
   );
-  if (storylineId) noteStorylineEvent(db, storylineId, e.simTime, sig, e.actorId ?? null);
+  if (storylineId) {
+    // never record WHO acted inside an anonymous community as a storyline participant
+    const anon = e.communityId ? !!db.prepare(`SELECT 1 FROM communities WHERE id = ? AND is_anonymous = 1`).get(e.communityId) : false;
+    noteStorylineEvent(db, storylineId, e.simTime, sig, anon ? null : e.actorId ?? null);
+  }
   return id;
 }
 

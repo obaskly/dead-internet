@@ -146,7 +146,8 @@ export function getStatus(db: DB, opts: { admin?: boolean } = {}) {
     now,
     sim: simInfo(db),
     mode: noKeys ? "demo" : data.aiState && data.aiState !== "ok" ? "paused" : "live",
-    ai: { state: (data.aiState as string) ?? (noKeys ? "no_keys" : "unknown"), message: (data.aiMessage as string) ?? "", model: s["llm.model"], effort: s["llm.effort"], thinking: s["llm.thinking"] },
+    ai: { state: (data.aiState as string) ?? (noKeys ? "no_keys" : "unknown"), message: (data.aiMessage as string) ?? "", model: s["llm.model"], effort: s["llm.effort"], thinking: s["llm.thinking"],
+      servedModels: (db.prepare(`SELECT model, COUNT(*) AS n FROM api_usage WHERE status = 'ok' AND created_real >= ? GROUP BY model ORDER BY n DESC LIMIT 5`).all(now - 6 * 3_600_000) as { model: string; n: number }[]) },
     population: {
       residents: n(db, `SELECT COUNT(*) AS n FROM characters WHERE kind='ai'`),
       visitors: n(db, `SELECT COUNT(*) AS n FROM characters WHERE kind='human'`),
@@ -204,6 +205,28 @@ export function getStatus(db: DB, opts: { admin?: boolean } = {}) {
     activity: bins,
     backup: data.background ?? null,
     settings: { running: s["sim.running"], speed: s["sim.speed"], maxActive: s["agents.maxActive"], targetPopulation: s["population.target"], maxConcurrency: s["llm.maxConcurrency"] },
+  };
+}
+
+/** Cheap subset of getStatus used on every page render and SSE tick. */
+export function getLiveSnapshot(db: DB) {
+  const now = Date.now();
+  const sNow = simNow(db, now);
+  const ws = db.prepare(`SELECT instance_id, heartbeat_real, data FROM worker_status WHERE id = 1`).get() as { instance_id: string | null; heartbeat_real: number | null; data: string } | undefined;
+  const data = safeJson<Record<string, any>>(ws?.data, {});
+  const alive = !!ws?.instance_id && !!ws.heartbeat_real && now - ws.heartbeat_real < 15_000;
+  const keys = n(db, `SELECT COUNT(*) AS n FROM api_key_status`);
+  const aiState = (data.aiState as string) ?? (keys === 0 ? "no_keys" : "unknown");
+  return {
+    sim: simInfo(db),
+    mode: (keys === 0 || aiState === "no_keys" ? "demo" : aiState !== "ok" && aiState !== "unknown" ? "paused" : "live") as "live" | "demo" | "paused",
+    aiMessage: (data.aiMessage as string) ?? "",
+    workerAlive: alive,
+    residents: n(db, `SELECT COUNT(*) AS n FROM characters WHERE kind='ai'`),
+    activeRecently: n(db, `SELECT COUNT(DISTINCT char_id) AS n FROM agent_actions WHERE created_real >= ? AND status IN ('executed','rejected')`, now - 15 * 60_000),
+    posts: n(db, `SELECT COUNT(*) AS n FROM posts`),
+    events: n(db, `SELECT COUNT(*) AS n FROM events WHERE is_public=1`),
+    simNow: sNow,
   };
 }
 

@@ -130,13 +130,47 @@ export async function snapshotDatabase(db: DB, store: ObjectStore, now = Date.no
     const key = `snapshots/history/${stamp}.db.gz`;
     await store.put(key, gz, "application/gzip");
     await store.put("snapshots/latest.db.gz", gz, "application/gzip");
-    await store.put("snapshots/latest.json", JSON.stringify({ at: new Date(now).toISOString(), bytes: gz.length, maxSeqs: maxSeqs(db) }), "application/json");
+    await store.put("snapshots/latest.json", JSON.stringify({ at: new Date(now).toISOString(), bytes: gz.length, worldId: getFlag(db, "world.id"), maxSeqs: maxSeqs(db) }), "application/json");
     // keep the 8 newest history snapshots
     const hist = (await store.list("snapshots/history/")).sort((a, b) => b.key.localeCompare(a.key));
     for (const old of hist.slice(8)) await store.delete(old.key);
     return { bytes: gz.length, key };
   } finally {
     fs.rmSync(tmp, { force: true });
+  }
+}
+
+/**
+ * Safety net: if the bucket's "latest" snapshot belongs to a DIFFERENT world than the one running now (for example a
+ * fresh volume that could not be restored), archive it before it is overwritten. A saved world is never destroyed.
+ */
+export async function archiveForeignSnapshot(db: DB, store: ObjectStore, now = Date.now()): Promise<boolean> {
+  const mine = getFlag(db, "world.id");
+  const raw = await store.get("snapshots/latest.json");
+  if (!raw || !mine) return false;
+  let theirs: string | null = null;
+  try {
+    theirs = (JSON.parse(raw.toString("utf8")) as { worldId?: string | null }).worldId ?? null;
+  } catch {
+    theirs = null;
+  }
+  if (!theirs || theirs === mine) return false;
+  const snap = await store.get("snapshots/latest.db.gz");
+  if (!snap) return false;
+  await store.put(`snapshots/superseded/${theirs}-${new Date(now).toISOString().replace(/[:.]/g, "-")}.db.gz`, snap, "application/gzip");
+  log.warn("bucket held a snapshot of a different world; archived it before overwriting", { world: theirs });
+  return true;
+}
+
+export function localHasWorld(dbPath: string): boolean {
+  if (!fs.existsSync(dbPath) || fs.statSync(dbPath).size === 0) return false;
+  try {
+    const d = openDb(dbPath, { migrate: false });
+    const n = (d.prepare(`SELECT COUNT(*) AS n FROM characters`).get() as { n: number }).n;
+    d.close();
+    return n > 0;
+  } catch {
+    return false;
   }
 }
 
@@ -158,11 +192,15 @@ export async function restoreIfEmpty(store: ObjectStore, dbPath: string): Promis
   if (!snap) return { restored: false, replayed: 0, reason: "no snapshot in bucket" };
 
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  for (const ext of ["", "-wal", "-shm"]) fs.rmSync(dbPath + ext, { force: true });
-  fs.writeFileSync(dbPath, gunzipSync(snap));
-  const db = openDb(dbPath); // runs any newer migrations
+  // Build the restored database next to the real path and move it into place only when it is complete, so a crash
+  // half-way through can never leave a partial world that the next start would mistake for a finished one.
+  const building = `${dbPath}.restoring`;
+  for (const ext of ["", "-wal", "-shm"]) fs.rmSync(building + ext, { force: true });
+  fs.writeFileSync(building, gunzipSync(snap));
+  const db = openDb(building); // runs any newer migrations
   const before = maxSeqs(db);
   let replayed = 0;
+  let skippedSegments = 0;
   try {
     const segs = await store.list("characters/");
     for (const t of TABLES) {
@@ -170,9 +208,14 @@ export async function restoreIfEmpty(store: ObjectStore, dbPath: string): Promis
       for (const s of mine.sort((a, b) => a.key.localeCompare(b.key))) {
         const to = Number(s.key.match(/-(\d{10})\.jsonl\.gz$/)?.[1] ?? 0);
         if (to <= before[t.table]) continue; // already inside the snapshot
-        const body = await store.get(s.key);
-        if (!body) continue;
-        replayed += replaySegment(db, t.table, gunzipSync(body).toString("utf8"));
+        try {
+          const body = await store.get(s.key);
+          if (!body) continue;
+          replayed += replaySegment(db, t.table, gunzipSync(body).toString("utf8"));
+        } catch (e) {
+          skippedSegments++; // one unreadable segment must not cost the whole world
+          log.warn("skipped an unreadable journal segment", { key: s.key, err: redact(e).slice(0, 120) });
+        }
       }
     }
     for (const t of TABLES) setFlag(db, cursorKey(t.table), String(maxSeqs(db)[t.table]));
@@ -180,7 +223,10 @@ export async function restoreIfEmpty(store: ObjectStore, dbPath: string): Promis
     db.pragma("wal_checkpoint(TRUNCATE)");
     db.close();
   }
-  return { restored: true, replayed, reason: "restored from bucket snapshot" };
+  for (const ext of ["", "-wal", "-shm"]) fs.rmSync(dbPath + ext, { force: true });
+  fs.renameSync(building, dbPath);
+  for (const ext of ["-wal", "-shm"]) fs.rmSync(building + ext, { force: true });
+  return { restored: true, replayed, reason: `restored from bucket snapshot${skippedSegments ? ` (${skippedSegments} unreadable segment${skippedSegments === 1 ? "" : "s"} skipped)` : ""}` };
 }
 
 function replaySegment(db: DB, table: string, jsonl: string): number {
@@ -190,10 +236,10 @@ function replaySegment(db: DB, table: string, jsonl: string): number {
   db.transaction(() => {
     for (const line of jsonl.split("\n")) {
       if (!line.trim()) continue;
-      const r = JSON.parse(line) as Record<string, any>;
-      const people = r.people as string[] | undefined;
-      const use = cols.filter((c) => c in r);
       try {
+        const r = JSON.parse(line) as Record<string, any>;
+        const people = r.people as string[] | undefined;
+        const use = cols.filter((c) => c in r);
         const res = db.prepare(`INSERT OR IGNORE INTO ${table} (${use.join(",")}) VALUES (${use.map(() => "?").join(",")})`).run(...use.map((c) => r[c]));
         if (res.changes) n++;
         if (table === "memories" && people?.length) for (const p of people) db.prepare(`INSERT OR IGNORE INTO memory_people (memory_id, person_id) VALUES (?,?)`).run(r.id, p);
@@ -210,6 +256,7 @@ export class BackupService implements BackgroundService {
   private lastFlush = 0;
   private lastSnapshot = 0;
   private busy = false;
+  private guarded = false;
   private info: Record<string, unknown> = {};
 
   constructor(private db: DB, private store: ObjectStore, private opts: { flushMs?: number; snapshotMs?: number } = {}) {
@@ -236,6 +283,10 @@ export class BackupService implements BackgroundService {
       }
       if (now - this.lastSnapshot >= snapMs) {
         this.lastSnapshot = now;
+        if (!this.guarded) {
+          await archiveForeignSnapshot(this.db, this.store, now);
+          this.guarded = true;
+        }
         const s = await snapshotDatabase(this.db, this.store, now);
         this.info = { ...this.info, lastSnapshotAt: now, lastSnapshotBytes: s.bytes };
         log.info("snapshot uploaded", { bytes: s.bytes });
@@ -251,6 +302,10 @@ export class BackupService implements BackgroundService {
   /** On graceful shutdown: write whatever has not been journaled yet. */
   async finalFlush(): Promise<void> {
     try {
+      if (!this.guarded) {
+        await archiveForeignSnapshot(this.db, this.store);
+        this.guarded = true;
+      }
       await flushJournal(this.db, this.store);
       await snapshotDatabase(this.db, this.store);
     } catch (e) {

@@ -25,7 +25,7 @@ export function PostCard({ post, signedIn, fresh = false, depth = 0, showParent 
     const next = !reacted;
     setReacted(next);
     setCount((c) => c + (next ? 1 : -1));
-    await fetch(`/api/posts/${post.id}/react`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "like" }) }).catch(() => {});
+    await fetch(`/api/posts/${post.id}/react`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: next ? "like" : null }) }).catch(() => {});
   }
 
   return (

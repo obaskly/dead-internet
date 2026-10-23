@@ -112,6 +112,14 @@ export function queueChronicles(db: DB, nowSim: number, nowReal: number): number
 }
 
 let consolidateCursor = 0;
+let lastPrune = 0;
+/** API usage rows older than 90 days are only accounting history (budgets look at ≤ 1 month): drop them. Memories are NEVER pruned. */
+export function pruneUsage(db: DB, nowReal: number): number {
+  if (nowReal - lastPrune < 3_600_000) return 0;
+  lastPrune = nowReal;
+  return db.prepare(`DELETE FROM api_usage WHERE created_real < ?`).run(nowReal - 90 * 86_400_000).changes;
+}
+
 export function consolidateSome(db: DB, nowSim: number, batch = 3): number {
   const ids = (db.prepare(`SELECT id FROM characters WHERE kind='ai' ORDER BY seq`).all() as { id: string }[]).map((r) => r.id);
   if (!ids.length) return 0;
@@ -137,6 +145,7 @@ export function runMaintenance(db: DB, nowSim: number, nowReal: number, which: "
     out.storylinesBorn = emergeStorylines(db, nowSim).length;
     out.chronicles = queueChronicles(db, nowSim, nowReal);
     out.consolidated = consolidateSome(db, nowSim);
+    out.pruned = pruneUsage(db, nowReal);
     const r = rebalanceActiveSet(db, nowReal);
     out.parked = r.parked;
     out.woken = r.woken;

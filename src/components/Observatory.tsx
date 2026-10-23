@@ -39,7 +39,7 @@ export function UsagePanel({ s }: { s: Status }) {
   const u = s.usage;
   return (
     <Panel title="MODEL & SPEND">
-      <div className="flex flex-wrap gap-2 mb-3"><span className="chip chip-signal">{s.ai.model}</span><span className="chip">effort: {s.ai.effort}</span><span className="chip">thinking: {s.ai.thinking}</span></div>
+      <div className="flex flex-wrap gap-2 mb-3"><span className="chip chip-signal">{s.ai.model}</span><span className="chip">effort: {s.ai.effort}</span>{s.ai.servedModels.length ? <span className={`chip ${s.ai.servedModels.every((m) => m.model === s.ai.model) ? "" : "chip-amber"}`} title="Model the API reported serving the last 6 hours of calls">served: {s.ai.servedModels.map((m) => m.model).join(", ")}</span> : null}<span className="chip">thinking: {s.ai.thinking}</span></div>
       <div className="space-y-3">
         {([["TODAY", u.today, u.budget.dailyUsd], ["THIS MONTH", u.month, u.budget.monthlyUsd]] as const).map(([lbl, w, cap]) => (
           <div key={lbl}>
@@ -75,7 +75,7 @@ export function Observatory({ initial, map }: { initial: Status; map: React.Reac
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4">
             {([["RESIDENTS", s.population.residents], ["ACTIVE · 15M", s.population.activeRecently], ["ON A BREAK", s.population.onBreak], ["VISITORS", s.population.visitors], ["POSTS", s.content.posts], ["GENERATED", s.content.generatedPosts], ["COMMUNITIES", s.content.communities], ["STORYLINES", s.content.storylines], ["WORLD EVENTS", s.content.events], ["PRIVATE MSGS", s.content.privateMessages]] as [string, number][]).map(([k, v]) => <div key={k}><div className="label">{k}</div><Counter value={v} className="text-2xl text-signal" /></div>)}
           </div>
-          <div className="mt-4 flex items-center gap-4"><div><div className="label">AUTONOMOUS ACTIONS · LAST HOUR</div><Spark data={s.activity} width={300} height={42} /></div><div className="label">{s.activity.reduce((a, b) => a + b, 0)} actions</div></div>
+          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2"><div className="max-w-full"><div className="label">AUTONOMOUS ACTIONS · LAST HOUR</div><Spark data={s.activity} width={300} height={42} /></div><div className="label">{s.activity.reduce((a, b) => a + b, 0)} actions</div></div>
         </Panel>
       </div>
 

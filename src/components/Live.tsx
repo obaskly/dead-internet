@@ -103,7 +103,8 @@ export function LiveProvider({ initial, children }: { initial: LiveInit; childre
 export function useSimNow(): number {
   const { sim } = useLive();
   const calc = useCallback(() => (sim.running ? sim.simMs + (Date.now() - sim.realMs) * sim.speed : sim.simMs), [sim]);
-  const [now, setNow] = useState(calc);
+  // First render must match the server's HTML exactly (it was rendered at `sim.simMs`); real elapsed time is applied right after mount.
+  const [now, setNow] = useState(sim.simMs);
   useEffect(() => {
     setNow(calc());
     const id = setInterval(() => setNow(calc()), 1000);

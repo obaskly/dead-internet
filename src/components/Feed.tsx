@@ -48,6 +48,7 @@ export function Feed({ initial, community, topic, author, modes = true }: { init
     let timer: ReturnType<typeof setTimeout> | null = null;
     const pull = async () => {
       timer = null;
+      if (!newest.current) return void reload(modeRef.current); // nothing to be "after" yet: just load the latest
       const r = await fetch(`/api/feed?${qs({ after: newest.current, limit: 40 })}`).then((x) => x.json()).catch(() => null);
       if (!r?.posts?.length) return;
       const incoming: PostView[] = r.posts;
@@ -63,7 +64,7 @@ export function Feed({ initial, community, topic, author, modes = true }: { init
       if (timer) return;
       timer = setTimeout(pull, 500); // coalesce bursts
     });
-  }, [subscribe, qs, community]);
+  }, [subscribe, qs, community, reload]);
 
   async function older() {
     setLoading(true);

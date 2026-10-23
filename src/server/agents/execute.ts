@@ -232,7 +232,7 @@ function observe(db: DB, ctx: TurnContext) {
     addMemory(db, {
       charId: char.id,
       kind: "episodic",
-      content: `@${n.actorUsername} ${n.kind === "reply" ? "replied to my post" : "mentioned me"}: “${oneLine(n.text, 450)}”`,
+      content: `${n.actorUsername ? `@${n.actorUsername}` : "Someone"} ${n.kind === "reply" ? "replied to my post" : "mentioned me"}: “${oneLine(n.text, 450)}”`,
       importance: 3.2 + (rel && rel.tension > 0.4 ? 1.5 : 0),
       intensity: 0.25,
       source: "witnessed",

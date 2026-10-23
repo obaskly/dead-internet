@@ -32,6 +32,8 @@ export interface LlmCallOutput {
   usage: LlmUsage;
   stopReason: string | null;
   requestId?: string;
+  /** The model the API says actually served the request (as opposed to the one we asked for). */
+  servedModel?: string;
   /** Parsed from rate-limit headers when present. */
   rateLimit?: { requestsRemaining?: number; resetAt?: number };
   /** Web sources consulted (titles + urls), when the web search tool ran. */
@@ -123,6 +125,7 @@ export class AnthropicProvider implements LlmProvider {
     let searchError: string | undefined;
     let stopReason: string | null = null;
     let requestId: string | undefined;
+    let servedModel: string | undefined;
     let rateLimit: LlmCallOutput["rateLimit"];
     let messages: unknown[] = [{ role: "user", content: input.user }];
 
@@ -154,6 +157,7 @@ export class AnthropicProvider implements LlmProvider {
         usage.webSearches += Number(u.server_tool_use?.web_search_requests ?? 0);
         stopReason = data.stop_reason ?? null;
         requestId = (data as unknown as { id?: string }).id;
+        servedModel = (data as unknown as { model?: string }).model ?? servedModel;
         const remaining = Number(headerGet(response.headers, "anthropic-ratelimit-requests-remaining"));
         const resetRaw = headerGet(response.headers, "anthropic-ratelimit-requests-reset");
         const resetAt = resetRaw ? Date.parse(resetRaw) : NaN;
@@ -168,6 +172,7 @@ export class AnthropicProvider implements LlmProvider {
         text,
         stopReason,
         requestId,
+        servedModel,
         usage,
         rateLimit,
         sources: [...sources].map(([url, title]) => ({ url, title })),

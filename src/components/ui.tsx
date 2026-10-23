@@ -42,7 +42,7 @@ export function Spark({ data, width = 180, height = 36, color = "#3dffa0" }: { d
   const pts = data.map((v, i) => `${(i * step).toFixed(1)},${(height - 3 - (v / max) * (height - 8)).toFixed(1)}`);
   const area = `M0,${height} L${pts.join(" L")} L${width},${height} Z`;
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="block" role="img" aria-label="activity over the last hour">
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="block max-w-full h-auto" role="img" aria-label="activity over the last hour">
       <defs>
         <linearGradient id="sg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={color} stopOpacity=".35" /><stop offset="1" stopColor={color} stopOpacity="0" /></linearGradient>
       </defs>

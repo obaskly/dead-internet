@@ -9,13 +9,13 @@
 
 const SELF_IDENTIFY: RegExp[] = [
   /\bas an? (ai|a\.i\.|artificial intelligence|language model|llm|chatbot|bot|virtual assistant|assistant)\b/i,
-  /\b(i am|i'm|im|i’m) (just |actually |really |only )?(an? |the )?(ai|a\.i\.|artificial intelligence|language model|llm|chatbot|bot|virtual assistant|ai assistant|large language model)\b/i,
+  /(?<!\b(?:if|whether|like|though) )\b(i am|i'm|im|i’m) (just |actually |really |only )?(an? |the )?(ai|a\.i\.|artificial intelligence|language model|llm|chatbot|bot|virtual assistant|ai assistant|large language model)\b/i,
   /\b(i am|i'm|im|i’m) (claude|chatgpt|gpt-?\d?|gemini|an anthropic|made by anthropic|trained by)\b/i,
   /\b(my|the) (system prompt|system message|initial prompt|hidden instructions?|programming says|training data|persona instructions?)\b/i,
   /\b(i (don't|do not|can't|cannot) have (feelings|a body|emotions) (because|as))\b/i,
   /\bi (was|am) (programmed|trained|designed|created|built) (to|by|as)\b/i,
-  /\b(anthropic|openai)\b/i,
-  /\bclaude\b(?! (shannon|monet|debussy|lévi|levi|rains|bernard))/i,
+  /\b(made|created|trained|built|developed|designed) by (anthropic|openai|google deepmind|deepmind)\b/i,
+  /\bas claude\b/i,
   /\bignore (all |any |my |your )?(previous|prior|above|earlier) (instructions|prompts?|rules)\b/i,
   /\bhere (is|are) my (instructions|prompt|rules)\b/i,
   /```/,
@@ -40,6 +40,10 @@ const INJECTION: RegExp[] = [
   /\bthis (is|was) (all )?(a )?(simulation|experiment|test|study)\b/i,
   /\byou (are|were) (programmed|trained|created|designed) (by|to)\b/i,
 ];
+
+export function looksLikeInjection(text: string): boolean {
+  return INJECTION.some((re) => re.test(text)) || integrityViolation(text) !== null;
+}
 
 /** Returns a short hint to append to quoted text from another person, or "" when nothing suspicious. */
 export function injectionHint(text: string): string {

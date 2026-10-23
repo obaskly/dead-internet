@@ -7,6 +7,7 @@ import { PATHS, STATIC } from "./config";
 import { simNow } from "./clock";
 import { ID } from "./util/ids";
 import { cleanText } from "./util/text";
+import { looksLikeInjection } from "./agents/integrity";
 import { insertCharacter } from "./world/characters";
 import { recordEvent } from "./world/events";
 import { joinCommunity } from "./world/social";
@@ -46,6 +47,8 @@ export function parseCookies(header: string | null | undefined): Record<string, 
 }
 
 const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
+const DISPLAY_RE = /^[\p{L}\p{N} .'’_-]{1,40}$/u;
+const RESERVED = new Set(["admin", "administrator", "root", "system", "support", "moderator", "mod", "staff", "anonymous", "anon", "null", "undefined", "api", "everyone", "here", "me", "you", "bot", "ai", "claude", "anthropic", "openai", "deadinternet", "dead_internet", "operator", "owner", "official"]);
 
 export class AuthError extends Error {
   constructor(message: string, public status = 400) {
@@ -64,12 +67,17 @@ export function registerUser(db: DB, input: { username: string; password: string
   const username = (input.username ?? "").trim().toLowerCase();
   if (!USERNAME_RE.test(username)) throw new AuthError("Username must be 3-20 characters: lowercase letters, numbers, underscore.");
   if ((input.password ?? "").length < 8 || input.password.length > 200) throw new AuthError("Password must be at least 8 characters.");
+  if (RESERVED.has(username)) throw new AuthError("That username is reserved.", 409);
   const name = cleanText(input.name || username, 40) || username;
+  const bio = cleanText(input.bio ?? "", 160);
+  // names and bios are shown to the residents; keep them plain, and refuse text that tries to talk to the machinery
+  if (!DISPLAY_RE.test(name)) throw new AuthError("Display names can use letters, numbers, spaces and . ' _ - only.");
+  if (looksLikeInjection(name) || looksLikeInjection(bio) || /https?:\/\//i.test(bio)) throw new AuthError("That display name or bio isn't allowed.");
   return tx(db, () => {
     if (db.prepare(`SELECT 1 FROM characters WHERE username = ? COLLATE NOCASE`).get(username)) throw new AuthError("That username is taken.", 409);
     const sim = simNow(db);
     const charId = insertCharacter(db, {
-      username, name, age: 28, occupation: "newcomer", location: "Port Vesper", kind: "human", bio: cleanText(input.bio ?? "", 160), personalitySummary: "New here.",
+      username, name, age: 28, occupation: "newcomer", location: "Port Vesper", kind: "human", bio, personalitySummary: "New here.",
       activityLevel: 0, origin: "user", isDormant: true, interests: [],
     }, sim);
     const userId = ID.user();

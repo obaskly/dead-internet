@@ -328,7 +328,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     allowance.available ? `You can look things up online if you need to (${allowance.leftToday} search${allowance.leftToday === 1 ? "" : "es"} left today).` : "",
     recentOwn.length ? `YOUR RECENT POSTS (don't repeat these):\n${recentOwn.map((r) => `  - “${oneLine(r.text, 110)}”`).join("\n")}` : "",
     "",
-    "What do you do now? Respond with the JSON object.",
+    "What do you do now?",
   ]
     .filter((s) => s !== "")
     .join("\n\n");

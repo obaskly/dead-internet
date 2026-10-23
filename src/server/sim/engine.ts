@@ -59,10 +59,11 @@ export class Engine {
   }
 
   /** Refuse to run two schedulers against one database; wait briefly for a dying predecessor's heartbeat to go stale. */
-  async acquireLock(waitMs = 25_000): Promise<boolean> {
+  async acquireLock(waitMs = 25_000): Promise<{ ok: boolean; previousHeartbeat: number }> {
     const deadline = Date.now() + waitMs;
     for (;;) {
       const r = this.db.prepare(`SELECT instance_id, heartbeat_real FROM worker_status WHERE id = 1`).get() as { instance_id: string | null; heartbeat_real: number | null } | undefined;
+      const previousHeartbeat = r?.heartbeat_real ?? 0; // captured BEFORE we overwrite it: this is how downtime is measured
       const stale = !r || !r.heartbeat_real || Date.now() - r.heartbeat_real > STATIC.heartbeatStaleMs || r.instance_id === this.workerId;
       const graceful = r?.instance_id === null;
       if (stale || graceful) {
@@ -70,9 +71,9 @@ export class Engine {
           `INSERT INTO worker_status (id, instance_id, pid, started_real, heartbeat_real, data) VALUES (1,?,?,?,?, '{}')
            ON CONFLICT(id) DO UPDATE SET instance_id=excluded.instance_id, pid=excluded.pid, started_real=excluded.started_real, heartbeat_real=excluded.heartbeat_real`
         ).run(this.workerId, process.pid, Date.now(), Date.now());
-        return true;
+        return { ok: true, previousHeartbeat };
       }
-      if (Date.now() > deadline) return false;
+      if (Date.now() > deadline) return { ok: false, previousHeartbeat };
       await new Promise((res) => setTimeout(res, 1000));
     }
   }
@@ -112,11 +113,13 @@ export class Engine {
       // keep the sim clock in step with the settings (re-anchoring means no jumps)
       const clock = readClock(this.db);
       if (!!clock.running !== s["sim.running"] || Math.abs(clock.speed - s["sim.speed"]) > 1e-9) {
-        const resuming = s["sim.running"] && !clock.running;
         updateClock(this.db, { running: s["sim.running"], speed: s["sim.speed"] }, now);
-        if (resuming) staggerOverdue(this.db, now, 60_000);
       }
-      if (this.lastRunning !== null && this.lastRunning !== s["sim.running"]) this.log.info(s["sim.running"] ? "simulation resumed" : "simulation paused");
+      // The control panel may already have re-anchored the clock itself, so detect resume from OUR last observation.
+      if (this.lastRunning === false && s["sim.running"]) {
+        const n = staggerOverdue(this.db, now, 60_000); // everything that came due while paused must not fire at once
+        this.log.info("simulation resumed", { staggered: n });
+      } else if (this.lastRunning === true && !s["sim.running"]) this.log.info("simulation paused");
       this.lastRunning = s["sim.running"];
 
       // renew leases of work we are still doing

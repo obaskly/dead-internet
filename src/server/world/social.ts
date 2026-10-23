@@ -65,7 +65,7 @@ export interface CreatePostInput {
   /** seeding: no notifications / activations */
   quiet?: boolean;
   /** seed-only: attach a hidden-ground-truth claim */
-  newClaim?: { groundTruth: "true" | "false" | "partial" | "unknowable"; note?: string; keywords?: string[] };
+  newClaim?: { text?: string; groundTruth: "true" | "false" | "partial" | "unknowable"; note?: string; keywords?: string[] };
 }
 
 export interface CreatedPost {
@@ -127,7 +127,7 @@ export function createPost(db: DB, input: CreatePostInput): CreatedPost {
     for (const t of [...topics].slice(0, 5)) insTopic.run(id, t, communityId, input.authorId, simTime);
 
     // Claims: an assertion/rumor without a reference creates a new (unverified, ground-truth-unknowable) claim.
-    if (!claimId && input.newClaim) claimId = createClaim(db, { text, originPostId: id, originCharId: input.authorId, groundTruth: input.newClaim.groundTruth, note: input.newClaim.note, keywords: input.newClaim.keywords, simTime });
+    if (!claimId && input.newClaim) claimId = createClaim(db, { text: input.newClaim.text ?? text, originPostId: id, originCharId: input.authorId, groundTruth: input.newClaim.groundTruth, note: input.newClaim.note, keywords: input.newClaim.keywords, simTime });
     if (!claimId && (claimRole === "asserts" || claimRole === "rumor") && text) claimId = createClaim(db, { text, originPostId: id, originCharId: input.authorId, simTime });
     if (claimId) db.prepare(`UPDATE posts SET claim_id = ? WHERE id = ?`).run(claimId, id);
 
@@ -140,10 +140,10 @@ export function createPost(db: DB, input: CreatePostInput): CreatedPost {
     let evKind: "post_published" | "reply_posted" | "repost" = "post_published";
     if (kind === "reply") {
       evKind = "reply_posted";
-      summary = `${who} replied to @${usernameOf(db, parent!.author_id)}${where}: “${oneLine(text, 110)}”`;
+      summary = `${who} replied to ${anon ? "someone" : `@${usernameOf(db, parent!.author_id)}`}${where}: “${oneLine(text, 110)}”`;
     } else if (kind === "repost") {
       evKind = "repost";
-      summary = `${who} reposted @${usernameOf(db, original!.author_id)}${where}${text ? `: “${oneLine(text, 90)}”` : ""}`;
+      summary = `${who} reposted ${anon ? "someone" : `@${usernameOf(db, original!.author_id)}`}${where}${text ? `: “${oneLine(text, 90)}”` : ""}`;
     } else {
       summary = `${who} posted${where}: “${oneLine(text, 120)}”`;
     }
@@ -247,6 +247,14 @@ export function reactToPost(db: DB, charId: string, postId: string, type: string
   });
 }
 
+export function unreactToPost(db: DB, charId: string, postId: string): boolean {
+  return tx(db, () => {
+    const r = db.prepare(`DELETE FROM reactions WHERE post_id = ? AND char_id = ?`).run(postId, charId);
+    if (r.changes) db.prepare(`UPDATE posts SET reaction_count = (SELECT COUNT(*) FROM reactions WHERE post_id = ?) WHERE id = ?`).run(postId, postId);
+    return r.changes > 0;
+  });
+}
+
 // ---------------------------------------------------------------------------------------------
 // Follows & communities
 // ---------------------------------------------------------------------------------------------
@@ -272,8 +280,9 @@ export function joinCommunity(db: DB, charId: string, communityId: string, simTi
     if (!r.changes) return false;
     db.prepare(`UPDATE communities SET member_count = member_count + 1 WHERE id = ?`).run(communityId);
     if (!quiet) {
-      const c = db.prepare(`SELECT name FROM communities WHERE id = ?`).get(communityId) as { name: string };
-      recordEvent(db, { kind: "community_joined", actorId: charId, communityId, summary: `@${usernameOf(db, charId)} joined ${c.name}`, simTime });
+      const c = db.prepare(`SELECT name, is_anonymous FROM communities WHERE id = ?`).get(communityId) as { name: string; is_anonymous: number };
+      // joining an anonymous community is never announced: membership there is not public
+      if (!c.is_anonymous) recordEvent(db, { kind: "community_joined", actorId: charId, communityId, summary: `@${usernameOf(db, charId)} joined ${c.name}`, simTime });
     }
     return true;
   });
@@ -327,7 +336,7 @@ export function getOrCreateConversation(db: DB, a: string, b: string, simTime = 
 }
 
 export function trailingUnrepliedCount(db: DB, conversationId: string, senderId: string): number {
-  const rows = db.prepare(`SELECT sender_id FROM messages WHERE conversation_id = ? ORDER BY seq DESC LIMIT 6`).all(conversationId) as { sender_id: string }[];
+  const rows = db.prepare(`SELECT sender_id FROM messages WHERE conversation_id = ? ORDER BY seq DESC LIMIT 20`).all(conversationId) as { sender_id: string }[];
   let n = 0;
   for (const r of rows) {
     if (r.sender_id !== senderId) break;
@@ -361,7 +370,10 @@ export function sendMessage(db: DB, input: SendMessageInput): { messageId: strin
     if (!text) throw new RuleError("empty message", "empty");
     const simTime = input.simTime ?? simNow(db);
     const convId = getOrCreateConversation(db, from.id, to.id, simTime);
-    if (from.kind === "ai" && trailingUnrepliedCount(db, convId, from.id) >= 3) throw new RuleError("too many unanswered messages in this conversation", "spam");
+    // residents don't pile messages on someone who hasn't answered (3); visitors get more room, but not unlimited (8)
+    const unanswered = trailingUnrepliedCount(db, convId, from.id);
+    if (from.kind === "ai" && unanswered >= 3) throw new RuleError("too many unanswered messages in this conversation", "spam");
+    if (from.kind === "human" && unanswered >= 8) throw new RuleError("too many unanswered messages in this conversation: give them a moment to reply", "spam");
 
     const prior = db.prepare(`SELECT event_id FROM messages WHERE conversation_id = ? AND sender_id = ? ORDER BY seq DESC LIMIT 1`).get(convId, to.id) as { event_id: string | null } | undefined;
     const delay = input.delayMs ?? (from.kind === "ai" ? typingDelayMs(text) : 0);

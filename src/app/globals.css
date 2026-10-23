@@ -38,6 +38,9 @@ body {
   background: transparent;
   overflow-x: hidden;
 }
+@supports (overflow: clip) {
+  html, body { overflow-x: clip; }
+}
 
 /* ---------- ambient environment: grid, aurora, scanline sweep, grain ---------- */
 body::before {
@@ -69,6 +72,12 @@ button { font: inherit; color: inherit; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: #1d2c32; border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: #2a4048; }
+
+/* A bare `grid` would get one auto-sized column that grows to its widest child (and pushes the page wider than a phone).
+   Default it to a shrinkable column; any grid-cols-* utility still overrides this. */
+@layer base {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ---------- typography ---------- */
 .display { font-family: var(--font-serif); font-weight: 400; letter-spacing: -0.015em; line-height: 1; }

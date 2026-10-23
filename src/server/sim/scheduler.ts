@@ -178,8 +178,12 @@ export function activateCharacter(db: DB, charId: string, o: ActivateOpts): Acti
   if (!clock.running) return "skipped";
 
   if (c.isDormant) {
+    if (o.priority < 40) return "skipped";
     const active = (db.prepare(`SELECT COUNT(*) AS n FROM characters WHERE kind='ai' AND is_dormant=0`).get() as { n: number }).n;
-    if (active >= settings["agents.maxActive"] || o.priority < 40) return "skipped";
+    if (active >= settings["agents.maxActive"]) {
+      // somebody is trying to reach this person (e.g. a visitor's DM): free a slot by parking the quietest idle resident
+      if (o.priority < 60 || !parkQuietest(db, charId, now)) return "skipped";
+    }
     db.prepare(`UPDATE characters SET is_dormant = 0 WHERE id = ?`).run(charId);
   }
   if (st.hiatusUntilSim && st.hiatusUntilSim > sNow && o.priority < 90) return "skipped";
@@ -209,6 +213,23 @@ export function activateCharacter(db: DB, charId: string, o: ActivateOpts): Acti
   }
   enqueueJob(db, { kind: "agent_turn", charId, priority: o.priority, runAt: realTarget, reason: o.reason, triggerEventId: o.eventId ?? null, now });
   return "scheduled";
+}
+
+/** Park the least-active resident that has nothing pending, to make room. Never touches someone mid-turn or with unread notifications. */
+export function parkQuietest(db: DB, exceptId: string, now = Date.now()): boolean {
+  const row = db
+    .prepare(
+      `SELECT c.id FROM characters c
+        WHERE c.kind='ai' AND c.is_dormant=0 AND c.id <> ?
+          AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.char_id = c.id AND j.status = 'leased')
+          AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.char_id = c.id AND n.seen = 0)
+        ORDER BY c.activity_level ASC, c.seq DESC LIMIT 1`
+    )
+    .get(exceptId) as { id: string } | undefined;
+  if (!row) return false;
+  db.prepare(`UPDATE characters SET is_dormant = 1 WHERE id = ?`).run(row.id);
+  db.prepare(`UPDATE jobs SET status='cancelled', finished_real=?, updated_real=? WHERE char_id=? AND kind='agent_turn' AND status='queued'`).run(now, now, row.id);
+  return true;
 }
 
 export type NextHint = "soon" | "a_few_hours" | "tomorrow" | "several_days" | null | undefined;
@@ -289,7 +310,7 @@ export function scheduleMissingTurns(db: DB, now = Date.now(), spreadMs = 90_000
   shuffled.forEach((r, i) => {
     const jitter = (i / Math.max(1, shuffled.length)) * spreadMs + rng.range(0, 8000);
     const st = getState(db, r.id);
-    const id = enqueueJob(db, { kind: "agent_turn", charId: r.id, priority: 20, runAt: now + 2000 + jitter, idempotencyKey: `turn:${r.id}:${(st?.turnsTotal ?? 0) + 1}:boot${Math.floor(now / 1000)}`, reason: "boot", now });
+    const id = enqueueJob(db, { kind: "agent_turn", charId: r.id, priority: 20, runAt: now + 2000 + jitter, idempotencyKey: `turn:${r.id}:${(st?.turnsTotal ?? 0) + 1}:boot${Math.floor(now)}`, reason: "boot", now });
     if (id) n++;
   });
   return n;

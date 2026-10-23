@@ -1,12 +1,27 @@
 import { db, viewerOf } from "@/server/http";
-import { getEvents, getStatus, latestEventSeq } from "@/server/queries/world";
+import { getEvents, getLiveSnapshot, latestEventSeq } from "@/server/queries/world";
 import { unreadTotal } from "@/server/queries/messages";
+import { clientKey } from "@/server/ratelimit";
+
+const open = new Map<string, number>();
+const MAX_STREAMS_PER_CLIENT = 8;
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /** Server-Sent Events: new public events as they happen, plus a heartbeat with the clock and AI state. Private data only for the signed-in viewer. */
 export async function GET(req: Request) {
+  const ip = clientKey(req);
+  if ((open.get(ip) ?? 0) >= MAX_STREAMS_PER_CLIENT) return new Response("Too many open live connections.", { status: 429, headers: { "Retry-After": "15" } });
+  open.set(ip, (open.get(ip) ?? 0) + 1);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    const n = (open.get(ip) ?? 1) - 1;
+    if (n <= 0) open.delete(ip);
+    else open.set(ip, n);
+  };
   const enc = new TextEncoder();
   const viewer = viewerOf(req);
   const d = db();
@@ -46,8 +61,8 @@ export async function GET(req: Request) {
       }, 1200);
       const tick = setInterval(() => {
         try {
-          const s = getStatus(d);
-          send("tick", { sim: s.sim, mode: s.mode, ai: s.ai, residents: s.population.residents, activeRecently: s.population.activeRecently, posts: s.content.posts, events: s.content.events, workerAlive: s.scheduler.workerAlive });
+          const s = getLiveSnapshot(d);
+          send("tick", { sim: s.sim, mode: s.mode, ai: { message: s.aiMessage }, residents: s.residents, activeRecently: s.activeRecently, posts: s.posts, events: s.events, workerAlive: s.workerAlive });
         } catch {
           /* ignore */
         }
@@ -58,6 +73,7 @@ export async function GET(req: Request) {
       timers = [poll, tick, ping];
       const close = () => {
         closed = true;
+        release();
         timers.forEach(clearInterval);
         try {
           controller.close();
@@ -69,6 +85,7 @@ export async function GET(req: Request) {
     },
     cancel() {
       closed = true;
+      release();
       timers.forEach(clearInterval);
     },
   });

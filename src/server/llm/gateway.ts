@@ -261,9 +261,10 @@ export class LlmGateway {
       const latencyMs = this.now() - started;
       lease.release({ type: "success", rateLimitRemaining: out.rateLimit?.requestsRemaining, rateLimitResetAt: out.rateLimit?.resetAt });
       const cost = estimateCost(out.usage, s);
-      this.record(lease.label, input.model, item, out.usage, cost, latencyMs, "ok", null);
+      const served = out.servedModel || input.model; // record what the API says it ran, not just what we asked for
+      this.record(lease.label, served, item, out.usage, cost, latencyMs, "ok", null);
       this.stats.completed++;
-      item.resolve({ ...out, keyLabel: lease.label, latencyMs, model: input.model, costUsd: cost, attempts: item.attempts });
+      item.resolve({ ...out, keyLabel: lease.label, latencyMs, model: served, costUsd: cost, attempts: item.attempts });
     } catch (e) {
       const latencyMs = this.now() - started;
       const err = e instanceof LlmError ? e : new LlmError("unknown", String((e as Error)?.message ?? e));

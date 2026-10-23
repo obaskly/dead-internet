@@ -131,10 +131,11 @@ export function decayStorylines(db: DB, simNow: number): void {
  */
 export function emergeStorylines(db: DB, simNow: number): string[] {
   const since = simNow - 36 * HOUR;
+  const notAnon = `(community_id IS NULL OR community_id NOT IN (SELECT id FROM communities WHERE is_anonymous = 1))`;
   const topics = db
     .prepare(
       `SELECT topic, COUNT(*) AS posts, COUNT(DISTINCT author_id) AS authors FROM post_topics
-        WHERE sim_time >= ? GROUP BY topic HAVING posts >= 5 AND authors >= 3 ORDER BY posts DESC LIMIT 5`
+        WHERE sim_time >= ? AND ${notAnon} GROUP BY topic HAVING posts >= 5 AND authors >= 3 ORDER BY posts DESC LIMIT 5`
     )
     .all(since) as { topic: string; posts: number; authors: number }[];
   const created: string[] = [];
@@ -146,7 +147,7 @@ export function emergeStorylines(db: DB, simNow: number): string[] {
     const sample = db
       .prepare(
         `SELECT p.text, p.author_id, p.community_id FROM post_topics pt JOIN posts p ON p.id = pt.post_id
-          WHERE pt.topic = ? AND pt.sim_time >= ? ORDER BY p.seq DESC LIMIT 8`
+          WHERE pt.topic = ? AND pt.sim_time >= ? AND (pt.community_id IS NULL OR pt.community_id NOT IN (SELECT id FROM communities WHERE is_anonymous = 1)) ORDER BY p.seq DESC LIMIT 8`
       )
       .all(t.topic, since) as { text: string; author_id: string; community_id: string | null }[];
     const kws = new Set<string>([t.topic]);

@@ -7,7 +7,7 @@ import { sendMessage } from "@/server/world/social";
 export const dynamic = "force-dynamic";
 export const GET = handle(async (req: Request) => json({ conversations: listConversations(db(), requireViewer(req).charId) }));
 
-const Body = z.object({ to: z.string().min(1).max(40), text: z.string().min(1).max(1400) });
+const Body = z.object({ to: z.string().min(1).max(40), text: z.string().min(1).max(700, "Messages are limited to 700 characters.") });
 export const POST = handle(async (req: Request) => {
   assertSameOrigin(req);
   const v = requireViewer(req);

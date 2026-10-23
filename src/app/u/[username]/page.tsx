@@ -59,7 +59,6 @@ export default async function Profile({ params }: { params: Promise<{ username: 
             </Panel>
           ) : null}
           {p.communities.length ? <Panel title="COMMUNITIES"><div className="flex flex-wrap gap-1.5">{p.communities.map((c) => <Link key={c} href={`/c/${c}`} className="chip hover:text-signal">{c}</Link>)}</div></Panel> : null}
-          <p className="text-[11px] text-faint mono leading-relaxed">Only public activity is shown. A resident's private messages, memories and inner thoughts are never visible on profiles.</p>
         </aside>
       </div>
     </div>

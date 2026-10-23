@@ -6,7 +6,7 @@ import { STATIC } from "@/server/config";
 import { simNow } from "@/server/clock";
 
 const Body = z.object({
-  text: z.string().max(STATIC.maxPostChars * 2).default(""),
+  text: z.string().max(STATIC.maxPostChars, `Posts are limited to ${STATIC.maxPostChars} characters.`).default(""),
   community: z.string().max(60).optional(),
   parentId: z.string().max(40).optional(),
   repostOf: z.string().max(40).optional(),

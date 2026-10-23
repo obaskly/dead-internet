@@ -2,7 +2,6 @@ import type { DB } from "../db";
 import { rng } from "../util/rng";
 import { slugify } from "../util/text";
 import { simNow } from "../clock";
-import { countAi } from "../world/characters";
 import type { Hero } from "./cast";
 import { installCharacter } from "./install";
 import { follow } from "../world/social";
@@ -85,10 +84,6 @@ const FORM = [
   () => "Won something small, once, that everyone remembers more than they do.",
 ];
 
-function weighted<T>(items: T[]): T {
-  return items[Math.floor(rng.next() * items.length)];
-}
-
 export function schedFor(kind: Sched): { wake: number; sleep: number; workStart: number | null; workEnd: number | null; workDays: number[] } {
   switch (kind) {
     case "night": return { wake: 15, sleep: 8, workStart: 21, workEnd: 24, workDays: [1, 2, 3, 4, 5] };
@@ -105,7 +100,7 @@ export function generateHero(taken: Set<string>): Hero {
   const first = gender === "f" ? rng.pick(F) : gender === "m" ? rng.pick(M) : rng.pick(N);
   const last = rng.pick(L);
   const arch = rng.pick(ARCH);
-  let job = rng.pick(JOBS);
+  const job = rng.pick(JOBS);
   let age = rng.int(job.ageMin ?? 21, job.ageMax ?? (job.sched === "retired" ? 84 : 66));
   if (job.sched === "student") age = 18;
   const name = `${first} ${last}`;
@@ -133,8 +128,6 @@ export function generateHero(taken: Set<string>): Hero {
     communities: [...new Set([...job.comm, rng.pick(["vesperlocal", "heartbeats", "townhall", "studiofloor", "deepfield", "lagspike", "bassline", "marrowtalk"])])],
     goals: [{ kind: "long_term", text: rng.pick(["Save enough to take a proper holiday", "Finally get promoted", "Make the neighbourhood a little better", "Finish a long-delayed project", "Get healthier and keep it up", "Reconnect with an old friend", "Learn something new this year"]), priority: 5 }],
   };
-  void weighted;
-  job = job;
   return hero;
 }
 
@@ -154,6 +147,5 @@ export function generateResidents(db: DB, count: number): number {
     for (const p of peers) follow(db, id, p.id, sNow, true);
     n++;
   }
-  void countAi;
   return n;
 }
