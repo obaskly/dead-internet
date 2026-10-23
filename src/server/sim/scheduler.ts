@@ -5,6 +5,7 @@ import { rng } from "../util/rng";
 import { safeJson } from "../util/text";
 import { DAY, HOUR, MIN, hourOfDay, readClock, simNow, startOfSimDay } from "../clock";
 import { getSettings } from "../settings";
+import { monthlyPace } from "./pace";
 import { availabilityAt, dailyTurnBudget, getCharacter, getState, nextWakeTime, turnsInSimDay } from "../world/characters";
 import type { Character } from "../world/types";
 
@@ -159,11 +160,11 @@ function openTurn(db: DB, charId: string): { id: string; status: string; run_at:
   return db.prepare(`SELECT id, status, run_at, priority FROM jobs WHERE char_id = ? AND kind='agent_turn' AND status IN ('queued','leased')`).get(charId) as any;
 }
 
-/** Real-ms delay (and sim-ms) before this character would plausibly notice something now. */
-export function reactionDelaySimMs(c: Character, availability: ReturnType<typeof availabilityAt>): number {
+/** Real-ms delay (and sim-ms) before this character would plausibly notice something now. `scale` is the pace setting (below 1 = quicker). */
+export function reactionDelaySimMs(c: Character, availability: ReturnType<typeof availabilityAt>, scale = 1): number {
   const eager = 0.5 + c.traits.extraversion * 0.4 + c.traits.impulsivity * 0.3 - c.traits.conscientiousness * 0.1;
   const base = availability === "working" ? rng.range(25, 140) : rng.range(4, 42);
-  return Math.max(2, base / Math.max(0.3, eager)) * MIN;
+  return Math.max(Math.min(2, 2 * scale), (base / Math.max(0.3, eager)) * scale) * MIN;
 }
 
 export function activateCharacter(db: DB, charId: string, o: ActivateOpts): ActivateResult {
@@ -195,7 +196,7 @@ export function activateCharacter(db: DB, charId: string, o: ActivateOpts): Acti
   const avail = availabilityAt(c, sNow);
   let simTarget: number;
   if (avail === "asleep") simTarget = nextWakeTime(c, sNow) + rng.range(3, 55) * MIN;
-  else simTarget = sNow + reactionDelaySimMs(c, avail);
+  else simTarget = sNow + reactionDelaySimMs(c, avail, settings["agents.rhythmScale"] * (o.priority >= 60 ? 0.5 : 1)); // a person messaging them directly gets a quicker answer
   let realTarget = now + (simTarget - sNow) / clock.speed;
   const minGap = settings["agents.minTurnGapSec"] * 1000;
   if (st.lastTurnReal) realTarget = Math.max(realTarget, st.lastTurnReal + minGap);
@@ -249,6 +250,9 @@ export function planNextTurnSim(db: DB, c: Character, hint: NextHint, now = Date
   }
   if (c.socialMode === "lurker" && !hint) gapH *= 1.3;
   if (c.socialMode === "poster" && !hint) gapH *= 0.8;
+  // The pace setting speeds up everyday check-ins; a resident who said "tomorrow" or "in a few days" keeps their own long gap. The monthly pace slows everyone when the month's budget is running short.
+  if (hint !== "tomorrow" && hint !== "several_days") gapH *= s["agents.rhythmScale"];
+  gapH *= monthlyPace(db, now).factor;
   let t = sNow + Math.max(0.25, gapH) * HOUR;
 
   // fit the schedule
@@ -282,7 +286,7 @@ export function scheduleNextTurn(db: DB, charId: string, hint?: NextHint, now = 
   const unseen = db.prepare(`SELECT COUNT(*) AS n FROM notifications WHERE char_id = ? AND seen = 0 AND kind IN ('dm','reply','mention')`).get(charId) as { n: number };
   let priority = 20 + rng.int(0, 8);
   if (unseen.n > 0) {
-    runAt = Math.min(runAt, now + Math.max(settings["agents.minTurnGapSec"] * 1000, (reactionDelaySimMs(c, availabilityAt(c, sNow)) / clock.speed)));
+    runAt = Math.min(runAt, now + Math.max(settings["agents.minTurnGapSec"] * 1000, (reactionDelaySimMs(c, availabilityAt(c, sNow), settings["agents.rhythmScale"]) / clock.speed)));
     priority = 55;
   }
   const st = getState(db, charId);

@@ -514,6 +514,16 @@ describe("the world clock", () => {
     expect(simNow(d, t0 + 600_000)).toBe(5_000_000 + 24 * 60_000);
     expect(simNow(d, t0 + 660_000)).toBe(5_000_000 + 24 * 60_000 + 48 * 60_000);
   });
+  it("a real-time clock (speed 1) resumes at the real time, so a pause can't leave the world behind UTC", () => {
+    const d = seededDb();
+    const t0 = 1_000_000_000_000;
+    d.prepare(`UPDATE sim_clock SET sim_ms = ?, real_ms = ?, speed = 1, running = 1`).run(t0, t0);
+    updateClock(d, { running: false }, t0 + 60_000);
+    expect(simNow(d, t0 + 3 * 3_600_000)).toBe(t0 + 60_000); // frozen while paused
+    updateClock(d, { running: true }, t0 + 3 * 3_600_000);
+    expect(simNow(d, t0 + 3 * 3_600_000)).toBe(t0 + 3 * 3_600_000); // the three hours passed: it is the real time again
+    expect(simNow(d, t0 + 3 * 3_600_000 + 5000)).toBe(t0 + 3 * 3_600_000 + 5000);
+  });
   it("character state is bounded and evolves only by rules, not by being read", () => {
     const d = seededDb();
     const s = getState(d, idOf(d, "daxattack"))!;

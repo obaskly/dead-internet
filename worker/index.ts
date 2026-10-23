@@ -5,6 +5,7 @@
  */
 import { closeDb, getDb, isFresh } from "../src/server/db";
 import { PATHS, DEFAULT_MODEL } from "../src/server/config";
+import { readClock, simNow } from "../src/server/clock";
 import { getSettings } from "../src/server/settings";
 import { KeyManager, keyFilePermissionProblem, loadKeys } from "../src/server/llm/keys";
 import { LlmGateway } from "../src/server/llm/gateway";
@@ -58,6 +59,10 @@ async function main() {
     process.exit(1);
   }
   const rec = reconcileOnStart(db, Date.now(), lock.previousHeartbeat);
+  const clock = readClock(db);
+  const offsetS = Math.round((simNow(db) - Date.now()) / 1000);
+  if (clock.speed === 1) log.info(Math.abs(offsetS) <= 2 ? "world clock = real UTC" : `world clock is NOT real UTC: ${offsetS}s off`, { speed: clock.speed, running: !!clock.running });
+  else log.info(`world clock is compressed (x${clock.speed}): its date drifts from the real one`, { speed: clock.speed });
   if (rec.offlineMs > 60_000) log.info("reconciled after downtime", rec as unknown as Record<string, unknown>);
   engine.start();
 

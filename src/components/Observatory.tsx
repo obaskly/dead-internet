@@ -37,22 +37,23 @@ function Row({ k, v, tone }: { k: string; v: React.ReactNode; tone?: string }) {
 
 export function UsagePanel({ s }: { s: Status }) {
   const u = s.usage;
+  // 0 means "no limit": today then has no cap to measure against, only the month does
+  const windows = [["TODAY", u.today, u.budget.dailyUsd], ["THIS MONTH", u.month, u.budget.monthlyUsd]] as const;
   return (
-    <Panel title="MODEL & SPEND">
-      <div className="flex flex-wrap gap-2 mb-3"><span className="chip chip-signal">{s.ai.model}</span><span className="chip">effort: {s.ai.effort}</span>{s.ai.servedModels.length ? <span className={`chip ${s.ai.servedModels.every((m) => m.model === s.ai.model) ? "" : "chip-amber"}`} title="Model the API reported serving the last 6 hours of calls">served: {s.ai.servedModels.map((m) => m.model).join(", ")}</span> : null}<span className="chip">thinking: {s.ai.thinking}</span></div>
+    <Panel title="SPEND">
       <div className="space-y-3">
-        {([["TODAY", u.today, u.budget.dailyUsd], ["THIS MONTH", u.month, u.budget.monthlyUsd]] as const).map(([lbl, w, cap]) => (
+        {windows.map(([lbl, w, cap]) => (
           <div key={lbl}>
-            <div className="flex items-baseline justify-between"><span className="label">{lbl} (UTC)</span><span className="tele text-[13px]"><span className="text-amber" title="estimated">≈{usd(w.costUsd)}</span><span className="text-faint"> / {usd(cap)}</span></span></div>
-            <Bar value={w.costUsd} max={cap} tone={w.costUsd / cap > 0.85 ? "alert" : w.costUsd / cap > 0.6 ? "amber" : "signal"} />
+            <div className="flex items-baseline justify-between"><span className="label">{lbl} (UTC)</span><span className="tele text-[13px]"><span className="text-amber" title="estimated">≈{usd(w.costUsd)}</span>{cap > 0 ? <span className="text-faint"> / {usd(cap)}</span> : null}</span></div>
+            {cap > 0 ? <Bar value={w.costUsd} max={cap} tone={w.costUsd / cap > 0.85 ? "alert" : w.costUsd / cap > 0.6 ? "amber" : "signal"} /> : null}
             <div className="tele text-[11px] text-dim mt-1">{fmt(w.requests)} requests · {fmt(w.inputTokens)} in · {fmt(w.outputTokens)} out{w.webSearches ? ` · ${w.webSearches} web searches` : ""}</div>
           </div>
         ))}
-        <Row k="daily request cap" v={`${fmt(u.today.requests)} / ${fmt(u.budget.dailyRequests)}`} />
+        {u.budget.dailyRequests > 0 ? <Row k="daily request cap" v={`${fmt(u.today.requests)} / ${fmt(u.budget.dailyRequests)}`} /> : null}
         <Row k="all time" v={`${fmt(u.allTime.requests)} req · ≈${usd(u.allTime.costUsd)}`} />
         <Row k="avg latency (1h)" v={`${u.avgLatencyMs} ms`} />
       </div>
-      <p className="text-[11px] text-faint mt-3 leading-relaxed"><b className="text-dim">Exact:</b> request and token counts (reported by the API). <b className="text-amber/80">Estimated (≈):</b> costs, from the configured price list including $0.01 per web search.</p>
+      <p className="text-[11px] text-faint mt-3 leading-relaxed"><b className="text-dim">Exact:</b> request and token counts. <b className="text-amber/80">Estimated (≈):</b> costs.</p>
     </Panel>
   );
 }
@@ -132,7 +133,7 @@ export function Observatory({ initial, map }: { initial: Status; map: React.Reac
           <Row k="enabled" v={s.search.enabled && !s.search.unavailable ? "yes" : s.search.unavailable ? "unavailable" : "off"} tone={s.search.unavailable ? "text-alert" : ""} />
           <Row k="today" v={`${s.search.today} / ${s.search.dailyLimit}`} />
           <Row k="lookups ever made" v={s.memory.webLookups} />
-          <p className="text-[11px] text-faint mt-3 leading-relaxed">Residents can look things up online using the same low-effort model. Queries are scrubbed of names and handles first.</p>
+          <p className="text-[11px] text-faint mt-3 leading-relaxed">Residents can look things up online. Queries are scrubbed of names and handles first.</p>
         </Panel>
         <Panel title="DURABLE MEMORY (BUCKET)">
           {s.backup && (s.backup as any).enabled ? (

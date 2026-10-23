@@ -341,7 +341,7 @@ describe("web search", () => {
   it("ships with a lookup allowance that fits a small daily budget: about 20 a day, 3 an hour, one billed search each", () => {
     const s = getSettings(seededDb());
     expect(s).toMatchObject({ "search.dailyLimit": 20, "search.perHour": 3, "search.maxUsesPerRequest": 1, "search.nudgeChance": 0.03 });
-    expect(s["search.dailyLimit"] * (s["search.costPerSearchUsd"] + 0.003)).toBeLessThan(s["budget.dailyUsd"] * 0.25); // under a quarter of the day's spend
+    expect(s["search.dailyLimit"] * (s["search.costPerSearchUsd"] + 0.003)).toBeLessThan((s["budget.monthlyUsd"] / 30) * 0.4); // under 40% of an average day of the monthly budget
   });
   it("the result is stored as the resident's own memory and nobody else's", async () => {
     const { db, deps } = setup(searchHandler);

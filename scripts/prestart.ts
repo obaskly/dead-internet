@@ -11,6 +11,7 @@ import { objectStoreFromEnv } from "../src/server/storage/bucket";
 import { localHasWorld, restoreIfEmpty } from "../src/server/storage/backup";
 import { openDb } from "../src/server/db";
 import { applyWorldGeneration } from "../src/server/storage/generation";
+import { realignToUtc } from "../src/server/sim/utc";
 import { redact } from "../src/server/util/redact";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -57,7 +58,14 @@ async function main() {
       process.exit(1);
     }
   }
-  openDb().close(); // make sure migrations are applied before the web app and worker start
+  const db = openDb(); // migrations are applied here, before the web app and worker start
+  try {
+    const clock = realignToUtc(db);
+    if (clock.status === "done") console.log(`[prestart] world clock set to real UTC: history moved ${(clock.shiftedMs / 3_600_000).toFixed(1)}h back (${clock.rows} rows in ${clock.columns} columns)${clock.backup ? `, safety copy at ${clock.backup}` : ""}`);
+    else if (clock.status !== "already") console.log(`[prestart] world clock: ${clock.status}`);
+  } finally {
+    db.close();
+  }
 }
 main().catch((e) => {
   console.error(redact(e));

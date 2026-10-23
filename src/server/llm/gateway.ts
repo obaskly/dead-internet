@@ -144,9 +144,10 @@ export class LlmGateway {
     if (this.o.keys.allUnavailable()) return { ok: false, reason: "all_keys_invalid", message: "All API keys failed authentication — AI activity is paused." };
     const b = this.budget();
     const s = this.getS();
-    if (b.day.costUsd >= s["budget.dailyUsd"]) return { ok: false, reason: "budget_daily", message: `Daily budget reached (~$${b.day.costUsd.toFixed(2)} est.). Resumes at 00:00 UTC.` };
-    if (b.month.costUsd >= s["budget.monthlyUsd"]) return { ok: false, reason: "budget_monthly", message: `Monthly budget reached (~$${b.month.costUsd.toFixed(2)} est.).` };
-    if (b.day.requests >= s["budget.dailyRequests"]) return { ok: false, reason: "request_limit", message: "Daily request limit reached. Resumes at 00:00 UTC." };
+    // 0 means "no daily limit": the monthly budget is then the only one
+    if (s["budget.dailyUsd"] > 0 && b.day.costUsd >= s["budget.dailyUsd"]) return { ok: false, reason: "budget_daily", message: `Daily budget reached (~$${b.day.costUsd.toFixed(2)} est.). Resumes at 00:00 UTC.` };
+    if (b.month.costUsd >= s["budget.monthlyUsd"]) return { ok: false, reason: "budget_monthly", message: `Monthly budget reached (~$${b.month.costUsd.toFixed(2)} est.). Resumes on the 1st (UTC).` };
+    if (s["budget.dailyRequests"] > 0 && b.day.requests >= s["budget.dailyRequests"]) return { ok: false, reason: "request_limit", message: "Daily request limit reached. Resumes at 00:00 UTC." };
     return { ok: true };
   }
 

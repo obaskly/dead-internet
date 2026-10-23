@@ -77,7 +77,7 @@ export function ControlPanel() {
           </div>
           <div className="mt-5"><div className="label mb-1">Clock speed · ×{String(val(o.settings.find((d) => d.key === "sim.speed")!))}</div>
             <input type="range" min={1} max={240} className="w-full accent-[#3dffa0]" value={Number(val(o.settings.find((d) => d.key === "sim.speed")!))} onChange={(e) => setDraft({ ...draft, "sim.speed": e.target.value })} />
-            <div className="flex justify-between items-center"><span className="label">1 sim day ≈ {(1440 / Number(val(o.settings.find((d) => d.key === "sim.speed")!) || 1)).toFixed(0)} real min</span><button className="btn !py-1" disabled={draft["sim.speed"] === undefined} onClick={async () => { if (await post("/api/admin/settings", { patch: { "sim.speed": Number(draft["sim.speed"]) } }, "Speed updated.")) setDraft(({ "sim.speed": _x, ...r }) => r); }}>Apply</button></div>
+            <div className="flex justify-between items-center"><span className="label">{Number(val(o.settings.find((d) => d.key === "sim.speed")!) || 1) === 1 ? "real time (UTC)" : `1 sim day ≈ ${(1440 / Number(val(o.settings.find((d) => d.key === "sim.speed")!) || 1)).toFixed(0)} real min`}</span><button className="btn !py-1" disabled={draft["sim.speed"] === undefined} onClick={async () => { if (await post("/api/admin/settings", { patch: { "sim.speed": Number(draft["sim.speed"]) } }, "Speed updated.")) setDraft(({ "sim.speed": _x, ...r }) => r); }}>Apply</button></div>
           </div>
         </Panel>
         <Panel title="WORKER & QUEUE">
@@ -87,6 +87,7 @@ export function ControlPanel() {
           <div className="mt-3 text-[12px] text-dim">requests this minute: <b className="tele text-ink">{s.scheduler.rpmUsed}/{s.scheduler.maxRpm}</b> · tick {s.scheduler.tickMs ?? "—"}ms</div>
           {s.scheduler.lastError ? <div className="mt-2 text-[12px] text-alert break-words">last error: {s.scheduler.lastError}</div> : null}
           {s.ai.state !== "ok" ? <div className="mt-2 chip chip-amber">AI state: {s.ai.state}</div> : null}
+          {s.ai.model ? <div className="mt-3 flex flex-wrap gap-2"><span className="chip chip-signal">{s.ai.model}</span><span className="chip">effort: {s.ai.effort}</span><span className="chip">thinking: {s.ai.thinking}</span>{s.ai.servedModels?.length ? <span className={`chip ${s.ai.servedModels.every((m) => m.model === s.ai.model) ? "" : "chip-amber"}`} title="Model the API reported serving the last 6 hours of calls">served: {s.ai.servedModels.map((m) => m.model).join(", ")}</span> : null}</div> : null}
           <div className="mt-3 label">maintenance: {Object.entries(s.scheduler.maintenance ?? {}).map(([k, v]) => `${k}=${v}`).join(" · ") || "—"}</div>
         </Panel>
         <Panel title="API KEYS" aside={<button className="btn btn-ghost !py-0.5 !text-[10px]" onClick={() => post("/api/admin/keys", {}, "Asked the worker to re-check all keys.")}>re-check</button>}><KeyTable keys={s.keys} admin /></Panel>

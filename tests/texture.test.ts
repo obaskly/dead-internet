@@ -425,7 +425,10 @@ describe("why residents were repeating each other (and the fixes)", () => {
     const prev = process.env.LAUNCH_SPREAD_SEC;
     process.env.LAUNCH_SPREAD_SEC = "30";
     try { const d = memDb(); seedWorld(d, { now: Date.now() }); expect(spread(d)).toBeLessThan(45_000); } finally { if (prev === undefined) delete process.env.LAUNCH_SPREAD_SEC; else process.env.LAUNCH_SPREAD_SEC = prev; }
-    expect(new Date(defaultWorldStart(Date.UTC(2026, 9, 23, 4, 50))).toISOString()).toBe("2026-10-23T10:30:00.000Z");
+    // a compressed (24x) world starts late morning; a real-time world starts at the real time, because its clock IS the real UTC clock
+    expect(new Date(defaultWorldStart(Date.UTC(2026, 9, 23, 4, 50), 24)).toISOString()).toBe("2026-10-23T10:30:00.000Z");
+    expect(new Date(defaultWorldStart(Date.UTC(2026, 9, 23, 4, 50), 1)).toISOString()).toBe("2026-10-23T04:50:00.000Z");
+    expect(new Date(defaultWorldStart(Date.UTC(2026, 9, 23, 4, 50))).toISOString()).toBe("2026-10-23T04:50:00.000Z"); // and 1 is the default
   });
 
   it("nobody is told 'it's early, you're half awake' (it made every resident write about being tired)", () => {

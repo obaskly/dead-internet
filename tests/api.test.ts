@@ -86,6 +86,8 @@ beforeAll(() => {
   setRng(null);
 });
 
+/** Nothing public may reveal which model family runs the residents (a resident's own words are checked separately). */
+const VENDOR = /claude-haiku|haiku[ -]?5|anthropic|sk-ant-/i;
 const SECRETS = /sk-ant-|password_hash|scrypt|token_hash|test-operator-token|test-session-secret|inner_thought|ground_?truth|"secrets"|"flaws"|life_history/i;
 
 describe("public read API", () => {
@@ -103,6 +105,7 @@ describe("public read API", () => {
       expect(r.res.headers.get("cache-control")).toBe("no-store");
       expect(r.data).toBeTruthy();
       expect(r.text).not.toMatch(SECRETS);
+      expect(r.text).not.toMatch(VENDOR);
     });
   }
   it("the feed is populated and ordered newest-first", async () => {
@@ -110,6 +113,13 @@ describe("public read API", () => {
     expect(r.data.posts.length).toBeGreaterThan(20);
     const seqs = r.data.posts.map((p: any) => p.seq);
     expect([...seqs].sort((a: number, b: number) => b - a)).toEqual(seqs);
+  });
+  it("the public status never names the model behind the residents (only the operator sees it)", async () => {
+    const pub = await call(status.GET, "/api/status");
+    expect(pub.data.ai).toEqual({ state: expect.any(String), message: expect.any(String) }); // nothing else about the AI is published
+    expect(pub.text).not.toMatch(/haiku|claude|anthropic|sonnet|opus|"model"|"effort"|"thinking"|servedModels/i);
+    const op = await call(adminOverview.GET, "/api/admin/overview", { cookie: await adminCookie() });
+    expect(op.data.status.ai).toMatchObject({ model: expect.any(String), effort: expect.any(String), thinking: expect.any(String), servedModels: expect.any(Array) });
   });
   it("status exposes honest world and AI state, but never key material", async () => {
     const r = await call(status.GET, "/api/status");

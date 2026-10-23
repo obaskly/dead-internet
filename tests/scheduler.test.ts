@@ -4,9 +4,10 @@ import { registerUser, viewerFromToken } from "@/server/auth";
 import { Engine } from "@/server/sim/engine";
 import { reconcileOnStart } from "@/server/sim/reconcile";
 import {
-  activateCharacter, claimJobs, completeJob, enqueueJob, failJob, parkQuietest, planNextTurnSim, queueStats, rebalanceActiveSet, releaseLeasedBy, renewLeases,
+  activateCharacter, claimJobs, completeJob, enqueueJob, failJob, parkQuietest, planNextTurnSim, queueStats, rebalanceActiveSet, reactionDelaySimMs, releaseLeasedBy, renewLeases,
   scheduleMissingTurns, scheduleNextTurn, staggerOverdue,
 } from "@/server/sim/scheduler";
+import { resetPaceCacheForTests } from "@/server/sim/pace";
 import { pruneSessions, runMaintenance, wakeFromHiatus } from "@/server/sim/maintenance";
 import { setFlag } from "@/server/settings";
 import { getCharacter } from "@/server/world/characters";
@@ -135,7 +136,56 @@ describe("planning when people act", () => {
     const j = turnOf(db, "vik_d");
     expect(j.priority).toBe(55);
     expect(j.reason).toBe("unread notifications");
-    expect(j.run_at - Date.now()).toBeLessThan(10 * 60_000);
+    // "several days" (40-90 h) became a few minutes; at the real-time clock a reply takes a person a few real minutes to notice
+    expect(j.run_at - Date.now()).toBeLessThan(20 * 60_000);
+    expect(j.run_at - Date.now()).toBeGreaterThan(30_000);
+  });
+  it("the pace setting speeds up everyday check-ins and replies, but not a resident's own long gaps", () => {
+    const db = fresh();
+    setHour(db, 10);
+    const c = getCharacter(db, idOf(db, "vik_d"))!;
+    const gap = (hint: "a_few_hours" | "tomorrow" | "several_days" | null) => planNextTurnSim(db, c, hint) - simNow(db);
+    setting(db, "agents.rhythmScale", 1);
+    const natural = { few: gap("a_few_hours"), tomorrow: gap("tomorrow"), days: gap("several_days"), dflt: gap(null) };
+    setting(db, "agents.rhythmScale", 0.4);
+    const lively = { few: gap("a_few_hours"), tomorrow: gap("tomorrow"), days: gap("several_days"), dflt: gap(null) };
+    expect(lively.few).toBeLessThan(natural.few * 0.6);
+    expect(lively.dflt).toBeLessThan(natural.dflt * 0.6);
+    const same = (a: number, b: number) => Math.abs(a - b) < 60_000; // (the 24x test clock moves a few ms between readings)
+    expect(same(lively.tomorrow, natural.tomorrow)).toBe(true); // "tomorrow" and "in a few days" mean what they say
+    expect(same(lively.days, natural.days)).toBe(true);
+    expect(lively.few).toBeGreaterThanOrEqual(0.25 * HOUR); // never a check-in storm: 15 minutes at the least
+  });
+  it("direct messages from a person are answered faster than ordinary reactions", () => {
+    const db = fresh();
+    const c = getCharacter(db, idOf(db, "vik_d"))!;
+    setRng({ next: () => 0.5 });
+    const ordinary = reactionDelaySimMs(c, "free", 0.4);
+    const dm = reactionDelaySimMs(c, "free", 0.4 * 0.5);
+    expect(dm).toBeLessThan(ordinary);
+    expect(reactionDelaySimMs(c, "free", 1)).toBeGreaterThan(ordinary * 2); // and both are quicker than the natural delay
+  });
+  it("when the month's budget is running short the world slows its own check-ins (never replies), and recovers by itself", () => {
+    const db = fresh();
+    setHour(db, 10);
+    setRng({ next: () => 0.5 });
+    const c = getCharacter(db, idOf(db, "vik_d"))!;
+    setting(db, "budget.monthlyUsd", 30);
+    resetPaceCacheForTests();
+    const calm = planNextTurnSim(db, c, "a_few_hours") - simNow(db);
+    // $10 in the last hour: far above what the rest of the month can afford per day
+    db.prepare(`INSERT INTO api_usage (key_label, model, kind, status, cost_usd, created_real) VALUES ('key-1','m','agent_turn','ok',10,?)`).run(Date.now() - 3_600_000);
+    resetPaceCacheForTests();
+    const strained = planNextTurnSim(db, c, "a_few_hours") - simNow(db);
+    expect(strained).toBeGreaterThan(calm * 2);
+    expect(strained).toBeLessThanOrEqual(calm * 4.01); // never more than 4x
+    // replies to people are not slowed by it
+    db.prepare(`DELETE FROM jobs WHERE char_id = ?`).run(idOf(db, "vik_d"));
+    expect(activateCharacter(db, idOf(db, "vik_d"), { reason: "x replied to your post", priority: 55 })).toBe("scheduled");
+    expect(turnOf(db, "vik_d").run_at - Date.now()).toBeLessThan(30 * 60_000);
+    db.prepare(`DELETE FROM api_usage`).run();
+    resetPaceCacheForTests();
+    expect(Math.abs(planNextTurnSim(db, c, "a_few_hours") - simNow(db) - calm)).toBeLessThan(60_000); // back to normal as soon as the spend is back in line (the 24x test clock moves between readings)
   });
   it("a second turn can't be planned while one is open", () => {
     const db = fresh();
@@ -261,6 +311,7 @@ describe("pausing, resuming and downtime", () => {
     const db = fresh();
     setting(db, "world.offlineCapSimHours", 12);
     const t0 = Date.now();
+    db.prepare(`UPDATE sim_clock SET sim_ms = ?, real_ms = ?, speed = 24, running = 1`).run(simNow(db, t0), t0); // a compressed (24x) clock: the cap exists for this
     const now = t0 + 10 * 3_600_000;
     const sim0 = simNow(db, t0);
     const before = readClock(db);
@@ -276,6 +327,33 @@ describe("pausing, resuming and downtime", () => {
     const ev = db.prepare(`SELECT summary, is_public FROM events WHERE kind='offline_gap'`).get() as any;
     expect(ev.summary).toMatch(/offline for 600 minutes.*Nothing was simulated/);
     expect(ev.is_public).toBe(1);
+  });
+  it("after a long pause a short restart still releases the overdue turns gradually (not everyone in the same half minute)", () => {
+    const db = fresh();
+    const now = Date.now();
+    db.prepare(`UPDATE sim_clock SET sim_ms = ?, real_ms = ?, speed = 1, running = 1`).run(now, now);
+    db.prepare(`UPDATE jobs SET run_at = ? WHERE kind='agent_turn'`).run(now - 6 * 3_600_000); // the budget ran out six hours ago
+    const r = reconcileOnStart(db, now, now - 2 * 60_000); // ...and this deploy only took two minutes
+    expect(r.staggered).toBe(50);
+    const runs = (db.prepare(`SELECT run_at FROM jobs WHERE kind='agent_turn'`).all() as { run_at: number }[]).map((x) => x.run_at - now);
+    expect(Math.max(...runs)).toBeGreaterThan(8 * 60_000); // spread over ~10 minutes
+    expect(Math.max(...runs)).toBeLessThanOrEqual(10 * 60_000 + 5000);
+    expect(new Set(runs.map((x) => Math.floor(x / 30_000))).size).toBeGreaterThan(12); // genuinely spread, not clumped
+  });
+  it("a real-time world (speed 1) is never pulled off the real clock: any downtime just passes, with no cap", () => {
+    const db = fresh();
+    setting(db, "world.offlineCapSimHours", 12);
+    const t0 = Date.now();
+    db.prepare(`UPDATE sim_clock SET sim_ms = ?, real_ms = ?, speed = 1, running = 1`).run(t0, t0);
+    const now = t0 + 100 * 3_600_000; // down for four days
+    db.prepare(`UPDATE jobs SET run_at = ? WHERE kind='agent_turn'`).run(now - 60_000);
+    const r = reconcileOnStart(db, now, t0);
+    expect(r.naturalSimMs).toBe(100 * HOUR);
+    expect(r.appliedSimMs).toBe(100 * HOUR); // the 12h cap does not apply
+    expect(simNow(db, now)).toBe(now); // still exactly the real time
+    const ev = db.prepare(`SELECT summary FROM events WHERE kind='offline_gap'`).get() as { summary: string };
+    expect(ev.summary).toMatch(/offline for 6000 minutes\. Nothing was simulated meanwhile\.$/);
+    expect(ev.summary).not.toMatch(/skipped ahead/);
   });
   it("a short restart is not worth announcing; a paused world doesn't age; a never-run world has no gap", () => {
     const db = fresh();

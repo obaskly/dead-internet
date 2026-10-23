@@ -177,6 +177,38 @@ describe("LLM gateway", () => {
     expect(p.calls).toHaveLength(0);
   });
 
+  it("has no daily limit by default: only the monthly budget applies", () => {
+    const db = memDb();
+    const { gateway } = makeGateway(db, new ScriptedProvider(() => ok("x")), 2);
+    const s = getSettings(db);
+    expect(s["budget.dailyUsd"]).toBe(0); // 0 = none
+    expect(s["budget.dailyRequests"]).toBe(0);
+    expect(s["budget.monthlyUsd"]).toBeGreaterThan(0);
+    // a day's spend and request count that would have tripped the old $2 / 4000 limits
+    for (let i = 0; i < 5; i++) db.prepare(`INSERT INTO api_usage (key_label, model, kind, status, cost_usd, created_real) VALUES ('key-1','m','agent_turn','ok',?,?)`).run(1, Date.now());
+    db.prepare(`INSERT INTO api_usage (key_label, model, kind, status, cost_usd, created_real) SELECT 'key-1','m','k','ok',0,? FROM (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 4500) SELECT i FROM n)`).run(Date.now());
+    expect(gateway.availability()).toEqual({ ok: true }); // $5 and 4,505 requests today: still running
+  });
+
+  it("still stops at the monthly budget, whatever the daily setting is", () => {
+    const db = memDb();
+    const { gateway } = makeGateway(db, new ScriptedProvider(() => ok("x")), 2);
+    setting(db, "budget.monthlyUsd", 3);
+    db.prepare(`INSERT INTO api_usage (key_label, model, kind, status, cost_usd, created_real) VALUES ('key-1','m','agent_turn','ok',3.01,?)`).run(Date.now());
+    expect(gateway.availability()).toMatchObject({ ok: false, reason: "budget_monthly", message: expect.stringMatching(/Monthly budget reached.*Resumes on the 1st/) });
+  });
+
+  it("a daily limit can still be set deliberately (and cleared again with 0)", () => {
+    const db = memDb();
+    const { gateway } = makeGateway(db, new ScriptedProvider(() => ok("x")), 2);
+    db.prepare(`INSERT INTO api_usage (key_label, model, kind, status, cost_usd, created_real) VALUES ('key-1','m','agent_turn','ok',2.5,?)`).run(Date.now());
+    setting(db, "budget.dailyUsd", 2);
+    expect(gateway.availability()).toMatchObject({ ok: false, reason: "budget_daily" });
+    setting(db, "budget.dailyUsd", 0);
+    (gateway as unknown as { budgetCache: unknown }).budgetCache = null; // the gateway caches usage for a few seconds
+    expect(gateway.availability()).toEqual({ ok: true });
+  });
+
   it("pauses when the daily request limit or the monthly budget is reached", () => {
     const db = memDb();
     const { gateway } = makeGateway(db, new ScriptedProvider(() => ok("x")), 2);

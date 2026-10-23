@@ -149,8 +149,17 @@ export function getStatus(db: DB, opts: { admin?: boolean } = {}) {
     sim: simInfo(db),
     mode: noKeys ? "demo" : data.aiState && data.aiState !== "ok" ? "paused" : "live",
     realism,
-    ai: { state: (data.aiState as string) ?? (noKeys ? "no_keys" : "unknown"), message: (data.aiMessage as string) ?? "", model: s["llm.model"], effort: s["llm.effort"], thinking: s["llm.thinking"],
-      servedModels: (db.prepare(`SELECT model, COUNT(*) AS n FROM api_usage WHERE status = 'ok' AND created_real >= ? GROUP BY model ORDER BY n DESC LIMIT 5`).all(now - 6 * 3_600_000) as { model: string; n: number }[]) },
+    // Which model runs the residents is the operator's business: the public status (this feeds the Observatory page and /api/status) never names it.
+    ai: {
+      state: (data.aiState as string) ?? (noKeys ? "no_keys" : "unknown"),
+      message: (data.aiMessage as string) ?? "",
+      ...(opts.admin
+        ? {
+            model: s["llm.model"], effort: s["llm.effort"], thinking: s["llm.thinking"],
+            servedModels: db.prepare(`SELECT model, COUNT(*) AS n FROM api_usage WHERE status = 'ok' AND created_real >= ? GROUP BY model ORDER BY n DESC LIMIT 5`).all(now - 6 * 3_600_000) as { model: string; n: number }[],
+          }
+        : {}),
+    },
     population: {
       residents: n(db, `SELECT COUNT(*) AS n FROM characters WHERE kind='ai'`),
       visitors: n(db, `SELECT COUNT(*) AS n FROM characters WHERE kind='human'`),

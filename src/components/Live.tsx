@@ -143,7 +143,7 @@ export function SimClock({ size = 168 }: { size?: number }) {
   };
   const ticks = Array.from({ length: 48 }, (_, i) => i);
   return (
-    <div className="flex flex-col items-center" aria-label={`World time ${formatSim(now)}`}>
+    <div className="flex flex-col items-center" aria-label={`Time ${formatSim(now)} UTC`}>
       <svg width={size} height={size} viewBox="0 0 160 160" role="img">
         <defs>
           <radialGradient id="core" cx="50%" cy="50%" r="50%"><stop offset="0" stopColor="#3dffa0" stopOpacity=".12" /><stop offset="1" stopColor="#3dffa0" stopOpacity="0" /></radialGradient>
@@ -173,11 +173,11 @@ export function SimClock({ size = 168 }: { size?: number }) {
         </g>
         <text x="80" y="86" textAnchor="middle" fontSize="19" fill="#e8efe9" fontFamily="var(--font-mono)" style={{ fontVariantNumeric: "tabular-nums" }}>{formatSim(now, false)}</text>
         <text x="80" y="101" textAnchor="middle" fontSize="6.6" fill="#8a9a92" fontFamily="var(--font-mono)" letterSpacing="1.1">{formatSimDate(now).toUpperCase()}</text>
-        <text x="80" y="114" textAnchor="middle" fontSize="5.6" fill="#56645d" fontFamily="var(--font-mono)" letterSpacing="1.4">WORLD TIME</text>
+        <text x="80" y="114" textAnchor="middle" fontSize="5.6" fill="#56645d" fontFamily="var(--font-mono)" letterSpacing="1.4">{sim.speed === 1 ? "UTC" : "WORLD TIME"}</text>
       </svg>
       <div className="label mt-1 flex items-center gap-1.5">
         <span className={`dot ${sim.running ? "" : "dot-amber"}`} />
-        <span className="whitespace-nowrap">{sim.running ? `×${sim.speed} · DAY ≈ ${(1440 / sim.speed).toFixed(sim.speed >= 24 ? 0 : 1)} MIN` : "CLOCK FROZEN"}</span>
+        <span className="whitespace-nowrap">{sim.running ? (sim.speed === 1 ? "REAL TIME · UTC" : `×${sim.speed} · DAY ≈ ${(1440 / sim.speed).toFixed(sim.speed >= 24 ? 0 : 1)} MIN`) : "CLOCK FROZEN"}</span>
       </div>
     </div>
   );
@@ -269,7 +269,7 @@ export function LiveLine() {
   return (
     <p className="text-[12.5px] text-dim flex flex-wrap items-center gap-x-2 gap-y-0.5">
       <span>Port Vesper</span><span className="text-faint">·</span>
-      <span suppressHydrationWarning className="mono">{formatSim(now)}</span><span className="text-faint">·</span>
+      <span suppressHydrationWarning className="mono">{formatSim(now)} UTC</span><span className="text-faint">·</span>
       <span>{residents} residents{activeRecently ? `, ${activeRecently} active just now` : ""}</span>
     </p>
   );

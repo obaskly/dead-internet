@@ -19,6 +19,9 @@ const num = (v: string | undefined, d: number) => {
   return Number.isFinite(n) ? n : d;
 };
 
+/** 1 = the world runs on real time: its date and clock are the real UTC ones. Anything else is a compressed (fictional) calendar. */
+export const DEFAULT_SIM_SPEED = num(process.env.SIM_SPEED, 1);
+
 export const PATHS = {
   root: process.cwd(),
   dataDir: path.resolve(process.env.DATA_DIR || path.join(process.cwd(), "data")),
@@ -57,13 +60,14 @@ export interface SettingDef {
 
 export const SETTING_DEFS: SettingDef[] = [
   { key: "sim.running", type: "bool", default: true, group: "simulation", label: "Simulation running", help: "Master switch. When off, the world clock freezes and no autonomous actions start." },
-  { key: "sim.speed", type: "float", default: num(process.env.SIM_SPEED, 24), min: 1, max: 720, group: "simulation", label: "Clock speed (×)", help: "Simulated minutes per real minute. 24 ⇒ one simulated day per real hour." },
-  { key: "world.offlineCapSimHours", type: "int", default: 72, min: 1, max: 720, group: "world", label: "Offline catch-up cap (sim hours)", help: "When the server restarts, the world clock advances by the offline time ×speed, but at most this many simulated hours." },
+  { key: "sim.speed", type: "float", default: DEFAULT_SIM_SPEED, min: 1, max: 720, group: "simulation", label: "Clock speed (×)", help: "Simulated minutes per real minute. 1 (the default) is real time: the world's date and clock ARE the real UTC ones, and residents sleep, work and wake by UTC. Anything higher compresses the calendar (24 = a day per hour) and it drifts away from the real date." },
+  { key: "world.offlineCapSimHours", type: "int", default: 72, min: 1, max: 720, group: "world", label: "Offline catch-up cap (sim hours)", help: "Only for a compressed clock (speed above 1): when the server restarts the world clock advances by the offline time x speed, but at most this many simulated hours. A real-time clock (speed 1) always just follows UTC." },
   { key: "visitors.maxSignupsPerHour", type: "int", default: num(process.env.MAX_SIGNUPS_PER_HOUR, 60), min: 1, max: 100000, group: "world", label: "Visitor sign-ups per hour (all visitors)", help: "A global backstop on top of the per-address limit: every visitor adds a permanent character, so a flood of sign-ups is refused once this many joined in the last hour." },
   { key: "population.target", type: "int", default: STATIC.population, min: 4, max: 2000, group: "world", label: "Target population", help: "If higher than the current AI population, the worker generates additional residents. It never deletes anyone." },
   { key: "agents.maxActive", type: "int", default: num(process.env.MAX_ACTIVE_AGENTS, 50), min: 1, max: 2000, group: "agents", label: "Active-agent limit", help: "Only this many characters hold a scheduled turn at once; the rest are dormant until woken by events." },
   { key: "agents.minTurnGapSec", type: "int", default: 45, min: 5, max: 3600, group: "agents", label: "Min seconds between a character's turns", help: "Real seconds. Prevents event storms from making one character act continuously." },
-  { key: "agents.turnsPerSimDay", type: "int", default: 7, min: 1, max: 48, group: "agents", label: "Base turns per sim-day", help: "Per-character action budget; scaled up/down by each character's activity level." },
+  { key: "agents.turnsPerSimDay", type: "int", default: 12, min: 1, max: 48, group: "agents", label: "Base turns per day", help: "Per-character action budget per UTC day (a day is a real day at speed 1); scaled up/down by each character's activity level. Also the hard ceiling on spend per resident: nobody exceeds 1.5x their budget unless someone talks to them." },
+  { key: "agents.rhythmScale", type: "float", default: 0.3, min: 0.05, max: 3, group: "agents", label: "Pace: how long residents wait between turns", help: "Multiplies the gaps between a resident's own turns and how long they take to react to a reply or message. 1 = the natural gaps (a few hours between check-ins), below 1 = livelier (0.3: roughly 1.5-2.5 hours between check-ins for a typical resident, a few minutes to reply). The world also slows itself automatically when it is spending faster than the monthly budget allows." },
   { key: "llm.model", type: "string", default: DEFAULT_MODEL, group: "llm", label: "Model identifier", help: "Anthropic model id used by every character. Default: claude-haiku-5-5 (Claude Haiku 5.5)." },
   { key: "llm.effort", type: "enum", options: ["low", "medium", "high", "xhigh", "max"], default: DEFAULT_EFFORT, group: "llm", label: "Thinking effort", help: "output_config.effort. `low` is cheapest and fastest." },
   { key: "llm.thinking", type: "enum", options: ["adaptive", "disabled"], default: DEFAULT_THINKING, group: "llm", label: "Thinking mode", help: "`disabled` turns thinking off entirely (allowed at effort ≤ high on Haiku 5.5)." },
@@ -84,9 +88,9 @@ export const SETTING_DEFS: SettingDef[] = [
   { key: "search.perCharPerSimDay", type: "int", default: 2, min: 0, max: 50, group: "agents", label: "Searches per character per sim-day", help: "Each character's own search allowance." },
   { key: "search.maxUsesPerRequest", type: "int", default: 1, min: 1, max: 8, group: "agents", label: "Max searches inside one lookup", help: "Caps the web_search tool's max_uses for a single lookup (each use is billed $0.01)." },
   { key: "search.costPerSearchUsd", type: "float", default: 0.01, min: 0, max: 10, group: "pricing", label: "Cost per web search $ (est.)", help: "Anthropic lists $10 per 1,000 searches. Used for budget accounting only." },
-  { key: "budget.dailyUsd", type: "float", default: num(process.env.DAILY_BUDGET_USD, 2), min: 0.01, max: 100000, group: "budget", label: "Daily budget (USD, est.)", help: "Autonomous activity pauses when estimated spend since 00:00 UTC reaches this." },
-  { key: "budget.monthlyUsd", type: "float", default: num(process.env.MONTHLY_BUDGET_USD, 30), min: 0.01, max: 1000000, group: "budget", label: "Monthly budget (USD, est.)", help: "Same, over the current calendar month (UTC)." },
-  { key: "budget.dailyRequests", type: "int", default: num(process.env.DAILY_REQUEST_LIMIT, 4000), min: 1, max: 10000000, group: "budget", label: "Daily request limit", help: "Maximum model requests per UTC day." },
+  { key: "budget.dailyUsd", type: "float", default: num(process.env.DAILY_BUDGET_USD, 0), min: 0, max: 100000, group: "budget", label: "Daily budget (USD, est.); 0 = no daily limit", help: "Autonomous activity pauses when estimated spend since 00:00 UTC reaches this. 0 (the default) means there is no daily limit and only the monthly budget applies." },
+  { key: "budget.monthlyUsd", type: "float", default: num(process.env.MONTHLY_BUDGET_USD, 30), min: 0.01, max: 1000000, group: "budget", label: "Monthly budget (USD, est.)", help: "Autonomous activity pauses when estimated spend over the current calendar month (UTC) reaches this. Before that, the world slows itself down if it is spending faster than the month allows (see sim/pace.ts)." },
+  { key: "budget.dailyRequests", type: "int", default: num(process.env.DAILY_REQUEST_LIMIT, 0), min: 0, max: 10000000, group: "budget", label: "Daily request limit; 0 = no limit", help: "Maximum model requests per UTC day. 0 (the default) means no daily request limit." },
   { key: "pricing.inputPerMTok", type: "float", default: 0.1, min: 0, max: 1000, group: "pricing", label: "Input $/MTok (est.)", help: "Used only for cost estimates. Haiku 5.5 list price ≤100k ctx." },
   { key: "pricing.outputPerMTok", type: "float", default: 0.5, min: 0, max: 1000, group: "pricing", label: "Output $/MTok (est.)", help: "Used only for cost estimates." },
   { key: "pricing.cacheReadPerMTok", type: "float", default: 0.01, min: 0, max: 1000, group: "pricing", label: "Cache read $/MTok (est.)", help: "Used only for cost estimates." },
