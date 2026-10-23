@@ -13,15 +13,16 @@ describe("who a request comes from (origin secret not configured)", () => {
     expect(clientKey(req({ "cf-connecting-ip": "203.0.113.9", "x-forwarded-for": "198.51.100.1, 10.0.0.1" }))).toBe("203.0.113.9");
     expect(clientKey(req({ "cf-connecting-ip": "2001:db8::1" }))).toBe("2001:db8::1");
   });
-  it("otherwise the address the platform proxy appended (the LAST X-Forwarded-For entry), then X-Real-IP, then 'local'", () => {
+  it("otherwise the first X-Forwarded-For entry (Railway overwrites it; its last entry rotates through internal hops), then X-Real-IP, then 'local'", () => {
     expect(clientKey(req({ "x-forwarded-for": "198.51.100.1" }))).toBe("198.51.100.1");
-    expect(clientKey(req({ "x-forwarded-for": "6.6.6.6, 198.51.100.1" }))).toBe("198.51.100.1"); // earlier entries are client-supplied
+    expect(clientKey(req({ "x-forwarded-for": "198.51.100.1, 10.0.0.1" }))).toBe("198.51.100.1");
+    expect(clientKey(req({ "x-forwarded-for": "198.51.100.1, 10.0.0.1" }))).toBe(clientKey(req({ "x-forwarded-for": "198.51.100.1, 10.0.7.9" }))); // a rotating last hop doesn't split one visitor
     expect(clientKey(req({ "x-real-ip": "192.0.2.5" }))).toBe("192.0.2.5");
     expect(clientKey(req({}))).toBe("local");
   });
   it("ignores header values that aren't addresses (no junk becomes a rate-limit key)", () => {
     expect(clientKey(req({ "cf-connecting-ip": "<script>", "x-forwarded-for": "198.51.100.2" }))).toBe("198.51.100.2");
-    expect(clientKey(req({ "x-forwarded-for": "1.2.3.4, not an ip at all" }))).toBe("local");
+    expect(clientKey(req({ "x-forwarded-for": "not an ip at all, 1.2.3.4" }))).toBe("local");
     expect(clientKey(req({ "cf-connecting-ip": "", "x-forwarded-for": "" }))).toBe("local");
     expect(clientKey(req({ "cf-connecting-ip": "x".repeat(200) }))).toBe("local");
   });
@@ -46,7 +47,7 @@ describe("who a request comes from (origin secret configured)", () => {
   });
   it("a forged CF-Connecting-IP sent straight to the origin is ignored, so it can't dodge the per-address limits", () => {
     process.env.CF_ORIGIN_SECRET = SECRET;
-    const forged = (ip: string) => req({ "cf-connecting-ip": ip, "x-forwarded-for": "198.51.100.77" });
+    const forged = (ip: string) => req({ "cf-connecting-ip": ip, "x-forwarded-for": "198.51.100.77, 10.8.0.3" });
     expect(clientSource(forged("1.1.1.1"))).toBe("direct");
     // every forged value collapses onto the address the platform proxy really saw
     expect(clientKey(forged("1.1.1.1"))).toBe("198.51.100.77");

@@ -42,8 +42,10 @@ let warnedUnverified = false;
 /**
  * Who is this? Cloudflare puts the real visitor address in `CF-Connecting-IP`, but that header is only worth anything when
  * the request provably came through Cloudflare (see `clientSource`); anyone can send it to the origin directly. Otherwise
- * we use the address the platform proxy itself saw: the LAST X-Forwarded-For entry (the one the proxy appended; earlier
- * entries are client-supplied), then X-Real-IP.
+ * we use the FIRST X-Forwarded-For entry, then X-Real-IP. That is right on Railway, measured on the live site: Railway's edge
+ * discards whatever the client sent, so the first entry is the address it saw (forged values don't change the key), while the
+ * LAST entry rotates through Railway's internal hops (using it split one visitor across several rate-limit buckets).
+ * If this ever moves off Railway, check that the new proxy also overwrites a client-supplied X-Forwarded-For.
  */
 export function clientKey(req: Request): string {
   const source = clientSource(req);
@@ -56,7 +58,7 @@ export function clientKey(req: Request): string {
     return cf;
   }
   const hops = req.headers.get("x-forwarded-for")?.split(",").map((h) => h.trim()).filter(Boolean) ?? [];
-  const xf = hops[hops.length - 1];
+  const xf = hops[0];
   if (xf && looksLikeIp(xf)) return xf;
   const real = req.headers.get("x-real-ip")?.trim();
   return real && looksLikeIp(real) ? real : "local";
