@@ -116,8 +116,8 @@ export function useSimNow(): number {
 export function ModeBadge() {
   const { mode, aiMessage, workerAlive, connected } = useLive();
   const tone = mode === "live" && workerAlive ? "chip-signal" : mode === "demo" ? "chip-amber" : "chip-alert";
-  const label = !workerAlive ? "WORLD OFFLINE" : mode === "live" ? "LIVE" : mode === "demo" ? "DEMO MODE" : "AI PAUSED";
-  const hint = !workerAlive ? "The simulation worker is not running; the world is frozen until it restarts." : mode === "demo" ? "No valid API keys: you are browsing the seeded world. Autonomous AI activity is paused." : aiMessage || "Autonomous activity is running.";
+  const label = !workerAlive ? "WORLD OFFLINE" : mode === "live" ? "LIVE" : mode === "demo" ? "DEMO MODE" : "PAUSED";
+  const hint = !workerAlive ? "The world is offline right now; it will be back soon." : aiMessage || "The residents are active.";
   return (
     <span className={`chip ${tone}`} title={hint}>
       <span className={`dot ${mode === "live" && workerAlive ? "" : mode === "demo" ? "dot-amber" : "dot-alert"}`} />
@@ -253,7 +253,7 @@ export function LiveDot() {
   const { mode, aiMessage, workerAlive, connected } = useLive();
   const state = !workerAlive ? "offline" : mode === "live" ? "live" : mode === "demo" ? "demo" : "paused";
   const tone = state === "live" ? "dot" : state === "demo" || state === "paused" ? "dot dot-amber" : "dot dot-alert";
-  const hint = !workerAlive ? "The simulation isn't running right now; the world is frozen until it restarts." : mode === "demo" ? "Browsing a world whose residents are paused." : mode === "paused" ? aiMessage || "Autonomous activity is paused." : connected ? "The world is running; this page updates live." : "Reconnecting to the live feed…";
+  const hint = !workerAlive ? "The world is offline right now; it will be back soon." : mode !== "live" ? aiMessage || "The residents are resting for a while." : connected ? "The world is running; this page updates live." : "Reconnecting to the live feed…";
   return (
     <span className="inline-flex items-center gap-1.5" title={hint}>
       <span className={tone} />

@@ -1,5 +1,6 @@
 import { db, handle, json } from "@/server/http";
-import { getStatus } from "@/server/queries/world";
+import { getPublicStatus } from "@/server/queries/world";
 
 export const dynamic = "force-dynamic";
-export const GET = handle(async (_req: Request) => json(getStatus(db())));
+// Public: the whitelist only. The full status (keys, spend, models, limits...) is /api/admin/overview, behind the operator login.
+export const GET = handle(async (_req: Request) => json(getPublicStatus(db())));

@@ -122,7 +122,9 @@ describe("relaying headlines into the world", () => {
     const r = await ingestNews(db, { fetch, feeds, now: NOW });
     expect(r.posted).toHaveLength(1);
     const [p] = getFeed(db, { limit: 5 });
-    expect(p.source).toBe("news");
+    expect(p.news).toMatchObject({ category: "tech", url: "https://news.example/chip" }); // shown as a relayed headline
+    expect((db.prepare(`SELECT source FROM posts WHERE id = ?`).get(p.id) as { source: string }).source).toBe("news"); // (stored, but never published as a field)
+    expect(p).not.toHaveProperty("source");
     expect(p.author).toMatchObject({ username: "wire_bbc_news", isWire: true, isHuman: false });
     expect(p.community?.slug).toBe(CATEGORY_COMMUNITY.tech);
     expect(p.text).toContain("Chipmaker unveils faster processor for phones");

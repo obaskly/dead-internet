@@ -291,8 +291,11 @@ describe("posting, reacting, following", () => {
     const p = await call(posts.POST, "/api/posts", { cookie, body: { text: "Hello from the tower, first post here", community: "vesperlocal" } });
     expect(p.status, p.text).toBe(201);
     expect(p.data.post.author.username).toBe("erin_posts");
-    expect(p.data.post.source).toBe("user");
-    expect((await call(person.GET, "/api/people/erin_posts", { params: { username: "erin_posts" } })).data.profile.fictional).toBe(false); // visitors are labelled as real people
+    expect(p.data.post.author.isHuman).toBe(true); // a visitor's own post: marked as a visitor
+    expect(p.data.post).not.toHaveProperty("source"); // how a post came to exist (resident, seed, visitor, wire) is not published
+    const prof = (await call(person.GET, "/api/people/erin_posts", { params: { username: "erin_posts" } })).data.profile;
+    expect(prof.isHuman).toBe(true); // visitors are labelled as real people
+    expect(prof).not.toHaveProperty("fictional");
     const id = p.data.post.id;
     const reply = await call(posts.POST, "/api/posts", { cookie, body: { text: "and a follow-up", parentId: id } });
     expect(reply.status).toBe(201);

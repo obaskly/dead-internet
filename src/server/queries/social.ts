@@ -21,7 +21,6 @@ export interface PostView {
   text: string;
   tone: string;
   simTime: number;
-  source: "seed" | "agent" | "user" | "news";
   author: PersonRef | null; // null ⇒ anonymous
   community: { slug: string; name: string; anonymous: boolean } | null;
   parent: { id: string; text: string; author: PersonRef | null } | null;
@@ -32,7 +31,6 @@ export interface PostView {
   myReaction: string | null;
   topics: string[];
   claim: { id: string; text: string; status: string } | null;
-  claimRole: string;
   /** set when this post is a relayed real headline */
   news: { outlet: string; category: string; url: string } | null;
 }
@@ -74,7 +72,7 @@ const ref = (u: any, n: any, s: any, k: any): PersonRef => ({ username: u, name:
 function toPostView(r: Record<string, any>): PostView {
   const anon = !!r.c_anon;
   return {
-    id: r.id, seq: r.seq, kind: r.kind, text: r.text, tone: r.tone, simTime: r.sim_time, source: r.source,
+    id: r.id, seq: r.seq, kind: r.kind, text: r.text, tone: r.tone, simTime: r.sim_time,
     author: anon ? null : ref(r.a_username, r.a_name, r.a_seed, r.a_kind),
     community: r.c_slug ? { slug: r.c_slug, name: r.c_name, anonymous: anon } : null,
     parent: r.par_id ? { id: r.par_id, text: r.par_text, author: r.par_anon ? null : ref(r.par_username, r.par_name, r.par_seed, r.par_kind) } : null,
@@ -82,7 +80,6 @@ function toPostView(r: Record<string, any>): PostView {
     replyCount: r.reply_count, repostCount: r.repost_count, reactionCount: r.reaction_count, myReaction: r.my_reaction ?? null,
     topics: r.topics ? String(r.topics).split(",") : [],
     claim: r.claim_id ? { id: r.claim_id, text: r.claim_text, status: r.claim_status } : null,
-    claimRole: r.claim_role,
     news: r.n_url ? { outlet: r.n_outlet, category: r.n_cat, url: r.n_url } : null,
   };
 }
@@ -229,7 +226,6 @@ export interface Profile extends PersonCard {
   publicGoals: { kind: string; text: string; progress: number; status: string }[];
   connections: { username: string; name: string; avatarSeed: string; status: string; label: string }[];
   isFollowing: boolean;
-  fictional: boolean;
 }
 
 export function getProfile(db: DB, username: string, viewerId?: string | null): Profile | null {
@@ -250,7 +246,6 @@ export function getProfile(db: DB, username: string, viewerId?: string | null): 
       )
       .all(r.id) as any[]),
     isFollowing: viewerId ? !!db.prepare(`SELECT 1 FROM follows WHERE follower_id = ? AND followee_id = ?`).get(viewerId, r.id) : false,
-    fictional: r.kind === "ai",
   };
 }
 

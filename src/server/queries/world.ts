@@ -227,6 +227,73 @@ export function getStatus(db: DB, opts: { admin?: boolean } = {}) {
   };
 }
 
+/** What visitors are told when the residents are not running. Never the reason: that can name budgets, keys or limits. */
+export function publicAiMessage(mode: "live" | "demo" | "paused"): string {
+  return mode === "paused" ? "The residents are resting for a while. They'll be back soon." : mode === "demo" ? "The residents are paused. You're browsing a saved snapshot of the town." : "";
+}
+
+/**
+ * Everything a stranger may see about how the world is doing: /api/status and the Observatory page. It is a WHITELIST, written out
+ * field by field on purpose, so something added to the operator's status can never become public by accident. Deliberately NOT
+ * here (they say how the system is built or run, which is the operator's business): the model and its settings, API keys and
+ * their health, requests, tokens, costs, budgets and limits, rate limits and concurrency, queue and job internals, web lookups,
+ * backups and storage, the realism meters (they describe how the writing is steered), and error texts.
+ */
+export function getPublicStatus(db: DB) {
+  const now = Date.now();
+  const sNow = simNow(db, now);
+  const ws = db.prepare(`SELECT instance_id, heartbeat_real FROM worker_status WHERE id = 1`).get() as { instance_id: string | null; heartbeat_real: number | null } | undefined;
+  const hbAge = ws?.heartbeat_real ? now - ws.heartbeat_real : null;
+  const live = getLiveSnapshot(db);
+  const news = db.prepare(`SELECT data FROM worker_status WHERE id = 1`).get() as { data: string } | undefined;
+  const newsData = safeJson<Record<string, any>>(news?.data, {}).news as { lastRunAt?: number } | undefined;
+  const s = getSettings(db, 0);
+
+  const bins: number[] = Array(30).fill(0);
+  for (const r of db.prepare(`SELECT created_real FROM agent_actions WHERE created_real >= ? AND status = 'executed' AND action <> 'do_nothing'`).all(now - 60 * 60_000) as { created_real: number }[]) {
+    const i = 29 - Math.floor((now - r.created_real) / 120_000);
+    if (i >= 0 && i < 30) bins[i]++;
+  }
+
+  return {
+    now,
+    sim: live.sim,
+    mode: live.mode,
+    ai: { state: live.mode === "live" ? ("ok" as const) : ("paused" as const), message: live.aiMessage },
+    population: {
+      residents: n(db, `SELECT COUNT(*) AS n FROM characters WHERE kind='ai'`),
+      visitors: n(db, `SELECT COUNT(*) AS n FROM characters WHERE kind='human'`),
+      activeRecently: live.activeRecently,
+      onBreak: n(db, `SELECT COUNT(*) AS n FROM character_state WHERE hiatus_until_sim IS NOT NULL AND hiatus_until_sim > ?`, sNow),
+    },
+    content: {
+      posts: live.posts,
+      generatedPosts: n(db, `SELECT COUNT(*) AS n FROM posts WHERE source='agent'`),
+      communities: n(db, `SELECT COUNT(*) AS n FROM communities`),
+      events: live.events,
+      storylines: n(db, `SELECT COUNT(*) AS n FROM storylines WHERE status <> 'resolved'`),
+      privateMessages: n(db, `SELECT COUNT(*) AS n FROM messages`),
+    },
+    memory: {
+      memories: n(db, `SELECT COUNT(*) AS n FROM memories`),
+      interactions: n(db, `SELECT COUNT(*) AS n FROM interactions`),
+      peopleFacts: n(db, `SELECT COUNT(*) AS n FROM person_facts`),
+      relationshipChanges: n(db, `SELECT COUNT(*) AS n FROM relationship_history`),
+      moodReadings: n(db, `SELECT COUNT(*) AS n FROM state_history`),
+      postsSeen: n(db, `SELECT COUNT(*) AS n FROM post_views`),
+    },
+    engine: { running: live.workerAlive, heartbeatAgeMs: hbAge },
+    activity: bins,
+    news: {
+      enabled: s["news.enabled"] && s["news.perDay"] > 0,
+      today: n(db, `SELECT COUNT(*) AS n FROM news_items WHERE post_id IS NOT NULL AND fetched_real >= ?`, now - 24 * 3_600_000),
+      total: n(db, `SELECT COUNT(*) AS n FROM news_items WHERE post_id IS NOT NULL`),
+      lastRunAt: newsData?.lastRunAt ?? null,
+    },
+  };
+}
+export type PublicStatus = ReturnType<typeof getPublicStatus>;
+
 /** Cheap subset of getStatus used on every page render and SSE tick. */
 export function getLiveSnapshot(db: DB) {
   const now = Date.now();
@@ -236,10 +303,11 @@ export function getLiveSnapshot(db: DB) {
   const alive = !!ws?.instance_id && !!ws.heartbeat_real && now - ws.heartbeat_real < 15_000;
   const keys = n(db, `SELECT COUNT(*) AS n FROM api_key_status`);
   const aiState = (data.aiState as string) ?? (keys === 0 ? "no_keys" : "unknown");
+  const mode = (keys === 0 || aiState === "no_keys" ? "demo" : aiState !== "ok" && aiState !== "unknown" ? "paused" : "live") as "live" | "demo" | "paused";
   return {
     sim: simInfo(db),
-    mode: (keys === 0 || aiState === "no_keys" ? "demo" : aiState !== "ok" && aiState !== "unknown" ? "paused" : "live") as "live" | "demo" | "paused",
-    aiMessage: (data.aiMessage as string) ?? "",
+    mode,
+    aiMessage: publicAiMessage(mode), // the real reason (budget, keys...) is the operator's business
     workerAlive: alive,
     residents: n(db, `SELECT COUNT(*) AS n FROM characters WHERE kind='ai'`),
     activeRecently: n(db, `SELECT COUNT(DISTINCT char_id) AS n FROM agent_actions WHERE created_real >= ? AND status IN ('executed','rejected')`, now - 15 * 60_000),

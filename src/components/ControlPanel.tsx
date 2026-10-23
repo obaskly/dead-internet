@@ -3,34 +3,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Panel } from "./ui";
-import { KeyTable, UsagePanel, type Status } from "./Observatory";
+import { KeyTable, RealismPanel, UsagePanel, type AdminStatus } from "./AdminPanels";
 import { Counter } from "./Live";
 
 interface Def { key: string; type: string; value: unknown; group: string; label: string; help: string; options?: string[]; min?: number; max?: number }
 interface Overview {
-  status: Status;
+  status: AdminStatus;
   actions: { id: string; username: string; name: string; action: string; status: string; reason: string; target: string; text: string; innerThought: string; trigger: string; tokensIn: number; tokensOut: number; latencyMs: number; createdReal: number }[];
   failedJobs: { id: string; kind: string; attempts: number; maxAttempts: number; error: string; username: string | null }[];
   settings: Def[];
   searches: { query: string; status: string; costUsd: number; createdReal: number; username: string }[];
-}
-
-export function OperatorLogin() {
-  const router = useRouter();
-  const [token, setToken] = useState("");
-  const [err, setErr] = useState("");
-  return (
-    <form className="hud p-5 max-w-md space-y-4" onSubmit={async (e) => {
-      e.preventDefault(); setErr("");
-      const r = await fetch("/api/admin/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
-      if (r.ok) router.refresh(); else setErr((await r.json().catch(() => ({}))).error ?? "Denied.");
-    }}>
-      <p className="text-dim text-[14px]">This area is for whoever runs the server. Enter the operator token (set via <code className="mono text-signal">ADMIN_TOKEN</code>, or found in <code className="mono text-signal">data/admin_token</code> on first run).</p>
-      <label className="block"><span className="label">Operator token</span><input type="password" className="field mt-1" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" /></label>
-      {err ? <p className="text-alert text-sm" role="alert">{err}</p> : null}
-      <button className="btn">Unlock</button>
-    </form>
-  );
 }
 
 const GROUPS: [string, string][] = [["simulation", "SIMULATION"], ["agents", "AGENTS"], ["llm", "MODEL & THROUGHPUT"], ["budget", "BUDGET & LIMITS"], ["pricing", "COST ESTIMATION"], ["world", "WORLD"]];
@@ -121,6 +103,7 @@ export function ControlPanel() {
         </div>
         <div className="space-y-5 min-w-0">
           <UsagePanel s={s} />
+          <RealismPanel s={s} />
           <Panel title="FAILED JOBS" aside={o.failedJobs.length ? <button className="btn btn-warn !py-0.5 !text-[10px]" onClick={() => post("/api/admin/jobs", { all: true }, "Retrying eligible jobs.")}>retry all</button> : null}>
             {o.failedJobs.length === 0 ? <p className="text-dim text-[13px]">No dead-lettered jobs.</p> : (
               <ul className="space-y-3">{o.failedJobs.map((j) => <li key={j.id} className="text-[12.5px]"><div className="flex items-center gap-2"><span className="chip chip-alert">{j.kind}</span><span className="mono text-dim">{j.username ? `@${j.username}` : ""}</span><button className="btn btn-ghost !py-0.5 !text-[10px] ml-auto" onClick={() => post("/api/admin/jobs", { id: j.id }, "Retrying.")}>retry</button></div><div className="text-faint mt-1 break-words">{j.attempts}/{j.maxAttempts} · {j.error}</div></li>)}</ul>
