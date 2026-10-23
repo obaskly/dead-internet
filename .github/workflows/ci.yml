@@ -23,7 +23,7 @@ jobs:
       - run: npm ci
       - name: Typecheck
         run: npm run typecheck
-      - name: Tests (provider mocked: no paid API calls)
+      - name: "Tests (provider mocked, no paid API calls)"
         run: npm test
       - name: Production build
         run: npm run build
