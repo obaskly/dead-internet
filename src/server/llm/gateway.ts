@@ -2,6 +2,7 @@ import type { DB } from "../db";
 import type { Settings } from "../settings";
 import { getSettings } from "../settings";
 import { KeyManager } from "./keys";
+import { PERSON_PRIORITY, budgetCaps } from "./budget";
 import { LlmCallInput, LlmCallOutput, LlmError, LlmProvider, LlmUsage, ZERO_USAGE } from "./provider";
 import { logger } from "../util/log";
 import { rng } from "../util/rng";
@@ -138,15 +139,23 @@ export class LlmGateway {
     return this.starts.length;
   }
 
-  /** Synchronous availability check used by the scheduler to pause autonomous activity gracefully. */
-  availability(): { ok: true } | { ok: false; reason: AiUnavailableReason; message: string } {
+  /**
+   * Synchronous availability check used by the scheduler to pause autonomous activity gracefully. `priority` says what the work is: the
+   * residents' own activity (the default) stops at the monthly budget minus the reserve, work a person is waiting on (PERSON_PRIORITY and
+   * up) only at the whole budget.
+   */
+  availability(priority = 0): { ok: true } | { ok: false; reason: AiUnavailableReason; message: string } {
     if (this.o.keys.size === 0) return { ok: false, reason: "no_keys", message: "No API keys configured — AI activity is paused (demo mode)." };
     if (this.o.keys.allUnavailable()) return { ok: false, reason: "all_keys_invalid", message: "All API keys failed authentication — AI activity is paused." };
     const b = this.budget();
     const s = this.getS();
     // 0 means "no daily limit": the monthly budget is then the only one
     if (s["budget.dailyUsd"] > 0 && b.day.costUsd >= s["budget.dailyUsd"]) return { ok: false, reason: "budget_daily", message: `Daily budget reached (~$${b.day.costUsd.toFixed(2)} est.). Resumes at 00:00 UTC.` };
-    if (b.month.costUsd >= s["budget.monthlyUsd"]) return { ok: false, reason: "budget_monthly", message: `Monthly budget reached (~$${b.month.costUsd.toFixed(2)} est.). Resumes on the 1st (UTC).` };
+    const caps = budgetCaps(s);
+    if (b.month.costUsd >= caps.monthly) return { ok: false, reason: "budget_monthly", message: `Monthly budget reached (~$${b.month.costUsd.toFixed(2)} est.). Resumes on the 1st (UTC).` };
+    if (priority < PERSON_PRIORITY && b.month.costUsd >= caps.autonomous) {
+      return { ok: false, reason: "budget_monthly", message: `The residents' own activity is paused (~$${b.month.costUsd.toFixed(2)} est. spent of the month's budget; the rest is kept for answering people). Resumes on the 1st (UTC).` };
+    }
     if (s["budget.dailyRequests"] > 0 && b.day.requests >= s["budget.dailyRequests"]) return { ok: false, reason: "request_limit", message: "Daily request limit reached. Resumes at 00:00 UTC." };
     return { ok: true };
   }
@@ -165,7 +174,7 @@ export class LlmGateway {
 
   /** Enqueue a model call. Rejects with AiUnavailableError if keys/budget make it impossible right now. */
   request(req: GatewayRequest): Promise<GatewayResult> {
-    const avail = this.availability();
+    const avail = this.availability(req.priority ?? 20);
     if (!avail.ok) return Promise.reject(new AiUnavailableError(avail.reason, avail.message));
     return new Promise<GatewayResult>((resolve, reject) => {
       this.queue.push({
@@ -197,13 +206,26 @@ export class LlmGateway {
     for (const p of q) p.reject(err);
   }
 
+  /** Refuse just the queued work that `pick` selects. */
+  private failWhere(pick: (p: Pending) => boolean, err: Error) {
+    const out = this.queue.filter(pick);
+    this.queue = this.queue.filter((p) => !pick(p));
+    for (const p of out) p.reject(err);
+  }
+
   private pump(): void {
     const s = this.getS();
     while (this.queue.length) {
       const avail = this.availability();
       if (!avail.ok) {
-        this.failAll(new AiUnavailableError(avail.reason, avail.message));
-        return;
+        const person = this.availability(PERSON_PRIORITY);
+        if (!person.ok) {
+          this.failAll(new AiUnavailableError(person.reason, person.message));
+          return;
+        }
+        // only the residents' own share of the month's budget is gone: what a person is waiting on still runs
+        this.failWhere((p) => p.priority < PERSON_PRIORITY, new AiUnavailableError(avail.reason, avail.message));
+        if (!this.queue.length) return;
       }
       if (this.inflight >= s["llm.maxConcurrency"]) return;
 

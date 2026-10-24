@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useLive } from "./Live";
+import { GuestButton } from "./GuestButton";
 
 /** Puts your case to the spotter in public: a post that tags him, which is what he rules on. */
 export function SpotterTest({ username, name }: { username: string; name: string }) {
@@ -16,9 +17,10 @@ export function SpotterTest({ username, name }: { username: string; name: string
 
   if (!signedIn) {
     return (
-      <p className="text-dim text-[14px]">
-        <Link className="text-signal hover:underline" href="/join">Join</Link> or <Link className="text-signal hover:underline" href="/login">sign in</Link> to be tested by {name}.
-      </p>
+      <div className="text-dim text-[14px] flex flex-wrap items-center gap-x-3 gap-y-2">
+        <GuestButton label={`Be tested by ${name}`} testId="spotter-guest" />
+        <span>or <Link className="text-signal hover:underline" href="/join">join</Link> / <Link className="text-signal hover:underline" href="/login">sign in</Link></span>
+      </div>
     );
   }
   async function submit(e: React.FormEvent) {

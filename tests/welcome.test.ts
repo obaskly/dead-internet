@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { WELCOME_COOKIE_MAX_AGE, WELCOME_KEY, cookieHas, hasSeenWelcome, markWelcomeSeen, shouldShowWelcome, type WelcomeEnv } from "@/lib/welcome";
+import { WELCOME_COOKIE_MAX_AGE, WELCOME_KEY, cookieHas, greeting, hasSeenWelcome, markWelcomeSeen, shouldShowBanner, shouldShowWelcome, type WelcomeEnv } from "@/lib/welcome";
 
 /** A fake browser: its own localStorage and cookie jar, either of which can be made hostile. */
 function browser(o: { local?: "ok" | "blocked" | "full"; cookies?: "ok" | "blocked"; secure?: boolean; cookie?: string; stored?: string } = {}) {
@@ -112,18 +112,53 @@ describe("the cookie", () => {
   });
 });
 
+const bar = (seen: boolean, signedIn = false, pathname = "/p/pst_1") => shouldShowBanner({ seen, signedIn, pathname });
+const QUIET = ["/join", "/join/", "/login", "/login?next=/messages", "/claim", "/about", "/about#how", "/control", "/control/anything"];
+const SHARED_LINKS = ["/p/pst_1", "/rumours/clm_1", "/u/minacho/vs/analyst_tomas", "/report", "/report/2026-10", "/spotter", "/u/daxattack", "/c/coldboot", "/people", "/observatory", "/timeline", "/storylines", "/search?q=join", "/joinery", "/login-help", "/aboutus", "/controlroom"];
+
 describe("who is NOT interrupted", () => {
   it("signed-in people (they obviously know the place), even on a browser that has never seen the popup", () => {
     expect(show(false, true, "/")).toBe(false);
     expect(show(false, true, "/people")).toBe(false);
+    expect(bar(false, true, "/p/pst_1")).toBe(false);
   });
-  it("anyone already on the join, login, about or operator pages, including sub-paths and query strings", () => {
-    for (const p of ["/join", "/join/", "/login", "/login?next=/messages", "/about", "/about#how", "/control", "/control/anything"]) expect(show(false, false, p), p).toBe(false);
+  it("anyone already on the join, login, claim, about or operator pages gets neither the dialog nor the bar, sub-paths and query strings included", () => {
+    for (const p of QUIET) {
+      expect(bar(false, false, p), `bar ${p}`).toBe(false);
+      expect(show(false, false, p), `dialog ${p}`).toBe(false);
+    }
   });
-  it("but visitors on every ordinary page are, and lookalike paths are not mistaken for the quiet ones", () => {
-    for (const p of ["/", "/people", "/u/daxattack", "/c/coldboot", "/p/pst_1", "/observatory", "/timeline", "/storylines", "/search?q=join", "/joinery", "/login-help", "/aboutus", "/controlroom", ""]) expect(show(false, false, p), p || "(empty)").toBe(true);
-  });
-  it("the decision is just 'not seen, not signed in, not on a quiet page'", () => {
+  it("the decision for the dialog is 'not seen, not signed in, and at the front door'", () => {
     for (const seen of [true, false]) for (const signedIn of [true, false]) expect(show(seen, signedIn, "/")).toBe(!seen && !signedIn);
+  });
+});
+
+describe("a shared link must never be covered", () => {
+  it("someone who follows a link to a fight, a rumour or a report gets the slim bar, not the dialog over the page", () => {
+    for (const p of SHARED_LINKS) {
+      expect(show(false, false, p), `dialog on ${p}`).toBe(false);
+      expect(bar(false, false, p), `bar on ${p}`).toBe(true);
+    }
+  });
+  it("lookalikes of the quiet paths are not mistaken for them", () => {
+    for (const p of ["/joinery", "/login-help", "/aboutus", "/controlroom", "/claimant"]) expect(bar(false, false, p), p).toBe(true);
+  });
+  it("the front door gets the dialog and not the bar (an empty path counts as the front door)", () => {
+    for (const p of ["/", "", "/?ref=card", "/#top"]) {
+      expect(show(false, false, p), `dialog on ${p || "(empty)"}`).toBe(true);
+      expect(bar(false, false, p), `bar on ${p || "(empty)"}`).toBe(false);
+    }
+  });
+  it("neither appears for somebody who has already been greeted, or who is signed in", () => {
+    for (const p of ["/", ...SHARED_LINKS]) {
+      expect(show(true, false, p) || bar(true, false, p), p).toBe(false);
+      expect(show(false, true, p) || bar(false, true, p), p).toBe(false);
+    }
+  });
+  it("is never both at once", () => {
+    for (const p of ["/", ...SHARED_LINKS, ...QUIET]) for (const seen of [true, false]) for (const signedIn of [true, false]) expect(show(seen, signedIn, p) && bar(seen, signedIn, p), `${p} ${seen} ${signedIn}`).toBe(false);
+  });
+  it("keeps an in-memory record of what already happened this page load (it holds even when nothing can be saved)", () => {
+    expect(greeting).toEqual({ shown: false, dismissed: false }); // nothing has greeted anyone in this process
   });
 });

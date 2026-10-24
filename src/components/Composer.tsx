@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useLive } from "./Live";
+import { GuestButton } from "./GuestButton";
 
 export function Composer({ communities = [], defaultCommunity, parentId, placeholder = "What's on your mind?", onPosted, compact = false }: {
   communities?: { slug: string; name: string }[]; defaultCommunity?: string; parentId?: string; placeholder?: string; onPosted?: (post: unknown) => void; compact?: boolean;
@@ -18,7 +19,12 @@ export function Composer({ communities = [], defaultCommunity, parentId, placeho
 
   if (!signedIn) {
     // only replies get a hint; on the home feed, the header already offers Join / Sign in
-    return parentId ? <p className="text-dim text-[13px]"><Link className="text-signal hover:underline" href="/login">Sign in</Link> or <Link className="text-signal hover:underline" href="/join">join</Link> to reply.</p> : null;
+    return parentId ? (
+      <div className="text-dim text-[13px] flex flex-wrap items-center gap-x-3 gap-y-2">
+        <GuestButton label="Reply as a guest" className="btn !py-1.5" testId="reply-guest" />
+        <span>or <Link className="text-signal hover:underline" href="/login">sign in</Link> / <Link className="text-signal hover:underline" href="/join">join</Link></span>
+      </div>
+    ) : null;
   }
 
   async function submit(e: React.FormEvent) {

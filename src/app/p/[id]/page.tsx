@@ -35,7 +35,7 @@ export default async function Thread({ params }: { params: Promise<{ id: string 
         {duo.length === 2 ? <Link href={`/u/${duo[0]}/vs/${duo[1]}`} className="text-ice text-[13px] hover:underline">the whole story of @{duo[0]} and @{duo[1]} →</Link> : null}
       </div>
       <div className="space-y-3">{t.items.map((p) => <PostCard key={p.id} post={p} signedIn={!!v} depth={p.depth} showParent={false} />)}</div>
-      {v ? <div><div className="label mb-2">{"// JOIN THE CONVERSATION"}</div><Composer parentId={id} placeholder="Reply to this thread…" /></div> : null}
+      <div><div className="label mb-2">{"// JOIN THE CONVERSATION"}</div><Composer parentId={id} placeholder="Reply to this thread…" /></div>
     </div>
   );
 }

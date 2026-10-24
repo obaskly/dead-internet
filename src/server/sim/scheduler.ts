@@ -6,6 +6,7 @@ import { safeJson } from "../util/text";
 import { DAY, HOUR, MIN, hourOfDay, readClock, simNow, startOfSimDay } from "../clock";
 import { getSettings } from "../settings";
 import { monthlyPace, readPaceFactor } from "./pace";
+import { PERSON_PRIORITY } from "../llm/budget";
 import { availabilityAt, dailyTurnBudget, getCharacter, getState, nextWakeTime, turnsInSimDay } from "../world/characters";
 import type { Character } from "../world/types";
 
@@ -73,7 +74,7 @@ export function enqueueJob(db: DB, o: EnqueueOpts): string | null {
 }
 
 /** Atomically lease up to `limit` due jobs. Expired leases (crashed workers) are reclaimed or dead-lettered. */
-export function claimJobs(db: DB, limit: number, now: number, owner: string, leaseMs: number, kinds?: JobKind[]): Job[] {
+export function claimJobs(db: DB, limit: number, now: number, owner: string, leaseMs: number, kinds?: JobKind[], minPriority = 0): Job[] {
   if (limit <= 0) return [];
   return tx(db, () => {
     db.prepare(
@@ -84,10 +85,10 @@ export function claimJobs(db: DB, limit: number, now: number, owner: string, lea
     const ids = db
       .prepare(
         `SELECT id FROM jobs
-          WHERE ((status='queued' AND run_at <= ?) OR (status='leased' AND lease_until < ?)) ${kindClause}
+          WHERE ((status='queued' AND run_at <= ?) OR (status='leased' AND lease_until < ?)) ${kindClause} AND priority >= ?
           ORDER BY priority DESC, run_at ASC LIMIT ?`
       )
-      .all(now, now, ...(kinds ?? []), limit) as { id: string }[];
+      .all(now, now, ...(kinds ?? []), minPriority, limit) as { id: string }[];
     const out: Job[] = [];
     const up = db.prepare(`UPDATE jobs SET status='leased', lease_until=?, lease_owner=?, attempts=attempts+1, updated_real=? WHERE id=?`);
     const get = db.prepare(`SELECT * FROM jobs WHERE id = ?`);
@@ -167,6 +168,18 @@ export function reactionDelaySimMs(c: Character, availability: ReturnType<typeof
   return Math.max(Math.min(2, 2 * scale), (base / Math.max(0.3, eager)) * scale) * MIN;
 }
 
+/**
+ * How much slower than usual people get answered, 1 (not at all) to 5. Answering people is never refused, but when many residents are
+ * already answering people at once, or the month's budget is running short, a reply takes a while longer. In the fiction that is simply
+ * a busy town: nobody is ever told why, and an asleep or at-work resident is slower anyway.
+ */
+export function personLoadStretch(db: DB): number {
+  const depth = (db.prepare(`SELECT COUNT(*) AS n FROM jobs WHERE kind = 'agent_turn' AND status IN ('queued','leased') AND priority >= ?`).get(PERSON_PRIORITY) as { n: number }).n;
+  const byLoad = 1 + Math.max(0, depth - 12) / 12; // a dozen residents answering people at the same moment is a busy town
+  const byPace = Math.min(2, Math.sqrt(readPaceFactor(db)));
+  return Math.min(5, byLoad * byPace);
+}
+
 export function activateCharacter(db: DB, charId: string, o: ActivateOpts): ActivateResult {
   const now = o.now ?? Date.now();
   const c = getCharacter(db, charId);
@@ -201,7 +214,11 @@ export function activateCharacter(db: DB, charId: string, o: ActivateOpts): Acti
   const avail = availabilityAt(c, sNow);
   let simTarget: number;
   if (avail === "asleep") simTarget = nextWakeTime(c, sNow) + rng.range(3, 55) * MIN;
-  else simTarget = sNow + reactionDelaySimMs(c, avail, settings["agents.rhythmScale"] * (o.priority >= 60 ? 0.5 : 1)); // a person messaging them directly gets a quicker answer
+  else {
+    const personal = o.priority >= PERSON_PRIORITY;
+    // a person messaging them directly gets a quicker answer (less so when the whole town is answering people at once)
+    simTarget = sNow + reactionDelaySimMs(c, avail, settings["agents.rhythmScale"] * (personal ? 0.5 * personLoadStretch(db) : 1));
+  }
   let realTarget = now + (simTarget - sNow) / clock.speed;
   const minGap = settings["agents.minTurnGapSec"] * 1000;
   if (st.lastTurnReal) realTarget = Math.max(realTarget, st.lastTurnReal + minGap);

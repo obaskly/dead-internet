@@ -689,6 +689,13 @@ const m007 = `
 ALTER TABLE rumour_seeds ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0;
 `;
 
+// Guest accounts: a visitor can jump in with no password (an auto-named account) and claim it later. \`is_guest = 1\` until then; such an
+// account has no usable password. The index serves the "how many joined in the last hour" caps.
+const m008 = `
+ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX users_created ON users(created_real);
+`;
+
 /**
  * RULE: a migration that has shipped is never edited. Change the schema with a NEW migration (for a CHECK constraint, rebuild
  * the table). tests/migrations.test.ts pins the checksum of every shipped migration, and the runner records each one in
@@ -702,4 +709,5 @@ export const MIGRATIONS: Migration[] = [
   { id: "005_events_public_index", sql: m005 },
   { id: "006_spotter_rumours", sql: m006 },
   { id: "007_anonymous_rumours", sql: m007 },
+  { id: "008_guest_accounts", sql: m008 },
 ];

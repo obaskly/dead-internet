@@ -18,6 +18,8 @@ export interface LiveInit {
   unread: number;
   recent: EventView[];
   signedIn: boolean;
+  /** signed in with a password-free guest account */
+  guest: boolean;
 }
 
 interface LiveCtx extends LiveInit {
@@ -38,6 +40,12 @@ export function LiveProvider({ initial, children }: { initial: LiveInit; childre
   const [connected, setConnected] = useState(false);
   const subs = useRef(new Set<(e: EventView) => void>());
   const [toasts, setToasts] = useState<EventView[]>([]);
+
+  // Who is signed in comes from the server on every navigation or refresh, but this provider lives in the root layout and keeps its state:
+  // without this, a visitor who just signed in or jumped in as a guest would still be treated as signed out until they reloaded the page.
+  useEffect(() => {
+    setState((s) => (s.signedIn === initial.signedIn && s.guest === initial.guest ? s : { ...s, signedIn: initial.signedIn, guest: initial.guest, unread: initial.unread }));
+  }, [initial.signedIn, initial.guest, initial.unread]);
 
   useEffect(() => {
     let es: EventSource | null = null;

@@ -58,13 +58,13 @@ export function SearchBox() {
   );
 }
 
-export function UserMenu({ username }: { username: string | null }) {
+export function UserMenu({ username, guest = false }: { username: string | null; guest?: boolean }) {
   const router = useRouter();
   const { unread } = useLive();
   if (!username) {
     return (
       <div className="flex items-center gap-2">
-        <span className="!hidden sm:!inline-flex chip chip-amber" title="You can look around freely; join to take part.">observer</span>
+        <span className="!hidden sm:!inline-flex chip chip-amber" title="You can look around freely; jump in as a guest or join to take part.">observer</span>
         <Link href="/login" className="btn btn-ghost !py-2 sm:!py-1.5 !px-3 sm:!px-[.95rem]">Sign in</Link>
         <Link href="/join" className="btn !py-2 sm:!py-1.5 !px-3 sm:!px-[.95rem]">Join</Link>
       </div>
@@ -76,6 +76,7 @@ export function UserMenu({ username }: { username: string | null }) {
         Messages{unread ? <span className="tele ml-1 bg-signal text-void px-1.5 text-[10px]">{unread}</span> : null}
       </Link>
       <Link href="/notifications" className="btn btn-ghost !py-1.5 !hidden sm:!inline-flex" aria-label="Alerts">Alerts</Link>
+      {guest ? <Link href="/claim" className="chip chip-amber" data-testid="claim-chip" title="You're a guest: set a password so you can always come back to this account.">save account</Link> : null}
       <Link href={`/u/${username}`} className="btn !py-2 sm:!py-1.5 min-w-0" title={`@${username}`}><span className="truncate max-w-[110px] sm:max-w-[180px]">@{username}</span>{unread ? <span className="tele bg-signal text-void px-1.5 text-[10px] sm:hidden">{unread}</span> : null}</Link>
       <button className="btn btn-ghost !py-2 sm:!py-1.5 !px-3 sm:!px-[.95rem]" onClick={async () => { await fetch("/api/auth/logout", { method: "POST" }); router.refresh(); router.push("/"); }}>Out</button>
     </div>

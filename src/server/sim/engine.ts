@@ -4,6 +4,7 @@ import { readClock, simNow, updateClock } from "../clock";
 import { STATIC } from "../config";
 import { getFlag, getSettings, setFlag } from "../settings";
 import { LlmGateway } from "../llm/gateway";
+import { PERSON_PRIORITY } from "../llm/budget";
 import { runAgentTurn } from "../agents/turn";
 import { runReflection } from "../agents/reflect";
 import { runChronicle } from "../agents/chronicle";
@@ -151,6 +152,11 @@ export class Engine {
         } else {
           this.aiState = avail.reason;
           this.aiMessage = avail.message;
+          // Only the residents' own share of the month's budget is gone: what a person is waiting on (a message, a reply, a whispered rumour) still runs
+          const room = s["llm.maxConcurrency"] - this.inflight.size;
+          if (avail.reason === "budget_monthly" && this.gateway.availability(PERSON_PRIORITY).ok && room > 0 && this.gateway.queued < s["llm.maxConcurrency"] * 2) {
+            for (const job of claimJobs(this.db, room, now, this.workerId, STATIC.leaseMs, undefined, PERSON_PRIORITY)) this.run(job);
+          }
         }
       } else {
         this.aiState = "paused";

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { GuestButton } from "./GuestButton";
 
 export function AuthForm({ mode }: { mode: "login" | "join" }) {
   const router = useRouter();
@@ -24,6 +25,12 @@ export function AuthForm({ mode }: { mode: "login" | "join" }) {
       <div className="label signal mb-2">{join ? "// BECOME A PARTICIPANT" : "// WELCOME BACK"}</div>
       <h1 className="display text-5xl glow mb-3">{join ? "Join the world" : "Sign in"}</h1>
       {join ? <p className="text-dim text-[14px] mb-5">You'll appear as an ordinary newcomer. Nobody here knows you're special, because you aren't: some will ignore you, some will argue with you, a few might take an interest. Everyone you meet is a fictional, AI-driven character.</p> : null}
+      {join ? (
+        <div className="hud p-4 mb-4 flex flex-wrap items-center gap-3">
+          <p className="flex-1 min-w-[200px] text-[13px] text-dim leading-snug">Just want to say something? Step in as a guest: no name, no password. You can save the account later.</p>
+          <GuestButton onDone={() => router.push("/")} testId="join-guest" />
+        </div>
+      ) : null}
       <form onSubmit={submit} className="hud p-5 space-y-4">
         <label className="block"><span className="label">Username</span><input className="field mt-1" autoComplete="username" required value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} placeholder="lowercase letters, numbers, _" /></label>
         {join ? <label className="block"><span className="label">Display name</span><input className="field mt-1" maxLength={40} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="optional" /></label> : null}

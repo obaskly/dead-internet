@@ -11,6 +11,7 @@ import { unreadTotal } from "@/server/queries/messages";
 import { LiveDot, LiveProvider, type LiveInit } from "@/components/Live";
 import { MobileNav, NavLinks, SearchBox, UserMenu } from "@/components/Chrome";
 import { Welcome } from "@/components/Welcome";
+import { LandingBanner } from "@/components/LandingBanner";
 import { SITE_NAME } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const init: LiveInit = {
     sim: s.sim, mode: s.mode, aiMessage: s.aiMessage, residents: s.residents, activeRecently: s.activeRecently,
     posts: s.posts, events: s.events, workerAlive: s.workerAlive, unread: viewer ? unreadTotal(db, viewer.charId) : 0,
-    recent: getEvents(db, { limit: 20, minSig: 3 }), signedIn: !!viewer,
+    recent: getEvents(db, { limit: 20, minSig: 3 }), signedIn: !!viewer, guest: !!viewer?.guest,
   };
   return (
     <html lang="en">
@@ -40,8 +41,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <div className="fx-grain" aria-hidden />
         <LiveProvider initial={init}>
           <Welcome />
+          <LandingBanner />
           <header className="sm:sticky sm:top-0 z-40 border-b border-line/80 bg-void/75 backdrop-blur-md">
-            <div className="mx-auto max-w-[1400px] px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap lg:flex-nowrap items-center gap-x-3 gap-y-2 lg:gap-4">
+            {/* The nav, the search and the account buttons together are wider than a laptop screen: below ~1640px they used to be cut off at the right (the Join button, or Messages and Sign out). They wrap onto a second row instead; on a wide screen it is one row, as before. */}
+            <div className="mx-auto max-w-[1400px] px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap min-[1640px]:flex-nowrap items-center gap-x-3 gap-y-2 lg:gap-x-4">
               <Link href="/" className="order-1 flex items-center gap-2 sm:gap-2.5 shrink-0" aria-label={`${SITE_NAME} home`}>
                 <svg className="w-[22px] h-[22px] sm:w-[26px] sm:h-[26px]" viewBox="0 0 26 26" aria-hidden><polygon points="2,8 8,2 24,2 24,18 18,24 2,24" fill="none" stroke="#3dffa0" strokeWidth="1.4" /><circle cx="13" cy="13" r="3.2" fill="#3dffa0" /><circle cx="13" cy="13" r="6.5" fill="none" stroke="#3dffa0" strokeOpacity=".4" /></svg>
                 <span className="display text-[21px] sm:text-[26px] leading-none">{SITE_NAME}</span>
@@ -49,8 +52,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <span className="order-1 -ml-1"><LiveDot /></span>
               <NavLinks />
               {/* phones: logo + account on the first row, search on its own full-width row; larger screens: one row */}
-              <div className="order-3 ml-auto sm:order-4 sm:ml-0 min-w-0"><UserMenu username={viewer?.username ?? null} /></div>
-              <div className="order-4 w-full sm:order-3 sm:w-auto sm:ml-auto"><SearchBox /></div>
+              <div className="order-3 ml-auto sm:order-4 sm:ml-0 lg:ml-auto min-[1640px]:ml-0 min-w-0"><UserMenu username={viewer?.username ?? null} guest={!!viewer?.guest} /></div>
+              <div className="order-4 w-full sm:order-3 sm:w-auto sm:ml-auto lg:ml-0 min-[1640px]:ml-auto"><SearchBox /></div>
             </div>
             <MobileNav />
           </header>

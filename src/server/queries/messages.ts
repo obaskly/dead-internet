@@ -1,6 +1,8 @@
 import type { DB } from "../db";
 import { simNow } from "../clock";
 import { markRead } from "../world/social";
+import { getCharacter } from "../world/characters";
+import { presenceLine } from "../world/presence";
 import type { PersonRef } from "./social";
 
 export interface ConversationSummary {
@@ -46,11 +48,14 @@ export function getConversation(db: DB, conversationId: string, viewerId: string
     .prepare(`SELECT * FROM messages WHERE conversation_id = ? AND (sender_id = ? OR visible_at_real <= ?) ORDER BY seq ASC LIMIT 400`)
     .all(conversationId, viewerId, now) as Record<string, any>[];
   const typing = !!db.prepare(`SELECT 1 FROM messages WHERE conversation_id = ? AND sender_id <> ? AND visible_at_real > ? LIMIT 1`).get(conversationId, viewerId, now);
+  const them = getCharacter(db, otherId);
   return {
     id: conversationId,
     other: { ...ref(other), age: other.age, location: other.location },
     messages: rows.map((m) => ({ id: m.id, mine: m.sender_id === viewerId, text: m.text, simTime: m.sim_time, read: m.read_real !== null })),
     typing,
+    /** where the other person is right now (a resident's schedule: asleep, at work, around); empty for a visitor */
+    presence: them && them.kind === "ai" ? presenceLine(them, simNow(db, now)) : "",
   };
 }
 

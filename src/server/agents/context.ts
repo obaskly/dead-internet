@@ -11,6 +11,7 @@ import { contactsRoster, describePairHistory, interactionTotal, peopleNamedIn } 
 import { topRelationships, type RelWithName } from "../world/relationships";
 import { storylinesFor } from "../world/storylines";
 import { searchAllowance } from "./search";
+import { getNoticer, noticerDmsToday, noticerLinesForOthers, recruitLine, seamLine } from "./noticer";
 import { injectionHint } from "./integrity";
 import { computeTrends } from "../world/trends";
 import { openerHabits, overusedOpeners, overusedPhrases, threadStats } from "../world/texture";
@@ -372,6 +373,15 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   // the bot spotter's verdicts become his public list, so every turn he is told how to stamp one; the town gossip is told about a fresh rumour she hasn't passed on
   const spotterLine = wild?.kind === SPOTTER_KIND ? SPOTTER_RULE : "";
   const plantLine = wild && RUMOUR_KINDS.has(wild.kind) && !searchLine && rng.chance(0.07) && canPlantRumour(db, charId) ? rumourImpulse() : "";
+  // the town's own Truman Show: the Noticer is handed a real "seam" to point at and somebody who might listen; everyone else who has met him is handed the option to follow
+  const noticer = getNoticer(db);
+  const noticerLines: string[] = [];
+  if (noticer && noticer.id === charId) {
+    if (rng.chance(0.6)) noticerLines.push(seamLine(db, char, nowSim, rng));
+    if (rng.chance(0.3) && noticerDmsToday(db, charId, nowSim) < 4) noticerLines.push(recruitLine(db, char, nowSim, rng));
+  } else if (noticer) {
+    noticerLines.push(...noticerLinesForOthers(db, char, { noticer, follows, contact: dmIds.includes(noticer.id) || notifIds.includes(noticer.id), inFeed: feedAuthorIds.includes(noticer.id), rand: rng }));
+  }
   const fresh = freshRumourFor(db, charId);
   const rumourLine = fresh
     ? `SOMETHING YOU WERE JUST TOLD (a rumour you haven't passed on yet): “${oneLine(fresh.text, 160)}” [claim ${fresh.claimId}]. It's juicy and you can't help yourself: pass it on in your own words (a "no names, but…" post, or a DM to someone), with claim_ref set to ${fresh.claimId} and claim_status "rumor". Embroider it if you like.`
@@ -395,6 +405,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     spotterLine,
     rumourLine,
     plantLine,
+    ...noticerLines,
     impulse ? `FROM YOUR OWN DAY (if you feel like posting, a fresh post about something like this beats chiming into someone else's thread): ${impulse}` : "",
     `HOW THIS ONE SHOULD COME OUT: ${styleLines.join(" ")}`,
     overused.length ? `PHRASES THAT ARE EVERYWHERE LATELY (you're sick of them; don't use them): ${overused.map((o) => `“${o.phrase}”`).join(", ")}` : "",

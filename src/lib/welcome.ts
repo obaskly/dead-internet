@@ -48,13 +48,34 @@ export function markWelcomeSeen(env: WelcomeEnv): boolean {
 }
 
 /** Pages where a first-time visitor is not interrupted (they are already engaging, or it's the operator). */
-const QUIET_PREFIXES = ["/join", "/login", "/about", "/control"];
+const QUIET_PREFIXES = ["/join", "/login", "/claim", "/about", "/control"];
 
+const pathOf = (pathname: string) => (pathname || "/").split("?")[0].split("#")[0];
+const isQuiet = (p: string) => QUIET_PREFIXES.some((q) => p === q || p.startsWith(`${q}/`));
+
+/**
+ * The full welcome (a dialog over the page) is for someone who arrived at the front door. Someone who followed a shared link to a
+ * particular fight, rumour or report came to see THAT, so they get a slim bar at the bottom instead (see shouldShowBanner) and the page
+ * stays readable.
+ */
 export function shouldShowWelcome(o: { seen: boolean; signedIn: boolean; pathname: string }): boolean {
   if (o.seen || o.signedIn) return false;
-  const p = (o.pathname || "/").split("?")[0].split("#")[0];
-  return !QUIET_PREFIXES.some((q) => p === q || p.startsWith(`${q}/`));
+  return pathOf(o.pathname) === "/";
 }
+
+/** The bar for everybody else who is new: any page except the front door and the ones where they're already engaged. */
+export function shouldShowBanner(o: { seen: boolean; signedIn: boolean; pathname: string }): boolean {
+  if (o.seen || o.signedIn) return false;
+  const p = pathOf(o.pathname);
+  return p !== "/" && !isQuiet(p);
+}
+
+/**
+ * What has already happened to this visitor during this page load, kept in memory so it holds even when the browser lets nothing be saved.
+ * Once the bar has been put in front of someone they are not also given the dialog when they click through to the front door, and once they
+ * have dismissed either of them neither comes back as they move around.
+ */
+export const greeting = { shown: false, dismissed: false };
 
 export function browserEnv(win: Window = window): WelcomeEnv {
   return {

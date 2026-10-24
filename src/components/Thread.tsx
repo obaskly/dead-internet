@@ -7,7 +7,7 @@ import { Typing, useSimNow, useLive } from "./Live";
 import { simAgo } from "@/lib/time";
 
 interface Msg { id: string; mine: boolean; text: string; simTime: number; read: boolean }
-interface Conv { id: string; other: { username: string; name: string; avatarSeed: string; occupation: string; isHuman: boolean }; messages: Msg[]; typing: boolean }
+interface Conv { id: string; other: { username: string; name: string; avatarSeed: string; occupation: string; isHuman: boolean }; messages: Msg[]; typing: boolean; presence?: string }
 
 export function Thread({ initial }: { initial: Conv }) {
   const [conv, setConv] = useState(initial);
@@ -45,6 +45,7 @@ export function Thread({ initial }: { initial: Conv }) {
       <header className="hud-head">
         <Link href={`/u/${conv.other.username}`} className="flex items-center gap-2.5"><Avatar seed={conv.other.avatarSeed} size={32} human={conv.other.isHuman} /><div><div className="text-[14px] font-semibold leading-tight">{conv.other.name}</div><div className="mono text-[11px] text-dim">@{conv.other.username} · {conv.other.occupation}</div></div></Link>
       </header>
+      {conv.presence ? <div className="px-4 py-1.5 text-[12px] text-dim border-b border-line" data-testid="presence">{conv.presence}</div> : null}
       <div className="flex-1 overflow-y-auto p-4 space-y-3" aria-live="polite">
         {conv.messages.length === 0 ? <p className="text-dim text-sm text-center mt-8">No messages yet. They may not answer right away, and that's part of the world.</p> : null}
         {conv.messages.map((m) => (

@@ -18,6 +18,7 @@ export interface Settings {
   "llm.maxConcurrency": number;
   "llm.perKeyConcurrency": number;
   "visitors.maxSignupsPerHour": number;
+  "visitors.maxGuestsPerHour": number;
   "visitors.maxRumoursPerDay": number;
   "agents.maxRumoursPerDay": number;
   "search.enabled": boolean;
@@ -35,6 +36,7 @@ export interface Settings {
   "chronicle.enabled": boolean;
   "budget.dailyUsd": number;
   "budget.monthlyUsd": number;
+  "budget.reservePct": number;
   "budget.dailyRequests": number;
   "pricing.inputPerMTok": number;
   "pricing.outputPerMTok": number;

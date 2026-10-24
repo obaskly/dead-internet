@@ -6,6 +6,7 @@ import { rng } from "../util/rng";
 import { cleanText, extractHashtags, extractMentions, keywords, normalizeForDedupe, normalizeTopic, oneLine, slugify } from "../util/text";
 import { HOUR, simNow } from "../clock";
 import { activateCharacter } from "../sim/scheduler";
+import { PERSON_PRIORITY } from "../llm/budget";
 import { getCharacter, getCharacterByUsername, usernameOf } from "./characters";
 import { recordEvent } from "./events";
 import { touchInteraction, getRel } from "./relationships";
@@ -39,12 +40,16 @@ export function notify(
 }
 
 function priorityFor(db: DB, base: number, recipientId: string, actorId: string): number {
+  // a real person writing to a resident is answered as a person, even when the two have never met (and keeps the share of the month's budget kept for that)
+  const fromPerson = (db.prepare(`SELECT kind FROM characters WHERE id = ?`).get(actorId) as { kind: string } | undefined)?.kind === "human";
   const rel = getRel(db, recipientId, actorId);
-  if (!rel) return base;
   let p = base;
-  if (["friend", "close_friend", "partner", "family"].includes(rel.status)) p += 12;
-  if (rel.tension > 0.45 || rel.status === "rival") p += 10; // conflict grabs attention
-  if (rel.status === "stranger") p -= 8;
+  if (rel) {
+    if (["friend", "close_friend", "partner", "family"].includes(rel.status)) p += 12;
+    if (rel.tension > 0.45 || rel.status === "rival") p += 10; // conflict grabs attention
+    if (rel.status === "stranger") p -= 8;
+  }
+  if (fromPerson) p = Math.max(p, PERSON_PRIORITY);
   return Math.min(95, Math.max(10, p));
 }
 

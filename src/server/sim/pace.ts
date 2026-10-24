@@ -1,6 +1,7 @@
 import type { DB } from "../db";
 import { getFlag, getSettings, setFlag } from "../settings";
 import { startOfUtcMonth, usageSince } from "../llm/gateway";
+import { budgetCaps } from "../llm/budget";
 
 const DAY_MS = 86_400_000;
 
@@ -76,7 +77,7 @@ function usageNumbers(db: DB, now: number) {
  */
 export function monthlyPace(db: DB, now = Date.now(), o: { step?: boolean } = {}): Pace {
   const step = o.step !== false;
-  const capUsd = getSettings(db)["budget.monthlyUsd"];
+  const capUsd = budgetCaps(getSettings(db)).autonomous; // the residents pace themselves against the month's budget minus the share kept for answering people
   const u = usageNumbers(db, now);
   const allowed = allowedPerDayFor(capUsd, u.month, now);
   const out = (factor: number): Pace => ({ factor, spentMonthUsd: u.month, spent24hUsd: u.day, allowedPerDayUsd: allowed });

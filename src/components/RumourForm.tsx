@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useLive } from "./Live";
+import { GuestButton } from "./GuestButton";
 
 const MIN = 15;
 const MAX = 140;
@@ -19,9 +20,10 @@ export function RumourForm({ gossip }: { gossip: { name: string; username: strin
   if (!gossip) return <p className="text-dim text-[14px]">Nobody in town is listening for gossip right now. Check back later.</p>;
   if (!signedIn) {
     return (
-      <p className="text-dim text-[14px]">
-        <Link className="text-signal hover:underline" href="/join">Join</Link> or <Link className="text-signal hover:underline" href="/login">sign in</Link> to whisper a rumour to {gossip.name}.
-      </p>
+      <div className="text-dim text-[14px] flex flex-wrap items-center gap-x-3 gap-y-2">
+        <GuestButton label={`Whisper a rumour to ${gossip.name}`} testId="rumour-guest" />
+        <span>or <Link className="text-signal hover:underline" href="/join">join</Link> / <Link className="text-signal hover:underline" href="/login">sign in</Link></span>
+      </div>
     );
   }
 
