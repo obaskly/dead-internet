@@ -5,6 +5,7 @@ import { weatherFor } from "@/lib/weather";
 import { getSettings } from "../settings";
 import type { Character } from "../world/types";
 import { recentEncounters } from "./encounters";
+import { happeningAtPlace } from "./happenings";
 import { neighboursOf } from "./homes";
 import { seeded, workplaceFor } from "./layout";
 import { workmatesOf } from "./workmates";
@@ -85,7 +86,7 @@ function weatherLine(label: string): string {
  */
 export function whereYouAre(db: DB, c: Character, nowSim: number): string {
   const s = getSettings(db);
-  if (!s["town.encounters"] && !s["town.sightLines"]) return "";
+  if (!s["town.encounters"] && !s["town.sightLines"] && !s["town.happenings"]) return "";
   const ctx = townContext(db, nowSim);
   const home = ctx.homes.get(c.username);
   if (!home) return "";
@@ -117,6 +118,9 @@ export function whereYouAre(db: DB, c: Character, nowSim: number): string {
     const bits = [...names, ...(strangers ? [`${strangers === 1 ? "one person" : `${strangers} people`} you don't know by name`] : [])];
     if (bits.length) parts.push(`Also there: ${list(bits)}.`);
   }
+
+  const going = s["town.happenings"] && place ? happeningAtPlace(nowSim, w.at) : null;
+  if (going) parts.push(`Going on here: ${going.text}.`);
 
   for (const e of recentEncounters(db, c.id, nowSim, 3 * HOUR, 2)) {
     parts.push(`You ran into ${firstName(e.name)} (@${e.username}) at ${placeName(ctx, e.place)} ${e.simTime > nowSim - MIN ? "just now" : simAgo(e.simTime, nowSim)}.`);

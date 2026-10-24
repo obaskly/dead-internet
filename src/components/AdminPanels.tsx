@@ -98,6 +98,8 @@ export function TownLifePanel({ s }: { s: AdminStatus }) {
           ["SCENES WRITTEN, 24 H", `${t.scenes.last24h.done ?? 0}`, "short conversations written for kept plans and warm run-ins in the last day"],
           ["SCENES DROPPED, 24 H", `${(t.scenes.last24h.filtered ?? 0) + (t.scenes.last24h.failed ?? 0)}`, "written but refused by the word checks, or unreadable"],
           ["SCENES ALL TIME", `${t.scenes.total}`, "conversations on record"],
+          ["HAPPENING NOW", `${t.happenings.now}`, "ordinary events on at a place in town at this moment"],
+          ["HAPPENINGS TODAY", `${t.happenings.today}`, "events on the town's schedule for today (a fixed daily list worked out from the date)"],
         ] as const).map(([k, v, hint]) => <div key={k} title={hint}><div className="label">{k}</div><div className="tele text-2xl text-signal">{v}</div></div>)}
       </div>
     </Panel>

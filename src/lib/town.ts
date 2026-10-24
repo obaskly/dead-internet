@@ -176,11 +176,19 @@ export interface TownPerson {
   bubble: TownBubble | null;
 }
 
+/** An ordinary thing going on at a place right now (the bakery has run out of rye, a busker is playing). */
+export interface TownHappening {
+  place: string;
+  placeName: string;
+  text: string;
+}
+
 export interface TownPeopleView {
   now: number;
   /** the `rev` of the layout these people were placed on */
   rev: string;
   people: TownPerson[];
+  happenings: TownHappening[];
 }
 
 export interface TownView extends TownPeopleView {

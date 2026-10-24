@@ -1,7 +1,9 @@
 import type { DB } from "../db";
-import type { TownBubble, TownHome, TownLayout, TownPeopleView, TownPerson, TownPlace, TownView } from "@/lib/town";
+import type { TownBubble, TownHappening, TownHome, TownLayout, TownPeopleView, TownPerson, TownPlace, TownView } from "@/lib/town";
 import { MIN, simNow } from "../clock";
 import { oneLine } from "../util/text";
+import { getSettings } from "../settings";
+import { happeningsAt } from "./happenings";
 import { seeded } from "./layout";
 import { bodyLook } from "./look";
 import { sceneBubbles } from "./scenes";
@@ -109,7 +111,13 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
       bubble: doing === "asleep" || doing === "away" ? null : said.get(c.id) ?? chat,
     });
   }
-  return { layout, view: { now, rev: layout.rev, people } };
+  const happenings: TownHappening[] = getSettings(db)["town.happenings"]
+    ? happeningsAt(now).flatMap((h) => {
+        const p = places.get(h.place);
+        return p ? [{ place: h.place, placeName: p.name, text: h.text }] : [];
+      })
+    : [];
+  return { layout, view: { now, rev: layout.rev, people, happenings } };
 }
 
 export function townPeople(db: DB, now = simNow(db)): TownPeopleView {

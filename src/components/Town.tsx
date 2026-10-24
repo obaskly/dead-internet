@@ -23,6 +23,7 @@ export function Town({ initial }: { initial: TownView }) {
   const scene = useRef<TownScene | null>(null);
   const layoutRev = useRef(initial.layout.rev);
   const [people, setPeople] = useState<TownPerson[]>(initial.people);
+  const [happenings, setHappenings] = useState(initial.happenings ?? []);
   const [now, setNow] = useState(initial.now);
   const [picked, setPicked] = useState<Pick>(null);
   // the strays are worked out in the browser from the date (there is nothing about them on the server)
@@ -77,6 +78,7 @@ export function Town({ initial }: { initial: TownView }) {
         const v = (await r.json()) as TownPeopleView;
         if (stop) return;
         setPeople(v.people);
+        setHappenings(v.happenings ?? []);
         setNow(v.now);
         if (v.rev !== layoutRev.current) {
           // the town was redrawn while this page was open: fetch the new map and rebuild
@@ -86,6 +88,7 @@ export function Town({ initial }: { initial: TownView }) {
           if (stop) return;
           layoutRev.current = next.layout.rev;
           setPeople(next.people);
+          setHappenings(next.happenings ?? []);
           setNow(next.now);
           latest.current.people = next.people;
           latest.current.now = next.now;
@@ -159,6 +162,20 @@ export function Town({ initial }: { initial: TownView }) {
         ) : null}
         {picked ? <Card picked={picked} byUser={byUser} people={people} cats={cats} layout={layout} onClose={() => choose(null)} onChoose={choose} /> : null}
       </div>
+
+      {happenings.length ? (
+        <section className="mt-6" aria-label="Going on in town">
+          <h2 className="text-[13px] font-semibold text-ink mb-3">Going on in town</h2>
+          <ul className="space-y-1.5">
+            {happenings.map((h) => (
+              <li key={h.place} className="text-[13.5px] leading-snug">
+                <span className="text-ink">{h.placeName}</span>
+                <span className="text-dim"> · {h.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <section className="mt-6" aria-label="Who is where">
         <h2 className="text-[13px] font-semibold text-ink mb-3">Who&apos;s where</h2>

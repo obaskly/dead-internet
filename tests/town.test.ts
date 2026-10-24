@@ -248,9 +248,10 @@ describe("GET /api/town", () => {
 
   it("serves the map and the people, and just the people for a refresh", async () => {
     const full = await (await get()).json();
-    expect(Object.keys(full).sort()).toEqual(["layout", "now", "people", "rev"]);
+    expect(Object.keys(full).sort()).toEqual(["happenings", "layout", "now", "people", "rev"]);
     const part = await (await get("?part=people")).json();
-    expect(Object.keys(part).sort()).toEqual(["now", "people", "rev"]);
+    expect(Object.keys(part).sort()).toEqual(["happenings", "now", "people", "rev"]);
+    expect(part.happenings).toEqual(full.happenings); // the refresh must carry them, or the list would vanish after the first poll
     expect(part.people).toHaveLength(full.people.length);
     expect(part.rev).toBe(full.layout.rev);
   });

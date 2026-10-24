@@ -24,6 +24,7 @@ export interface Settings {
   "town.encounters": boolean;
   "town.maxEncountersPerDay": number;
   "town.sightLines": boolean;
+  "town.happenings": boolean;
   "town.plans": boolean;
   "town.maxInvitesPerDay": number;
   "town.inviteNudge": number;
