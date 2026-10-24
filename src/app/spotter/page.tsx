@@ -5,7 +5,7 @@ import { getSpotterList, type SpotterEntry } from "@/server/world/spotter";
 import { spotterReceipt } from "@/server/og/receipt";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Avatar } from "@/components/Avatar";
-import { ShareButton } from "@/components/Share";
+import { ShareActions } from "@/components/Share";
 import { SpotterTest } from "@/components/SpotterTest";
 import { Empty, SectionTitle } from "@/components/ui";
 import { simAgo } from "@/lib/time";
@@ -54,7 +54,7 @@ export default function Spotter() {
         <div><b className="tele text-3xl text-alert">{l.stats.suspects}</b><div className="label">suspected bots</div></div>
         <div><b className="tele text-3xl text-signal">{l.stats.cleared}</b><div className="label">cleared</div></div>
         <div><b className="tele text-3xl text-amber">{l.stats.realPeopleAccused}</b><div className="label">real people accused</div></div>
-        <div className="ml-auto"><ShareButton title={r.title} text={r.description} label="Share the list" /></div>
+        <div className="ml-auto"><ShareActions title={r.title} text={r.description} label="Share the list" /></div>
       </div>
 
       {l.spotter ? <SpotterTest username={l.spotter.username} name={who} /> : null}

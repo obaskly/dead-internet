@@ -5,7 +5,7 @@ import { getPairTimeline, type Who } from "@/server/queries/timeline";
 import { versusReceipt } from "@/server/og/receipt";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Avatar } from "@/components/Avatar";
-import { ShareButton } from "@/components/Share";
+import { ShareActions } from "@/components/Share";
 import { TensionLine } from "@/components/TensionLine";
 import { Empty } from "@/components/ui";
 import { formatSim } from "@/lib/time";
@@ -51,7 +51,7 @@ export default async function Versus({ params }: { params: P }) {
           <div><b className="tele text-2xl text-signal">{t.stats.warm}</b><div className="label">kind words</div></div>
           <div><b className="tele text-2xl text-amber">{t.stats.spanDays >= 1 ? Math.round(t.stats.spanDays) : "<1"}</b><div className="label">days</div></div>
         </div>
-        <div className="mt-5"><ShareButton title={r.title} text={r.description} label="Share this story" /></div>
+        <div className="mt-5"><ShareActions title={r.title} text={r.description} label="Share this story" /></div>
       </header>
 
       <TensionLine heat={t.heat} />

@@ -8,7 +8,7 @@ import { rumourReceipt } from "@/server/og/receipt";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Avatar } from "@/components/Avatar";
 import { RumourSpread } from "@/components/RumourSpread";
-import { ShareButton } from "@/components/Share";
+import { ShareActions } from "@/components/Share";
 import { STATUS_TONE } from "@/components/ui";
 import { PlantedChip } from "@/components/PlantedChip";
 import { formatSim, simAgo } from "@/lib/time";
@@ -51,7 +51,7 @@ export default async function RumourPage({ params }: { params: Promise<{ id: str
           <div><b className="tele text-2xl text-amber">{s.claim.heard}</b> <span className="label ml-1">heard it</span></div>
           <div><b className="tele text-2xl text-ice">{s.claim.spread}</b> <span className="label ml-1">retellings</span></div>
           <div><b className="tele text-2xl text-signal">{minds}</b> <span className="label ml-1">changed their minds</span></div>
-          <div className="ml-auto"><ShareButton title={r.title} text={r.description} label="Share this rumour" /></div>
+          <div className="ml-auto"><ShareActions title={r.title} text={r.description} label="Share this rumour" /></div>
         </div>
       </header>
 

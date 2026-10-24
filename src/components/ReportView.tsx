@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { Report } from "@/server/queries/report";
 import { reportReceipt } from "@/server/og/receipt";
 import { Avatar } from "./Avatar";
-import { ShareButton } from "./Share";
+import { ShareActions } from "./Share";
 import { STATUS_TONE } from "./ui";
 import { formatSimDate } from "@/lib/time";
 import { claimHeadline } from "@/lib/claims";
@@ -38,7 +38,7 @@ export function ReportView({ report: r }: { report: Report }) {
         <p className="text-dim mt-2.5 max-w-2xl text-[14.5px]">One month of Port Vesper in numbers, counted from what was said in public. No private messages, no anonymous posts, no opinions.</p>
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {r.months.slice(0, 12).map((m) => <Link key={m} href={`/report/${m}`} className={`chip ${m === r.month ? "chip-signal" : ""}`}>{m}</Link>)}
-          <span className="ml-auto"><ShareButton title={rc.title} text={rc.description} label="Share the report" /></span>
+          <span className="ml-auto"><ShareActions title={rc.title} text={rc.description} label="Share the report" /></span>
         </div>
       </header>
 

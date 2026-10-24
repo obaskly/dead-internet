@@ -4,7 +4,7 @@ import { getDb } from "@/server/db";
 import { currentViewer } from "@/server/session";
 import { getThread } from "@/server/queries/social";
 import { threadReceipt } from "@/server/og/receipt";
-import { ShareButton } from "@/components/Share";
+import { ShareActions } from "@/components/Share";
 import { PostCard } from "@/components/PostCard";
 import { Composer } from "@/components/Composer";
 import { AutoRefresh } from "@/components/AutoRefresh";
@@ -31,7 +31,7 @@ export default async function Thread({ params }: { params: Promise<{ id: string 
       <AutoRefresh seconds={15} />
       <div className="label signal flex items-center gap-3">{"// CONVERSATION"}<span className="text-faint">{t.items.length} {t.items.length === 1 ? "post" : "posts"}</span><Link href="/" className="ml-auto hover:text-signal">← back to feed</Link></div>
       <div className="flex flex-wrap items-center gap-3">
-        {share ? <ShareButton title={share.title} text={share.description} label="Share this receipt" /> : null}
+        {share ? <ShareActions title={share.title} text={share.description} label="Share this receipt" /> : null}
         {duo.length === 2 ? <Link href={`/u/${duo[0]}/vs/${duo[1]}`} className="text-ice text-[13px] hover:underline">the whole story of @{duo[0]} and @{duo[1]} →</Link> : null}
       </div>
       <div className="space-y-3">{t.items.map((p) => <PostCard key={p.id} post={p} signedIn={!!v} depth={p.depth} showParent={false} />)}</div>
