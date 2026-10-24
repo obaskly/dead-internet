@@ -1,0 +1,303 @@
+import * as THREE from "three";
+
+/**
+ * Materials. Almost everything is a MeshStandardMaterial that has been patched with a few lines of shader, so it keeps the scene's lighting,
+ * shadows and fog but can add what a plain material can't: noise on the grass, slab lines on the pavement, windows that glow at night,
+ * trees that sway. The values the patches share (time, how dark it is) live in `U` and are updated once per frame.
+ */
+
+export const U = {
+  time: { value: 0 },
+  /** 0 by day, 1 at night */
+  night: { value: 0 },
+  /** wind strength, 0..1 */
+  wind: { value: 0.4 },
+  sunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3) },
+  sunCol: { value: new THREE.Color("#fff1d6") },
+  horizon: { value: new THREE.Color("#9cc7de") },
+  zenith: { value: new THREE.Color("#5f9cc4") },
+};
+
+export const GLSL_NOISE = /* glsl */ `
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vnoise(vec2 p){
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p){
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 11.7; a *= 0.5; }
+  return s;
+}
+`;
+
+interface Patch {
+  key: string;
+  uniforms?: Record<string, THREE.IUniform>;
+  /** declarations at the top of the vertex shader */
+  vertexHead?: string;
+  /** after the vertex has been placed (`transformed` is the local position) */
+  vertex?: string;
+  fragHead?: string;
+  /** after the base colour has been read (`diffuseColor`) */
+  fragColor?: string;
+  /** after the emissive colour has been read (`totalEmissiveRadiance`) */
+  fragEmissive?: string;
+  /** at the very end, `gl_FragColor` is set */
+  fragEnd?: string;
+}
+
+export function patch<M extends THREE.Material>(m: M, p: Patch): M {
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, p.uniforms ?? {});
+    let v = shader.vertexShader;
+    let f = shader.fragmentShader;
+    if (p.vertexHead) v = v.replace("#include <common>", `#include <common>\n${p.vertexHead}`);
+    if (p.vertex) v = v.replace("#include <begin_vertex>", `#include <begin_vertex>\n${p.vertex}`);
+    if (p.fragHead) f = f.replace("#include <common>", `#include <common>\n${p.fragHead}`);
+    if (p.fragColor) f = f.replace("#include <color_fragment>", `#include <color_fragment>\n${p.fragColor}`);
+    if (p.fragEmissive) f = f.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${p.fragEmissive}`);
+    if (p.fragEnd) f = f.replace("#include <dithering_fragment>", `${p.fragEnd}\n#include <dithering_fragment>`);
+    shader.vertexShader = v;
+    shader.fragmentShader = f;
+  };
+  m.customProgramCacheKey = () => p.key;
+  return m;
+}
+
+const lin = (hex: string) => new THREE.Color(hex);
+
+/** Everything built from a Batch: vertex colours, flat shading. */
+export function solid(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
+}
+
+/** A world-position varying for the ground materials. */
+const WPOS_V = { vertexHead: "varying vec3 vWPos;", vertex: "vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;" };
+
+export function grass(): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, metalness: 0 });
+  return patch(m, {
+    key: "town-grass",
+    ...WPOS_V,
+    fragHead: `varying vec3 vWPos;\n${GLSL_NOISE}`,
+    fragColor: `
+      vec2 gp = vWPos.xz;
+      float big = fbm(gp * 0.021);
+      float fine = vnoise(gp * 1.3);
+      float grit = h21(floor(gp * 5.0));
+      vec3 lush = vec3(0.105, 0.215, 0.055);
+      vec3 sun  = vec3(0.19, 0.30, 0.075);
+      vec3 dry  = vec3(0.27, 0.30, 0.10);
+      vec3 gc = mix(lush, sun, smoothstep(0.30, 0.70, big));
+      gc = mix(gc, dry, smoothstep(0.62, 0.86, fbm(gp * 0.012 + 7.3)) * 0.7);
+      gc *= 0.88 + 0.14 * fine + 0.06 * grit;
+      diffuseColor.rgb = gc;
+    `,
+  });
+}
+
+export function pavement(layer = 1): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer });
+  return patch(m, {
+    key: "town-pavement",
+    ...WPOS_V,
+    fragHead: `varying vec3 vWPos;\n${GLSL_NOISE}`,
+    fragColor: `
+      vec2 gp = vWPos.xz;
+      vec2 cell = fract(gp / vec2(1.2, 0.8));
+      float seam = step(cell.x, 0.035) + step(cell.y, 0.05);
+      float tone = 0.9 + 0.2 * h21(floor(gp / vec2(1.2, 0.8)));
+      vec3 pc = vec3(0.50, 0.49, 0.46) * tone;
+      pc *= 0.93 + 0.12 * vnoise(gp * 2.5);
+      pc = mix(pc, pc * 0.62, clamp(seam, 0.0, 1.0));
+      diffuseColor.rgb = pc;
+    `,
+  });
+}
+
+export function asphalt(): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.9, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  return patch(m, {
+    key: "town-asphalt",
+    ...WPOS_V,
+    fragHead: `varying vec3 vWPos;\n${GLSL_NOISE}`,
+    fragColor: `
+      vec2 gp = vWPos.xz;
+      float speck = vnoise(gp * 11.0) * 0.5 + vnoise(gp * 31.0) * 0.5;
+      float patchy = fbm(gp * 0.09);
+      vec3 ac = vec3(0.075, 0.078, 0.085);
+      ac *= 0.82 + 0.4 * speck;
+      ac = mix(ac, ac * 1.35, smoothstep(0.55, 0.75, patchy) * 0.7);
+      ac = mix(ac, ac * 0.7, smoothstep(0.30, 0.18, patchy) * 0.6);
+      diffuseColor.rgb = ac;
+    `,
+  });
+}
+
+/** Paint on the road: a flat colour that sits above the asphalt. */
+export function paint(hex: string, layer = 3): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: hex, roughness: 0.8, metalness: 0, polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer });
+}
+
+/** Flat colour ground (plazas, lawns, sand) with a bit of grain. */
+export function ground(hex: string, layer: number, grain = 0.12): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ color: hex, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer, vertexColors: true });
+  return patch(m, {
+    key: `town-ground-${grain}`,
+    ...WPOS_V,
+    fragHead: `varying vec3 vWPos;\n${GLSL_NOISE}`,
+    fragColor: `diffuseColor.rgb *= ${(1 - grain).toFixed(3)} + ${(grain * 2).toFixed(3)} * (vnoise(vWPos.xz * 3.1) * 0.6 + vnoise(vWPos.xz * 13.0) * 0.4);`,
+  });
+}
+
+/** Window panes: glass by day, a warm (or flickering blue) glow behind it at night. `aWin` = (state, seed) per instance. */
+export function windows(): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.18, metalness: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  return patch(m, {
+    key: "town-windows",
+    uniforms: { uTime: U.time, uNight: U.night, uDay: { value: lin("#6d8ea3") }, uDark: { value: lin("#1d2a36") } },
+    vertexHead: "attribute vec2 aWin; varying vec2 vWin;",
+    vertex: "vWin = aWin;",
+    fragHead: "varying vec2 vWin; uniform float uTime; uniform float uNight; uniform vec3 uDay; uniform vec3 uDark;",
+    fragColor: `
+      float lit = step(0.5, vWin.x) * step(vWin.x, 1.5);
+      float tv = step(1.5, vWin.x) * step(vWin.x, 2.5);
+      float curtain = step(2.5, vWin.x);
+      vec3 glass = mix(uDay, uDark, uNight);
+      // a curtain drawn: a pale cloth, dark at night
+      glass = mix(glass, mix(vec3(0.55, 0.5, 0.42), vec3(0.12, 0.1, 0.09), uNight), curtain);
+      diffuseColor.rgb = glass;
+    `,
+    fragEmissive: `
+      float sd = vWin.y;
+      float lit2 = step(0.5, vWin.x) * step(vWin.x, 1.5);
+      float tv2 = step(1.5, vWin.x) * step(vWin.x, 2.5);
+      vec3 warm = mix(vec3(1.0, 0.66, 0.30), vec3(1.0, 0.82, 0.52), fract(sd * 7.0));
+      float flick = 0.55 + 0.45 * sin(uTime * (6.0 + fract(sd * 13.0) * 5.0) + sd * 40.0) * sin(uTime * 2.3 + sd * 9.0);
+      vec3 blue = vec3(0.35, 0.55, 1.0) * flick;
+      float glow = 0.12 + 1.9 * uNight;
+      totalEmissiveRadiance += (warm * lit2 + blue * tv2) * glow;
+    `,
+  });
+}
+
+/** Tree crowns and hedges: a slow sway, stronger near the top. Colour per instance. */
+export function foliage(): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.95, metalness: 0, flatShading: true });
+  return patch(m, {
+    key: "town-foliage",
+    uniforms: { uTime: U.time, uWind: U.wind },
+    vertexHead: "uniform float uTime; uniform float uWind;",
+    vertex: `
+      #ifdef USE_INSTANCING
+        vec3 ip = vec3(instanceMatrix[3][0], 0.0, instanceMatrix[3][2]);
+      #else
+        vec3 ip = vec3(0.0);
+      #endif
+      float sw = sin(uTime * 1.3 + ip.x * 0.37 + ip.z * 0.23) * 0.5 + sin(uTime * 2.1 + ip.x * 0.11) * 0.25;
+      transformed.x += sw * 0.07 * uWind * (transformed.y + 1.0);
+      transformed.z += cos(uTime * 1.1 + ip.z * 0.31) * 0.05 * uWind * (transformed.y + 1.0);
+    `,
+  });
+}
+
+/** Lamps, bulbs and neon: bright at night, a dull glass by day. Per-instance colour is the lamp's own. */
+export function glow(): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.4, metalness: 0, emissive: "#ffffff", emissiveIntensity: 0 });
+  return patch(m, {
+    key: "town-glow",
+    uniforms: { uNight: U.night },
+    fragHead: "uniform float uNight;",
+    fragEmissive: "totalEmissiveRadiance = diffuseColor.rgb * (0.08 + 3.2 * uNight);",
+  });
+}
+
+/**
+ * The sea. A flat plane with moving ripples, bluer where it is deep, glints where the sun is, a bright edge where it meets the sand, and
+ * a long fade into the horizon colour. Written by hand (no lighting model) so it can be cheap and look the way it should.
+ */
+export function sea(shore: number): THREE.ShaderMaterial {
+  const m = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: true,
+    uniforms: THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      {
+        uTime: U.time,
+        uNight: U.night,
+        uSunDir: U.sunDir,
+        uSunCol: U.sunCol,
+        uHorizon: U.horizon,
+        uZenith: U.zenith,
+        uShore: { value: shore },
+        uShallow: { value: lin("#4fb3b4") },
+        uDeep: { value: lin("#0f4a6e") },
+      },
+    ]),
+    vertexShader: /* glsl */ `
+      #include <fog_pars_vertex>
+      varying vec3 vW;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vW = w.xyz;
+        vec4 mvPosition = viewMatrix * w;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <fog_pars_fragment>
+      uniform float uTime, uNight, uShore;
+      uniform vec3 uSunDir, uSunCol, uHorizon, uZenith, uShallow, uDeep;
+      varying vec3 vW;
+      ${GLSL_NOISE}
+      float height(vec2 p, float t) {
+        float h = 0.0;
+        h += vnoise(p * 0.16 + vec2(t * 0.10, t * 0.05)) * 1.0;
+        h += vnoise(p * 0.45 - vec2(t * 0.17, -t * 0.09)) * 0.45;
+        h += vnoise(p * 1.30 + vec2(-t * 0.30, t * 0.22)) * 0.16;
+        return h;
+      }
+      void main() {
+        vec2 p = vW.xz;
+        float t = uTime;
+        float e = 0.35;
+        float h0 = height(p, t);
+        float hx = height(p + vec2(e, 0.0), t);
+        float hz = height(p + vec2(0.0, e), t);
+        vec3 n = normalize(vec3(-(hx - h0) * 1.3, e, -(hz - h0) * 1.3));
+        vec3 V = normalize(cameraPosition - vW);
+        float depth = clamp((vW.z - uShore) / 46.0, 0.0, 1.0);
+        vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 1.0, pow(depth, 0.6)));
+        float lightK = mix(1.0, 0.18, uNight);
+        body *= lightK;
+        float fres = pow(1.0 - max(dot(n, V), 0.0), 3.5);
+        vec3 sky = mix(uHorizon, uZenith, 0.35);
+        vec3 col = mix(body, sky, clamp(fres * 0.85 + 0.08, 0.0, 1.0));
+        vec3 R = reflect(-normalize(uSunDir), n);
+        float spec = pow(max(dot(R, V), 0.0), 110.0);
+        col += uSunCol * spec * 1.6 * (1.0 - uNight * 0.6);
+        // sparkle on the crests
+        float sp = smoothstep(0.93, 1.0, vnoise(p * 2.2 + vec2(t * 0.8, -t * 0.5))) * (1.0 - uNight * 0.7);
+        col += uSunCol * sp * 0.18;
+        // foam where the water meets the sand: a band that breathes in and out
+        float edge = vW.z - uShore;
+        float breathe = 0.5 + 0.5 * sin(t * 0.7 + p.x * 0.09 + vnoise(p * 0.3) * 3.0);
+        float lap = 1.4 + breathe * 2.2;
+        float foam = smoothstep(lap, lap - 1.1, edge) * smoothstep(-0.5, 0.2, edge);
+        foam *= 0.55 + 0.45 * vnoise(p * 2.7 + t * 0.4);
+        col = mix(col, vec3(0.92, 0.96, 0.97) * mix(1.0, 0.35, uNight), clamp(foam, 0.0, 1.0) * 0.85);
+        float alpha = mix(0.38, 0.96, smoothstep(0.0, 0.16, depth));
+        alpha = max(alpha, foam * 0.9);
+        alpha *= smoothstep(-1.0, 0.6, edge);
+        gl_FragColor = vec4(col, alpha);
+        #include <fog_fragment>
+      }
+    `,
+  });
+  return m;
+}

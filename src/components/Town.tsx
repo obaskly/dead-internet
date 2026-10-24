@@ -19,29 +19,40 @@ export function Town({ initial }: { initial: TownView }) {
   const host = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const scene = useRef<TownScene | null>(null);
+  const layoutRev = useRef(initial.layout.rev);
   const [people, setPeople] = useState<TownPerson[]>(initial.people);
   const [now, setNow] = useState(initial.now);
   const [picked, setPicked] = useState<Pick>(null);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
-  const layout = initial.layout;
+  // the map only changes when the town is rebuilt on the server; the people move on it every few seconds
+  const [layout, setLayout] = useState(initial.layout);
+  const latest = useRef({ people: initial.people, now: initial.now, picked: null as Pick });
+  latest.current.people = people;
+  latest.current.now = now;
+  latest.current.picked = picked;
 
   useEffect(() => {
     let cancelled = false;
     let made: TownScene | null = null;
+    setState("loading");
     (async () => {
       try {
         const { TownScene } = await import("./townScene");
         if (cancelled || !host.current || !overlay.current) return;
-        made = new TownScene(host.current, overlay.current, layout, initial.people, initial.now, {
+        made = new TownScene(host.current, overlay.current, layout, latest.current.people, latest.current.now, {
           onPick: (p) => {
             setPicked(p);
             made?.select(p);
           },
           onHover: () => {},
         });
+        made.select(latest.current.picked, false);
         scene.current = made;
         setState("ready");
-      } catch {
+      } catch (e) {
+        console.error("the town could not be drawn", e);
+        made?.dispose();
+        made = null;
         if (!cancelled) setState("failed");
       }
     })();
@@ -50,9 +61,7 @@ export function Town({ initial }: { initial: TownView }) {
       made?.dispose();
       scene.current = null;
     };
-    // the scene is built once; later data arrives through setPeople
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [layout]);
 
   useEffect(() => {
     let stop = false;
@@ -65,6 +74,20 @@ export function Town({ initial }: { initial: TownView }) {
         if (stop) return;
         setPeople(v.people);
         setNow(v.now);
+        if (v.rev !== layoutRev.current) {
+          // the town was redrawn while this page was open: fetch the new map and rebuild
+          const full = await fetch("/api/town", { cache: "no-store" });
+          if (!full.ok || stop) return;
+          const next = (await full.json()) as TownView;
+          if (stop) return;
+          layoutRev.current = next.layout.rev;
+          setPeople(next.people);
+          setNow(next.now);
+          latest.current.people = next.people;
+          latest.current.now = next.now;
+          setLayout(next.layout);
+          return;
+        }
         scene.current?.setPeople(v.people, v.now);
       } catch {
         /* the next tick will try again */
@@ -161,6 +184,7 @@ function Card({ picked, byUser, people, layout, onClose, onChoose }: { picked: N
     const p = byUser.get(u);
     if (!p) return null;
     const district = layout.districts.find((d) => d.id === p.district)?.name;
+    const home = layout.homes.find((h) => h.owner === p.username);
     body = (
       <>
         <div className="flex items-center gap-3">
@@ -172,6 +196,7 @@ function Card({ picked, byUser, people, layout, onClose, onChoose }: { picked: N
         </div>
         <div className="mt-3 text-[13px]"><span className={p.doing === "asleep" || p.doing === "away" ? "text-dim" : "text-signal"}>●</span> {p.label}</div>
         {picked.type === "person" ? <div className="text-[12px] text-faint mt-0.5">Lives in {district}</div> : null}
+        {picked.type === "home" && home ? <div className="text-[12px] text-faint mt-0.5">{home.address}{district ? ` · ${district}` : ""}</div> : null}
         {p.bubble ? (
           <Link href={`/p/${p.bubble.postId}`} className="block mt-3 border border-line bg-deep p-2.5 text-[13px] leading-snug hover:border-signal-dim">
             {p.bubble.replyTo ? <span className="text-faint">to @{p.bubble.replyTo} · </span> : null}“{p.bubble.text}”

@@ -1,10 +1,10 @@
 import type { DB } from "../db";
-import type { Doing, TownBubble, TownPeopleView, TownPerson, TownPlace, TownView } from "@/lib/town";
+import type { Doing, TownBubble, TownHome, TownLayout, TownPeopleView, TownPerson, TownPlace, TownView } from "@/lib/town";
 import type { Character } from "../world/types";
 import { availabilityAt, listAiCharacters } from "../world/characters";
 import { dayOfWeek, hourOfDay, MIN, simNow } from "../clock";
 import { oneLine } from "../util/text";
-import { buildLayout, districtFor, seeded, workplaceFor } from "./layout";
+import { buildLayout, seeded, workplaceFor } from "./layout";
 import { bodyLook } from "./look";
 
 /**
@@ -74,9 +74,20 @@ function spotAt(p: TownPlace, who: string): { x: number; z: number } {
   }
   const fx = Math.sin(p.rot);
   const fz = Math.cos(p.rot);
-  const out = p.d / 2 + (p.shape === "hall" ? 5 : 1.4) + r() * 3;
-  const side = (r() - 0.5) * (p.w + 2);
+  // the pavement is 2 wide and a building stands 0.8-1.5 back from it: stay in the strip in front of the door
+  const out = p.d / 2 + (p.shape === "hall" ? 1.6 : 1.0) + r() * 0.7;
+  const side = (r() - 0.5) * (p.w * 0.7);
   return { x: p.x + fx * out + fz * side, z: p.z + fz * out - fx * side };
+}
+
+/** A spot in a home's front garden, between the house and the pavement. */
+function gardenSpot(h: TownHome): { x: number; z: number } {
+  const r = seeded(`yard:${h.owner}`);
+  const fx = Math.sin(h.rot);
+  const fz = Math.cos(h.rot);
+  const out = h.d / 2 + 0.75;
+  const side = (r() - 0.5) * h.w * 0.55;
+  return { x: h.x + fx * out + fz * side, z: h.z + fz * out - fx * side };
 }
 
 const round = (n: number) => Math.round(n * 10) / 10;
@@ -103,7 +114,7 @@ function bubbles(db: DB, now: number): Map<string, TownBubble> {
   return out;
 }
 
-export function townPeople(db: DB, now = simNow(db)): TownPeopleView {
+function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleView } {
   const chars = listAiCharacters(db, { includeDormant: true });
   const layout = buildLayout(chars.map((c) => ({ seq: c.seq, username: c.username, location: c.location })));
   const places = new Map(layout.places.map((p) => [p.id, p]));
@@ -113,9 +124,13 @@ export function townPeople(db: DB, now = simNow(db)): TownPeopleView {
   );
   const said = bubbles(db, now);
 
-  const people: TownPerson[] = chars.map((c) => {
-    const home = homes.get(c.username)!;
-    const district = districtFor(c.location);
+  const districts = new Map(layout.districts.map((d) => [d.id, d]));
+  const people: TownPerson[] = [];
+  for (const c of chars) {
+    // somebody the town has no plot left for is not drawn (the plan has room for far more people than the world allows)
+    const home = homes.get(c.username);
+    if (!home) continue;
+    const district = districts.get(home.district)!;
     const workId = workplaceFor(c.occupation);
     const work = workId ? places.get(workId) ?? null : null;
     const phase = seeded(`phase:${c.id}`)() * SLOT_MS;
@@ -151,9 +166,7 @@ export function townPeople(db: DB, now = simNow(db)): TownPeopleView {
     }
 
     const place = at === "home" ? null : places.get(at)!;
-    const spot = place
-      ? spotAt(place, c.username)
-      : { x: home.x + Math.sin(home.rot) * 4.2 + (seeded(`yard:${c.username}`)() - 0.5) * 2, z: home.z + Math.cos(home.rot) * 4.2 };
+    const spot = place ? spotAt(place, c.username) : gardenSpot(home);
     const label =
       doing === "away" ? "Away for a while"
       : doing === "asleep" ? "Asleep at home"
@@ -161,7 +174,7 @@ export function townPeople(db: DB, now = simNow(db)): TownPeopleView {
       : doing === "out" ? `At ${place!.name}`
       : `At home in ${district.name}`;
 
-    return {
+    people.push({
       username: c.username,
       name: c.name,
       occupation: c.occupation,
@@ -173,10 +186,15 @@ export function townPeople(db: DB, now = simNow(db)): TownPeopleView {
       label,
       x: round(spot.x),
       z: round(spot.z),
+      node: place ? place.node : home.node,
       bubble: doing === "asleep" || doing === "away" ? null : said.get(c.id) ?? null,
-    };
-  });
-  return { now, people };
+    });
+  }
+  return { layout, view: { now, rev: layout.rev, people } };
+}
+
+export function townPeople(db: DB, now = simNow(db)): TownPeopleView {
+  return compute(db, now).view;
 }
 
 let memo: { db: DB; at: number; view: TownView } | null = null;
@@ -185,10 +203,8 @@ let memo: { db: DB; at: number; view: TownView } | null = null;
 export function getTownView(db: DB, o: { fresh?: boolean } = {}): TownView {
   const t = Date.now();
   if (!o.fresh && memo && memo.db === db && t - memo.at < 5000) return memo.view;
-  const now = simNow(db);
-  const { people } = townPeople(db, now);
-  const chars = db.prepare(`SELECT seq, username, location FROM characters WHERE kind = 'ai'`).all() as { seq: number; username: string; location: string }[];
-  const view: TownView = { now, people, layout: buildLayout(chars) };
-  memo = { db, at: t, view };
-  return view;
+  const { layout, view } = compute(db, simNow(db));
+  const full: TownView = { ...view, layout };
+  memo = { db, at: t, view: full };
+  return full;
 }

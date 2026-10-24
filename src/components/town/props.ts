@@ -1,0 +1,236 @@
+import * as THREE from "three";
+import { PAVEMENT, type TownLayout } from "@/lib/town";
+import { Batch, colour, mix, rng } from "./batch";
+import { glowMesh } from "./buildings";
+import { IRON, TIMBER, bench, makeCtx, type GlowRec } from "./facade";
+import { foliage, glow, solid, U } from "./materials";
+import { car } from "./open";
+import { along, polylineLength, type StreetIndex } from "./roads";
+import type { Surface } from "./ground";
+
+/**
+ * What stands in the street rather than in a lot: trees, lamp posts (and the pools of light they throw at night), benches round the
+ * squares, parked cars. Trees and lamp bulbs are instanced; the rest is merged into one mesh.
+ */
+
+export interface Props {
+  group: THREE.Group;
+  /** where every lamp is, so something else (a moth, a flicker) can use them */
+  lamps: [number, number][];
+  dispose(): void;
+}
+
+/** How far into autumn the year is, 0..1 (the town keeps the real calendar). */
+export function autumnAt(now: number): number {
+  const month = new Date(now).getUTCMonth();
+  return [0, 0, 0, 0, 0, 0, 0, 0.15, 0.4, 0.75, 1, 0.55][month];
+}
+
+const GREENS = ["#4f7f3a", "#5a8a3f", "#46742f", "#68944a", "#3f6b30", "#5f8f45"];
+const AUTUMN = ["#c9792b", "#d9a02b", "#a8532a", "#b9892b", "#8f6a2b", "#9a4a2a"];
+const PINE = ["#2f5a3a", "#2a5034", "#35603f"];
+
+function treeColour(r: () => number, autumn: number): THREE.Color {
+  const g = colour(GREENS[Math.floor(r() * GREENS.length)]);
+  if (r() >= autumn) return g;
+  return mix(g, AUTUMN[Math.floor(r() * AUTUMN.length)], 0.55 + r() * 0.45);
+}
+
+/** A soft pool of warm light on the ground under a lamp; only there at night. */
+function lightPool(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -6,
+    polygonOffsetUnits: -6,
+    uniforms: { uNight: U.night },
+    vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }",
+    fragmentShader: `
+      varying vec2 vUv; uniform float uNight;
+      void main(){
+        float r = length(vUv - 0.5) * 2.0;
+        float a = pow(clamp(1.0 - r, 0.0, 1.0), 2.0) * 0.42 * smoothstep(0.1, 0.7, uNight);
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(vec3(1.0, 0.72, 0.4) * a, 1.0);
+      }`,
+  });
+}
+
+export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Surface, now: number): Props {
+  const group = new THREE.Group();
+  group.name = "props";
+  const disposables: { dispose(): void }[] = [];
+  const own = <T extends { dispose(): void }>(x: T): T => (disposables.push(x), x);
+
+  // ------------------------------------------------------------------ trees
+  const autumn = autumnAt(now);
+  const trees = layout.trees;
+  const tr = rng("trees");
+  const trunk = own(new THREE.CylinderGeometry(0.13, 0.22, 1, 6).translate(0, 0.5, 0));
+  const blob = own(new THREE.IcosahedronGeometry(1, 1));
+  const cone = own(new THREE.ConeGeometry(1, 2.2, 7).translate(0, 1.1, 0));
+  const trunkMat = own(new THREE.MeshStandardMaterial({ color: "#5a4330", roughness: 1, flatShading: true }));
+  const leafMat = own(foliage());
+  const kinds: number[] = trees.map(() => (tr() < 0.16 ? 1 : 0));
+  const round = kinds.filter((k) => k === 0).length;
+  const pines = trees.length - round;
+  const trunks = new THREE.InstancedMesh(trunk, trunkMat, Math.max(1, trees.length));
+  const crownA = new THREE.InstancedMesh(blob, leafMat, Math.max(1, round));
+  const crownB = new THREE.InstancedMesh(blob, leafMat, Math.max(1, round));
+  const pineA = new THREE.InstancedMesh(cone, leafMat, Math.max(1, pines));
+  const pineB = new THREE.InstancedMesh(cone, leafMat, Math.max(1, pines));
+  trunks.count = trees.length;
+  crownA.count = crownB.count = round;
+  pineA.count = pineB.count = pines;
+  const m4 = new THREE.Matrix4();
+  const qq = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const P = new THREE.Vector3();
+  const S = new THREE.Vector3();
+  let ri = 0;
+  let pi = 0;
+  trees.forEach(([x, z, size], i) => {
+    const y = surface(x, z);
+    const spin = tr() * Math.PI * 2;
+    qq.setFromAxisAngle(up, spin);
+    if (kinds[i] === 0) {
+      const th = 1.3 + size * 1.1;
+      const cr = 1.35 * size + 0.5;
+      trunks.setMatrixAt(i, m4.compose(P.set(x, y, z), qq, S.set(size, th, size)));
+      crownA.setMatrixAt(ri, m4.compose(P.set(x, y + th + cr * 0.45, z), qq, S.set(cr, cr * 0.85, cr)));
+      crownB.setMatrixAt(ri, m4.compose(P.set(x + Math.cos(spin) * cr * 0.55, y + th + cr * 0.95, z + Math.sin(spin) * cr * 0.55), qq, S.set(cr * 0.62, cr * 0.55, cr * 0.62)));
+      const c = treeColour(tr, autumn);
+      crownA.setColorAt(ri, c);
+      crownB.setColorAt(ri, mix(c, "#ffffff", 0.08));
+      ri++;
+    } else {
+      const th = 0.9 + size * 0.7;
+      const cr = 1.0 * size + 0.55;
+      trunks.setMatrixAt(i, m4.compose(P.set(x, y, z), qq, S.set(size * 0.8, th, size * 0.8)));
+      pineA.setMatrixAt(pi, m4.compose(P.set(x, y + th - 0.2, z), qq, S.set(cr * 1.1, cr * 1.3, cr * 1.1)));
+      pineB.setMatrixAt(pi, m4.compose(P.set(x, y + th + cr * 1.5, z), qq, S.set(cr * 0.7, cr * 1.0, cr * 0.7)));
+      const c = colour(PINE[Math.floor(tr() * PINE.length)]);
+      pineA.setColorAt(pi, c);
+      pineB.setColorAt(pi, c);
+      pi++;
+    }
+  });
+  for (const mesh of [trunks, crownA, crownB, pineA, pineB]) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    mesh.castShadow = mesh !== trunks;
+    mesh.receiveShadow = false;
+    group.add(mesh);
+    disposables.push(mesh);
+  }
+
+  // ------------------------------------------------------------------ street furniture
+  const b = new Batch();
+  const ctx = makeCtx(b, "props", "lot", "#8a8a8a");
+  const glows: GlowRec[] = [];
+  const lamps: [number, number][] = [];
+  const pools: [number, number][] = [];
+  const r = rng("props");
+
+  const LAMP_GAP: Record<string, number> = { ring: 24, avenue: 22, promenade: 20, street: 28, lane: 38, path: 0 };
+  for (const st of layout.streets) {
+    const gap = LAMP_GAP[st.kind] ?? 0;
+    if (gap > 0) {
+      const off = st.width / 2 + PAVEMENT * 0.3;
+      const pts = along(st.pts, gap, gap / 2);
+      pts.forEach((p, i) => {
+        if (streets.clearance(p.x, p.z, st.id) < 2.8 || streets.inSquare(p.x, p.z, 3)) return;
+        const side = i % 2 ? 1 : -1;
+        const x = p.x + p.nx * off * side;
+        const z = p.z + p.nz * off * side;
+        const y = surface(x, z);
+        // the arm reaches over the road
+        const ax = -p.nx * side;
+        const az = -p.nz * side;
+        const rot = Math.atan2(ax, az);
+        b.cyl(x, y, z, 0.11, 0.075, 4.6, 6, IRON);
+        b.cyl(x, y, z, 0.2, 0.2, 0.35, 6, IRON);
+        b.frame(x, y + 4.6, z, rot, () => {
+          b.box(0, -0.05, 0.5, 0.08, 0.1, 1.1, IRON);
+          b.box(0, -0.2, 1.0, 0.42, 0.14, 0.62, IRON);
+        });
+        const hx = x + ax * 1.0;
+        const hz = z + az * 1.0;
+        glows.push({ x: hx, y: y + 4.34, z: hz, rot, sx: 0.3, sy: 0.08, sz: 0.46, col: "#ffd9a0" });
+        lamps.push([hx, hz]);
+        pools.push([hx, hz]);
+      });
+    }
+  }
+
+  // benches round the squares, facing in
+  for (const q of layout.squares) {
+    const n = q.kind === "green" ? 6 : 5;
+    const rad = q.kind === "green" ? q.r * 0.52 + 2.6 : q.r * 0.68;
+    const a0 = r() * Math.PI * 2;
+    for (let k = 0; k < n; k++) {
+      const a = a0 + (k / n) * Math.PI * 2;
+      const x = q.x + Math.cos(a) * rad;
+      const z = q.z + Math.sin(a) * rad;
+      if (q.kind !== "green" && streets.clearance(x, z) < 0.8) continue;
+      b.frame(0, 0.1, 0, 0, () => bench(b, x, z, Math.atan2(-Math.cos(a), -Math.sin(a)), k % 2 ? TIMBER : "#5a6a4a"));
+    }
+  }
+
+  // parked cars along the kerb
+  const CARS: Record<string, number> = { avenue: 0.3, street: 0.34, lane: 0.22, ring: 0.18 };
+  for (const st of layout.streets) {
+    const chance = CARS[st.kind];
+    if (!chance || polylineLength(st.pts) < 30) continue;
+    const off = st.width / 2 - 1.3;
+    for (const p of along(st.pts, 16, 9)) {
+      if (r() > chance) continue;
+      if (streets.clearance(p.x, p.z, st.id) < 7 || streets.inSquare(p.x, p.z, 6)) continue;
+      const side = r() < 0.5 ? 1 : -1;
+      const x = p.x + p.nx * off * side;
+      const z = p.z + p.nz * off * side;
+      // face the way the traffic on that side goes
+      const rot = Math.atan2(p.dx * side, p.dz * side);
+      car(ctx, x, z, rot);
+    }
+  }
+  for (const g of ctx.glows) glows.push(g);
+
+  const geo = b.geometry();
+  const solidMat = solid();
+  const furniture = new THREE.Mesh(geo, solidMat);
+  furniture.castShadow = true;
+  furniture.receiveShadow = true;
+  group.add(furniture);
+  disposables.push(geo, solidMat);
+
+  const glowMat = glow();
+  const bulbs = glowMesh(glows, glowMat);
+  group.add(bulbs);
+  disposables.push(bulbs.geometry, glowMat, bulbs);
+
+  // light pools under the lamps
+  if (pools.length) {
+    const disc = own(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
+    const poolMat = own(lightPool());
+    const mesh = new THREE.InstancedMesh(disc, poolMat, pools.length);
+    pools.forEach(([x, z], i) => mesh.setMatrixAt(i, m4.compose(P.set(x, 0.1, z), qq.identity(), S.set(11, 1, 11))));
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    mesh.renderOrder = 5;
+    mesh.frustumCulled = true;
+    group.add(mesh);
+    disposables.push(mesh);
+  }
+
+  return {
+    group,
+    lamps,
+    dispose() {
+      for (const d of disposables) d.dispose();
+    },
+  };
+}

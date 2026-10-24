@@ -1,14 +1,50 @@
 /** The shape of the town as the browser receives it (`/api/town`). Built in `src/server/town/`; shared here so the page and the scene agree. */
 
-export type DistrictId = "harbour" | "oldtown" | "orlin" | "civic" | "calder" | "marrow" | "brightwater";
+/** The edges of the world. Three walls (west, east, north) and the open sea to the south: nothing is known about what is beyond them. */
+export const WORLD = {
+  west: -150,
+  east: 110,
+  north: -110,
+  /** z where the sea starts */
+  shore: 74,
+  /** how tall the three walls are (nobody has seen the top) */
+  wallHeight: 170,
+} as const;
+
+export type DistrictId = "harbour" | "oldtown" | "orlin" | "civic" | "calder" | "marrow" | "brightwater" | "westfield";
 
 export interface TownDistrict {
   id: DistrictId;
   name: string;
+  /** the district's heart: its square, and where its lots are counted from */
   x: number;
   z: number;
   r: number;
   tint: string;
+  /** the cell the district owns: [x0, z0, x1, z1] */
+  rect: [number, number, number, number];
+}
+
+export type StreetKind = "ring" | "avenue" | "street" | "lane" | "promenade" | "path";
+
+export interface TownStreet {
+  id: string;
+  name: string;
+  /** the width of the asphalt; a pavement of PAVEMENT is added each side */
+  width: number;
+  kind: StreetKind;
+  pts: [number, number][];
+}
+
+/** The pavement either side of a road. */
+export const PAVEMENT = 2;
+
+export interface TownSquare {
+  name: string;
+  x: number;
+  z: number;
+  r: number;
+  kind: "plaza" | "circle" | "green";
 }
 
 export type PlaceKind = "work" | "leisure" | "both";
@@ -26,12 +62,17 @@ export interface TownPlace {
   w: number;
   d: number;
   h: number;
-  /** which way the front door faces, radians around Y */
+  /** which way the front door faces, radians around Y: the front is (sin rot, cos rot) */
   rot: number;
   color: string;
+  /** the walking-graph node in front of the door */
+  node: number;
 }
 
-export type HomeStyle = "townhouse" | "terrace" | "flat" | "cottage" | "villa";
+export type HomeStyle = "townhouse" | "terrace" | "flat" | "cottage" | "villa" | "modern";
+
+/** How far a house front stands back from the edge of the pavement: the front garden (the plan sets the plot, the scene draws the garden). */
+export const SETBACK: Record<HomeStyle, number> = { townhouse: 1.4, terrace: 1.2, flat: 1.8, cottage: 2.2, villa: 3, modern: 2.5 };
 
 export interface TownHome {
   /** the resident's username */
@@ -44,18 +85,46 @@ export interface TownHome {
   wall: string;
   roof: string;
   floors: number;
+  /** footprint: w across the front, d deep */
+  w: number;
+  d: number;
+  /** the walking-graph node in front of the door */
+  node: number;
+  /** "14 Eastgate" */
+  address: string;
+}
+
+/** A plot nobody lives on (yet): an empty house, a building site, or a garden plot. */
+export interface TownLot {
+  id: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  rot: number;
+  style: HomeStyle;
+  wall: string;
+  roof: string;
+  floors: number;
+  w: number;
+  d: number;
+  use: "vacant" | "site" | "plot";
+  address: string;
 }
 
 export interface TownLayout {
+  /** changes whenever a house moves or a road is added: a browser holding another one must fetch the layout again */
+  rev: string;
   districts: TownDistrict[];
-  /** road segments between district squares: [x1, z1, x2, z2] */
-  roads: [number, number, number, number][];
-  /** which district squares are joined by a road (walking routes follow these) */
-  links: [DistrictId, DistrictId][];
+  streets: TownStreet[];
+  squares: TownSquare[];
+  /** the walking graph: points on the middle of the roads, and which pairs are joined [a, b, width of the road] */
+  nodes: [number, number][];
+  edges: [number, number, number][];
   places: TownPlace[];
   homes: TownHome[];
+  spare: TownLot[];
+  /** [x, z, size] */
   trees: [number, number, number][];
-  /** z beyond which the sea starts */
   shore: number;
 }
 
@@ -92,13 +161,18 @@ export interface TownPerson {
   /** place id, or "home" */
   at: string;
   label: string;
+  /** where they stand (a spot at the door of the place, or on an open place) */
   x: number;
   z: number;
+  /** the walking-graph node nearest that spot */
+  node: number;
   bubble: TownBubble | null;
 }
 
 export interface TownPeopleView {
   now: number;
+  /** the `rev` of the layout these people were placed on */
+  rev: string;
   people: TownPerson[];
 }
 

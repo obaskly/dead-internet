@@ -1,88 +1,21 @@
-import type { DistrictId, HomeStyle, PlaceKind, PlaceShape, TownDistrict, TownHome, TownLayout, TownPlace } from "@/lib/town";
+import type { DistrictId, HomeStyle, TownHome, TownLayout, TownLot, TownPlace } from "@/lib/town";
+import { PAVEMENT, WORLD } from "@/lib/town";
 import { hashString } from "../util/rng";
+import {
+  boxCircleClash, boxesClash, footprint, makePoly, pointInBox, project, r1, r2, sampleAt, seeded,
+  type Box, type Poly, type V,
+} from "./geometry";
+import { DISTRICTS, LOT_STYLES, OVERFLOW_DISTRICT, PLACE_DEFS, SHORE, SQUARES, STREETS, type DistrictDef, type PlaceDef, type StreetDef } from "./plan";
+
+export { seeded } from "./geometry";
+export { DISTRICTS, SHORE } from "./plan";
 
 /**
- * Port Vesper as a place: seven districts around a harbour, the workplaces and haunts the residents already talk about, and one house per
- * resident in the district their character sheet says they live in. Everything here is worked out from code and the residents' rows (no
- * randomness that isn't seeded by a stable string), so the town looks the same on every visit and a new resident gets a new house without
- * moving anyone else's: houses are handed out in arrival order (seq), and the places are placed first, from a fixed list.
+ * Port Vesper as a place. The streets, the squares, the workplaces and haunts and every plot a house could stand on come from `plan.ts`
+ * and are the same whoever lives in town. A resident only picks a plot: the k-th resident of a district gets that district's k-th plot
+ * (nearest its heart first), so a newcomer takes the next free one and nobody has to move. Plots left over show as empty houses,
+ * building sites and garden plots.
  */
-
-export const SHORE = 74;
-
-interface DistrictDef extends TownDistrict {
-  match: RegExp;
-  style: HomeStyle;
-  walls: string[];
-  roofs: string[];
-}
-
-export const DISTRICTS: DistrictDef[] = [
-  { id: "harbour", name: "Harbour Quarter", match: /harbou?r/i, x: 6, z: 42, r: 28, tint: "#2c4652", style: "townhouse", walls: ["#d9c7a7", "#c9d6d8", "#e0b89a", "#b9cfc4"], roofs: ["#3f5d6b", "#6b4a3f", "#2f4b57"] },
-  { id: "oldtown", name: "Old Town", match: /old town/i, x: -18, z: 4, r: 27, tint: "#4a3f35", style: "townhouse", walls: ["#e3d3b5", "#d8b99a", "#cdbfa8", "#e8c9a0"], roofs: ["#8a4b3a", "#6e3d32", "#7b5a3d"] },
-  { id: "orlin", name: "Orlin Row", match: /orlin/i, x: 40, z: 2, r: 24, tint: "#45354d", style: "terrace", walls: ["#c47a6a", "#7a8fb5", "#d8b25c", "#8bb59a", "#b98ac9"], roofs: ["#34303f", "#3d2f35"] },
-  { id: "civic", name: "Civic Quarter", match: /civic/i, x: -64, z: 22, r: 24, tint: "#38404c", style: "flat", walls: ["#bfc6cf", "#a9b4bf", "#cfc8bb"], roofs: ["#4b525c", "#5a5f66"] },
-  { id: "calder", name: "Calder Heights", match: /calder/i, x: -32, z: -52, r: 30, tint: "#334c38", style: "cottage", walls: ["#efe6d2", "#d9e2cf", "#e6d6c0", "#c9d8e0"], roofs: ["#5c6e46", "#7a4f3a", "#4d5c6b"] },
-  { id: "marrow", name: "New Marrow", match: /marrow/i, x: 44, z: -50, r: 30, tint: "#4a4231", style: "terrace", walls: ["#b5735a", "#a8846a", "#c09a74", "#9a6a55"], roofs: ["#3b3330", "#4a3b33"] },
-  { id: "brightwater", name: "Brightwater", match: /brightwater/i, x: -104, z: 48, r: 24, tint: "#2d4b45", style: "villa", walls: ["#f4f1ea", "#e9eef0", "#f0e6d8"], roofs: ["#2e4a5c", "#3b5a50", "#5b6b78"] },
-];
-
-export const LINKS: [DistrictId, DistrictId][] = [
-  ["oldtown", "harbour"], ["oldtown", "orlin"], ["oldtown", "civic"], ["oldtown", "calder"], ["orlin", "marrow"], ["orlin", "harbour"],
-  ["civic", "brightwater"], ["civic", "calder"], ["calder", "marrow"], ["harbour", "civic"],
-];
-
-interface PlaceDef {
-  id: string;
-  name: string;
-  district: DistrictId;
-  kind: PlaceKind;
-  shape: PlaceShape;
-  w: number;
-  d: number;
-  h: number;
-  color: string;
-  /** a fixed spot (the pier, the beach); everything else is placed */
-  at?: { x: number; z: number; rot: number };
-}
-
-/** Order matters: places are put down first, in this order, then the houses fill the gaps. Append new places at the END of a district's list. */
-export const PLACE_DEFS: PlaceDef[] = [
-  { id: "pier", name: "The Pier", district: "harbour", kind: "leisure", shape: "pier", w: 6, d: 26, h: 1, color: "#7a6448", at: { x: 14, z: SHORE + 11, rot: 0 } },
-  { id: "beach", name: "Brightwater Beach", district: "brightwater", kind: "leisure", shape: "beach", w: 34, d: 9, h: 0.2, color: "#d8c79a", at: { x: -104, z: SHORE + 1, rot: 0 } },
-  { id: "lumen", name: "Lumen Labs", district: "harbour", kind: "work", shape: "tower", w: 10, d: 9, h: 16, color: "#6ee7d8" },
-  { id: "port", name: "Port Authority", district: "harbour", kind: "work", shape: "block", w: 12, d: 9, h: 9, color: "#8aa1b1" },
-  { id: "hotel", name: "Harbourview Hotel", district: "harbour", kind: "work", shape: "tower", w: 11, d: 10, h: 20, color: "#d9c39a" },
-  { id: "radio", name: "Harbour FM", district: "harbour", kind: "work", shape: "shop", w: 6, d: 6, h: 6, color: "#ff7a90" },
-  { id: "tacos", name: "Sergio's Tacos", district: "harbour", kind: "both", shape: "truck", w: 5, d: 3, h: 3, color: "#ffb020" },
-  { id: "ledger", name: "The Vesper Ledger", district: "oldtown", kind: "work", shape: "block", w: 10, d: 8, h: 10, color: "#c9b58f" },
-  { id: "museum", name: "Maritime Museum", district: "oldtown", kind: "work", shape: "hall", w: 13, d: 10, h: 9, color: "#e7dcc5" },
-  { id: "bakery", name: "Bellini's Bakery", district: "oldtown", kind: "both", shape: "shop", w: 6, d: 6, h: 6, color: "#f2c48d" },
-  { id: "anchor", name: "The Anchor", district: "oldtown", kind: "leisure", shape: "shop", w: 8, d: 7, h: 6, color: "#7d4a35" },
-  { id: "market", name: "Old Town Market", district: "oldtown", kind: "leisure", shape: "market", w: 12, d: 10, h: 3, color: "#d76b4b" },
-  { id: "park", name: "Lantern Park", district: "oldtown", kind: "leisure", shape: "park", w: 14, d: 14, h: 0.3, color: "#4f8a4f" },
-  { id: "playhouse", name: "Vesper Playhouse", district: "oldtown", kind: "work", shape: "hall", w: 12, d: 10, h: 11, color: "#a33b4a" },
-  { id: "grindhouse", name: "Grindhouse Café", district: "orlin", kind: "both", shape: "shop", w: 8, d: 7, h: 6, color: "#3dffa0" },
-  { id: "fade", name: "Fade Theory", district: "orlin", kind: "work", shape: "shop", w: 6, d: 6, h: 5, color: "#5ad7ff" },
-  { id: "studios", name: "Orlin Row Studios", district: "orlin", kind: "work", shape: "block", w: 10, d: 8, h: 8, color: "#c792ff" },
-  { id: "hall", name: "City Hall", district: "civic", kind: "work", shape: "hall", w: 14, d: 11, h: 12, color: "#d6d2c4" },
-  { id: "court", name: "Courthouse", district: "civic", kind: "work", shape: "hall", w: 11, d: 9, h: 10, color: "#bdb6a4" },
-  { id: "hospital", name: "Port Vesper General", district: "civic", kind: "work", shape: "tower", w: 14, d: 11, h: 15, color: "#e9f1f4" },
-  { id: "police", name: "Police Station", district: "civic", kind: "work", shape: "block", w: 9, d: 8, h: 7, color: "#4f6d9a" },
-  { id: "offices", name: "Civic Offices", district: "civic", kind: "work", shape: "tower", w: 9, d: 9, h: 14, color: "#9fb0c0" },
-  { id: "uni", name: "Calder Heights University", district: "calder", kind: "work", shape: "hall", w: 18, d: 13, h: 13, color: "#c8b48c" },
-  { id: "library", name: "City Library", district: "calder", kind: "both", shape: "hall", w: 11, d: 9, h: 9, color: "#b9a27a" },
-  { id: "kestrel", name: "Kestrel Analytics", district: "calder", kind: "work", shape: "tower", w: 9, d: 9, h: 13, color: "#7fb6d8" },
-  { id: "centre", name: "Community Centre", district: "calder", kind: "work", shape: "block", w: 10, d: 8, h: 6, color: "#e0a96d" },
-  { id: "school", name: "New Marrow High", district: "marrow", kind: "work", shape: "hall", w: 14, d: 10, h: 9, color: "#b56b52" },
-  { id: "pitch", name: "New Marrow FC Pitch", district: "marrow", kind: "both", shape: "field", w: 18, d: 12, h: 0.2, color: "#3f8f45" },
-  { id: "depot", name: "Marrow Metro Depot", district: "marrow", kind: "work", shape: "block", w: 14, d: 9, h: 7, color: "#e3b341" },
-  { id: "workshops", name: "Union Hall & Workshops", district: "marrow", kind: "work", shape: "block", w: 11, d: 8, h: 7, color: "#8d8d86" },
-  { id: "gardens", name: "Market Gardens", district: "marrow", kind: "work", shape: "field", w: 16, d: 12, h: 0.2, color: "#6b8f3a" },
-  { id: "capital", name: "Brightwater Capital", district: "brightwater", kind: "work", shape: "tower", w: 9, d: 9, h: 12, color: "#2e3b4e" },
-  { id: "vets", name: "Brightwater Vets", district: "brightwater", kind: "work", shape: "shop", w: 7, d: 6, h: 5, color: "#9cf26b" },
-  { id: "estates", name: "Seaview Estates", district: "brightwater", kind: "work", shape: "shop", w: 7, d: 6, h: 5, color: "#ffd36e" },
-];
 
 /** Where a job is done, from the words of the job title. First match wins, so the specific ones come first. Retired people have no workplace. */
 const WORK_RULES: [RegExp, string][] = [
@@ -122,79 +55,332 @@ export function workplaceFor(occupation: string): string | null {
 }
 
 export function districtFor(location: string): DistrictDef {
-  return DISTRICTS.find((d) => d.match.test(location)) ?? DISTRICTS[1];
+  return DISTRICTS.find((d) => d.match.test(location)) ?? DISTRICTS.find((d) => d.id === "oldtown")!;
 }
 
-const SIZE: Record<HomeStyle, number> = { townhouse: 5, terrace: 5, flat: 6, cottage: 5.5, villa: 7 };
+function districtAt(x: number, z: number): DistrictDef | null {
+  return DISTRICTS.find((d) => x >= d.rect[0] && x < d.rect[2] && z >= d.rect[1] && z < d.rect[3]) ?? null;
+}
 
-interface Placed {
+// ---------------------------------------------------------------------------------------------------------------------------------
+// the skeleton: everything that does not depend on who lives here
+
+interface Corridor {
+  box: Box;
+  street: string;
+}
+
+interface Cand {
+  id: string;
+  district: DistrictId;
+  street: string;
+  side: "a" | "b";
+  s: number;
   x: number;
   z: number;
-  size: number;
+  rot: number;
+  style: HomeStyle;
+  w: number;
+  d: number;
+  wall: string;
+  roof: string;
+  floors: number;
+  address: string;
+  key: number;
+  box: Box;
 }
 
-const roadSegments = (): [number, number, number, number][] =>
-  LINKS.map(([a, b]) => {
-    const A = DISTRICTS.find((d) => d.id === a)!;
-    const B = DISTRICTS.find((d) => d.id === b)!;
-    return [A.x, A.z, B.x, B.z];
-  });
-
-function segDist(px: number, pz: number, [x1, z1, x2, z2]: [number, number, number, number]): number {
-  const dx = x2 - x1;
-  const dz = z2 - z1;
-  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (pz - z1) * dz) / (dx * dx + dz * dz)));
-  return Math.hypot(px - (x1 + t * dx), pz - (z1 + t * dz));
+interface PlacedPlace extends Omit<TownPlace, "node"> {
+  street: string;
+  s: number;
+  box: Box;
 }
 
-/** True when (x, z) belongs to `own` more than to any other district (each district's pull is scaled by its radius). */
-function ownedBy(x: number, z: number, own: DistrictDef): boolean {
-  const mine = Math.hypot(x - own.x, z - own.z) / own.r;
-  return DISTRICTS.every((o) => o.id === own.id || Math.hypot(x - o.x, z - o.z) / o.r > mine + 0.08);
+interface Skeleton {
+  defs: Map<string, StreetDef>;
+  polys: Map<string, Poly>;
+  corridors: Corridor[];
+  places: PlacedPlace[];
+  /** places that found no room (a bug in the plan: the tests insist this is empty) */
+  unplaced: string[];
+  cands: Cand[];
+  byDistrict: Map<DistrictId, Cand[]>;
+  streetTrees: [number, number, number][];
 }
 
-/** Candidate spots in a district, nearest the square first: rings around it, starting at an angle of its own. */
-function* spots(d: DistrictDef, reach = 2.2): Generator<{ x: number; z: number; rot: number }> {
-  const start = (hashString(d.id) % 628) / 100;
-  for (let R = 10; R < d.r * reach; R += 5.5) {
-    const n = Math.max(6, Math.floor((2 * Math.PI * R) / 6.5));
-    for (let i = 0; i < n; i++) {
-      const a = start + (i / n) * Math.PI * 2;
-      const x = d.x + Math.cos(a) * R;
-      const z = d.z + Math.sin(a) * R;
-      // the front faces the district square
-      yield { x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, rot: Math.atan2(d.x - x, d.z - z) };
+/** Map-edge limits for anything built on the ground. */
+const LIMIT = { w: WORLD.west + 6, e: WORLD.east - 6, n: WORLD.north + 6, s: SHORE - 1.5 };
+
+function inside(b: Box): boolean {
+  for (const dx of [-1, 1]) {
+    for (const dz of [-1, 1]) {
+      const x = b.x + b.ax * b.h1 * dx - b.az * b.h2 * dz;
+      const z = b.z + b.az * b.h1 * dx + b.ax * b.h2 * dz;
+      if (x < LIMIT.w || x > LIMIT.e || z < LIMIT.n || z > LIMIT.s) return false;
     }
   }
+  return true;
 }
 
-function placeIn(d: DistrictDef, size: number, taken: Placed[], roads: [number, number, number, number][]): { x: number; z: number; rot: number } {
-  const free = (s: { x: number; z: number }) =>
-    s.z + size / 2 <= SHORE - 3 &&
-    Math.hypot(s.x - d.x, s.z - d.z) >= 7 + size / 2 &&
-    !roads.some((r) => segDist(s.x, s.z, r) < size / 2 + 2.6) &&
-    !taken.some((t) => Math.hypot(t.x - s.x, t.z - s.z) < (t.size + size) / 2 + 1.6);
-  for (const s of spots(d)) if (ownedBy(s.x, s.z, d) && free(s)) return s;
-  // a full district (hundreds of residents): spill over onto its outskirts rather than fail
-  for (const s of spots(d, 4)) if (free(s)) return s;
-  return { x: d.x, z: d.z - d.r * 4 - taken.length, rot: 0 };
+/** How far a building stands back from the pavement, by what it is. */
+const SETBACK: Record<string, number> = { shop: 1.4, block: 1.4, tower: 1.2, hall: 1.5, truck: 0.9, market: 0.8, park: 0.6, field: 0.8, pier: 0, beach: 0 };
+
+function normal(t: { tx: number; tz: number }, side: "a" | "b"): V {
+  return side === "a" ? [-t.tz, t.tx] : [t.tz, -t.tx];
 }
+
+let skeletonMemo: Skeleton | null = null;
+
+function skeleton(): Skeleton {
+  if (skeletonMemo) return skeletonMemo;
+  const defs = new Map(STREETS.map((s) => [s.id, s]));
+  const polys = new Map(STREETS.map((s) => [s.id, makePoly(s.pts)]));
+
+  const corridors: Corridor[] = [];
+  for (const s of STREETS) {
+    const hw = s.width / 2 + PAVEMENT;
+    for (let i = 1; i < s.pts.length; i++) {
+      const [x1, z1] = s.pts[i - 1];
+      const [x2, z2] = s.pts[i];
+      const len = Math.hypot(x2 - x1, z2 - z1);
+      if (len < 0.01) continue;
+      corridors.push({ street: s.id, box: { x: (x1 + x2) / 2, z: (z1 + z2) / 2, ax: (x2 - x1) / len, az: (z2 - z1) / len, h1: len / 2 + hw * 0.6, h2: hw } });
+    }
+  }
+  const hitsStreet = (b: Box, pad: number, except?: string) => corridors.some((c) => c.street !== except && boxesClash(b, c.box, pad));
+  const hitsSquare = (b: Box, pad: number) => SQUARES.some((q) => boxCircleClash(b, q.x, q.z, q.r, pad));
+
+  // ---- places
+  const places: PlacedPlace[] = [];
+  const unplaced: string[] = [];
+  for (const def of PLACE_DEFS) {
+    const base = { id: def.id, name: def.name, district: def.district, kind: def.kind, shape: def.shape, w: def.w, d: def.d, h: def.h, color: def.color };
+    if (def.fixed) {
+      const poly = polys.get(def.fixed.via)!;
+      places.push({ ...base, x: def.fixed.x, z: def.fixed.z, rot: def.fixed.rot, street: def.fixed.via, s: poly.len, box: footprint(def.fixed.x, def.fixed.z, def.fixed.rot, def.w, def.d) });
+      continue;
+    }
+    const found = placeBeside(def, defs, polys, (b) => inside(b) && !hitsStreet(b, 0.6) && !hitsSquare(b, 0.5) && !places.some((p) => boxesClash(b, p.box, 1.4)));
+    if (!found) unplaced.push(def.id);
+    else places.push({ ...base, ...found });
+  }
+
+  // ---- every plot a house could stand on
+  const cands: Cand[] = [];
+  const perSide = new Map<string, number>();
+  for (const st of STREETS) {
+    if (!st.lots) continue;
+    const poly = polys.get(st.id)!;
+    for (const side of st.lots.split("") as ("a" | "b")[]) {
+      let s = 0.8;
+      while (s < poly.len - 1.5) {
+        const probe = sampleAt(poly, Math.min(poly.len, s + 3));
+        const [pnx, pnz] = normal(probe, side);
+        const reach = st.width / 2 + PAVEMENT + 8;
+        const dist = districtAt(probe.x + pnx * reach, probe.z + pnz * reach);
+        if (!dist) {
+          s += 2.5;
+          continue;
+        }
+        const ls = LOT_STYLES[dist.style];
+        const c = sampleAt(poly, s + ls.w / 2);
+        const [nx, nz] = normal(c, side);
+        const off = st.width / 2 + PAVEMENT + ls.setback + ls.d / 2;
+        const x = c.x + nx * off;
+        const z = c.z + nz * off;
+        const rot = Math.atan2(-nx, -nz);
+        const box = footprint(x, z, rot, ls.w, ls.d);
+        const home = districtAt(x, z);
+        const ok = !!home && inside(box) && !hitsStreet(box, 0.5) && !hitsSquare(box, 0.8) && !places.some((p) => boxesClash(box, p.box, 1.2)) && !cands.some((o) => boxesClash(box, o.box, 0.15));
+        if (!ok) {
+          s += 1.5;
+          continue;
+        }
+        const count = (perSide.get(`${st.id}:${side}`) ?? 0) + 1;
+        perSide.set(`${st.id}:${side}`, count);
+        const id = `${st.id}:${side}:${count}`;
+        const r = seeded(`lot:${id}`);
+        const floors = ls.floors[0] + Math.floor(r() * (ls.floors[1] - ls.floors[0] + 1));
+        cands.push({
+          id, district: home.id, street: st.id, side, s: s + ls.w / 2, x: r1(x), z: r1(z), rot: r2(rot), style: dist.style, w: ls.w, d: ls.d,
+          wall: dist.walls[Math.floor(r() * dist.walls.length)], roof: dist.roofs[Math.floor(r() * dist.roofs.length)], floors,
+          address: `${side === "a" ? count * 2 - 1 : count * 2} ${st.name}`,
+          key: Math.hypot(x - home.x, z - home.z) + seeded(`key:${id}`)() * 6,
+          box: footprint(x, z, rot, ls.w, ls.d),
+        });
+        s += ls.w + ls.gap;
+      }
+    }
+  }
+  const byDistrict = new Map<DistrictId, Cand[]>();
+  for (const d of DISTRICTS) byDistrict.set(d.id, []);
+  for (const c of cands) byDistrict.get(c.district)!.push(c);
+  for (const list of byDistrict.values()) list.sort((a, b) => a.key - b.key || (a.id < b.id ? -1 : 1));
+
+  // ---- trees along the streets
+  const streetTrees: [number, number, number][] = [];
+  const doors = cands.map((c) => {
+    const poly = polys.get(c.street)!;
+    const p = sampleAt(poly, c.s);
+    const st = defs.get(c.street)!;
+    const [nx, nz] = normal(p, c.side);
+    return [p.x + nx * (st.width / 2 + 1.2), p.z + nz * (st.width / 2 + 1.2)] as V;
+  });
+  for (const st of STREETS) {
+    if (st.kind === "ring" || st.kind === "path" || st.kind === "lane") continue;
+    const poly = polys.get(st.id)!;
+    const r = seeded(`street-trees:${st.id}`);
+    const gap = st.kind === "avenue" ? 12 : 14;
+    let i = 0;
+    for (let s = 6 + r() * 4; s < poly.len - 4; s += gap, i++) {
+      for (const side of ["a", "b"] as const) {
+        if (st.kind === "promenade" && side === "a") continue;
+        const p = sampleAt(poly, s + (side === "b" ? gap / 2 : 0));
+        if (s + (side === "b" ? gap / 2 : 0) > poly.len - 3) continue;
+        const [nx, nz] = normal(p, side);
+        const off = st.width / 2 + 1.9;
+        const x = p.x + nx * off;
+        const z = p.z + nz * off;
+        if (x < LIMIT.w || x > LIMIT.e || z < LIMIT.n || z > LIMIT.s - 3) continue;
+        if (corridors.some((c) => c.street !== st.id && pointInBox(c.box, x, z, 1.2))) continue;
+        if (SQUARES.some((q) => Math.hypot(x - q.x, z - q.z) < q.r + 1)) continue;
+        if (doors.some(([dx, dz]) => Math.hypot(dx - x, dz - z) < 2.4)) continue;
+        if (places.some((q) => pointInBox(q.box, x, z, 1.4))) continue;
+        streetTrees.push([r1(x), r1(z), r2(0.85 + r() * 0.35)]);
+      }
+    }
+  }
+
+  skeletonMemo = { defs, polys, corridors, places, unplaced, cands, byDistrict, streetTrees };
+  return skeletonMemo;
+}
+
+/** A place beside its street: as close to the wanted spot as it fits, sliding up and down the street. */
+function placeBeside(
+  def: PlaceDef,
+  defs: Map<string, StreetDef>,
+  polys: Map<string, Poly>,
+  fits: (b: Box) => boolean
+): { x: number; z: number; rot: number; street: string; s: number; box: Box } | null {
+  const a = def.anchor!;
+  const st = defs.get(a.street)!;
+  const poly = polys.get(a.street)!;
+  const s0 = project(poly, a.at[0], a.at[1]).s;
+  const setback = SETBACK[def.shape] ?? 1.5;
+  const sides: ("a" | "b")[] = [a.side, a.side === "a" ? "b" : "a"];
+  for (const side of sides) {
+    for (let k = 0; k <= 60; k++) {
+      for (const sign of k === 0 ? [1] : [1, -1]) {
+        const s = s0 + sign * k * 2;
+        if (s < def.w / 2 || s > poly.len - def.w / 2) continue;
+        const c = sampleAt(poly, s);
+        const [nx, nz] = normal(c, side);
+        const off = st.width / 2 + PAVEMENT + setback + def.d / 2;
+        const x = c.x + nx * off;
+        const z = c.z + nz * off;
+        const rot = Math.atan2(-nx, -nz);
+        const box = footprint(x, z, rot, def.w, def.d);
+        if (fits(box)) return { x: r1(x), z: r1(z), rot: r2(rot), street: a.street, s, box };
+      }
+    }
+  }
+  return null;
+}
+
+/** For tests and the map preview. */
+export function townSkeleton() {
+  const k = skeleton();
+  return { streets: STREETS, squares: SQUARES, places: k.places, cands: k.cands, unplaced: k.unplaced, corridors: k.corridors };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// the walking graph
+
+function buildGraph(
+  k: Skeleton,
+  stops: { street: string; s: number }[]
+): { nodes: V[]; edges: [number, number, number][]; nodeOf: number[] } {
+  const nodes: V[] = [];
+  const nodeAt = (x: number, z: number): number => {
+    for (let i = 0; i < nodes.length; i++) if (Math.hypot(nodes[i][0] - x, nodes[i][1] - z) < 0.9) return i;
+    nodes.push([r1(x), r1(z)]);
+    return nodes.length - 1;
+  };
+  const marks = new Map<string, { s: number; n: number }[]>();
+  for (const st of STREETS) marks.set(st.id, []);
+
+  // the bends and ends of every street
+  for (const st of STREETS) {
+    const poly = k.polys.get(st.id)!;
+    poly.pts.forEach(([x, z], i) => marks.get(st.id)!.push({ s: poly.cum[i], n: nodeAt(x, z) }));
+  }
+  // where streets cross
+  for (let i = 0; i < STREETS.length; i++) {
+    for (let j = i + 1; j < STREETS.length; j++) {
+      const A = k.polys.get(STREETS[i].id)!;
+      const B = k.polys.get(STREETS[j].id)!;
+      for (let a = 1; a < A.pts.length; a++) {
+        for (let b = 1; b < B.pts.length; b++) {
+          const [x1, z1] = A.pts[a - 1];
+          const [x2, z2] = A.pts[a];
+          const [x3, z3] = B.pts[b - 1];
+          const [x4, z4] = B.pts[b];
+          const den = (x2 - x1) * (z4 - z3) - (z2 - z1) * (x4 - x3);
+          if (Math.abs(den) < 1e-9) continue;
+          const t = ((x3 - x1) * (z4 - z3) - (z3 - z1) * (x4 - x3)) / den;
+          const u = ((x3 - x1) * (z2 - z1) - (z3 - z1) * (x2 - x1)) / den;
+          const eps = 0.02;
+          if (t < -eps || t > 1 + eps || u < -eps || u > 1 + eps) continue;
+          const n = nodeAt(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t);
+          marks.get(STREETS[i].id)!.push({ s: A.cum[a - 1] + Math.max(0, Math.min(1, t)) * (A.cum[a] - A.cum[a - 1]), n });
+          marks.get(STREETS[j].id)!.push({ s: B.cum[b - 1] + Math.max(0, Math.min(1, u)) * (B.cum[b] - B.cum[b - 1]), n });
+        }
+      }
+    }
+  }
+  // a street that ends beside another one joins it
+  for (const st of STREETS) {
+    const poly = k.polys.get(st.id)!;
+    for (const e of [poly.pts[0], poly.pts[poly.pts.length - 1]]) {
+      for (const o of STREETS) {
+        if (o.id === st.id) continue;
+        const pr = project(k.polys.get(o.id)!, e[0], e[1]);
+        if (pr.d < 0.6) marks.get(o.id)!.push({ s: pr.s, n: nodeAt(e[0], e[1]) });
+      }
+    }
+  }
+  // the door of each house and building that has someone in it
+  const nodeOf = stops.map((p) => {
+    const c = sampleAt(k.polys.get(p.street)!, p.s);
+    const n = nodeAt(c.x, c.z);
+    marks.get(p.street)!.push({ s: p.s, n });
+    return n;
+  });
+
+  const seen = new Set<string>();
+  const edges: [number, number, number][] = [];
+  for (const st of STREETS) {
+    const list = marks.get(st.id)!.sort((a, b) => a.s - b.s);
+    for (let i = 1; i < list.length; i++) {
+      const a = list[i - 1].n;
+      const b = list[i].n;
+      if (a === b) continue;
+      const key = a < b ? `${a}-${b}` : `${b}-${a}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      edges.push([a, b, st.width]);
+    }
+  }
+  return { nodes, edges, nodeOf };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// the town for these residents
 
 export interface HomeOwner {
   seq: number;
   username: string;
   location: string;
-}
-
-/** Deterministic pseudo-random numbers from a string. */
-export function seeded(s: string): () => number {
-  let h = hashString(s) || 1;
-  return () => {
-    h ^= h << 13;
-    h ^= h >>> 17;
-    h ^= h << 5;
-    return ((h >>> 0) % 100000) / 100000;
-  };
 }
 
 const layoutCache = new Map<string, TownLayout>();
@@ -205,48 +391,96 @@ export function buildLayout(owners: HomeOwner[]): TownLayout {
   const key = sorted.map((o) => `${o.username}@${o.location}`).join("|");
   const hit = layoutCache.get(key);
   if (hit) return hit;
+  const k = skeleton();
 
-  const roads = roadSegments();
-  const all: Placed[] = [];
-
-  const places: TownPlace[] = PLACE_DEFS.map((p) => {
-    const d = DISTRICTS.find((x) => x.id === p.district)!;
-    const size = Math.max(p.w, p.d);
-    const at = p.at ?? placeIn(d, size, all, roads);
-    all.push({ x: at.x, z: at.z, size });
-    return { id: p.id, name: p.name, district: p.district, kind: p.kind, shape: p.shape, x: at.x, z: at.z, w: p.w, d: p.d, h: p.h, rot: at.rot, color: p.color };
-  });
-
-  const homes: TownHome[] = sorted.map((o) => {
+  // ---- who lives where
+  const used = new Set<string>();
+  const next = (list: Cand[]) => list.find((c) => !used.has(c.id));
+  const overflow = k.byDistrict.get(OVERFLOW_DISTRICT)!;
+  const everyLot = [...k.cands].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const taken: { owner: string; cand: Cand }[] = [];
+  const residents = new Map<DistrictId, number>();
+  for (const o of sorted) {
     const d = districtFor(o.location);
-    const size = SIZE[d.style];
-    const at = placeIn(d, size, all, roads);
-    all.push({ x: at.x, z: at.z, size });
-    const r = seeded(`home:${o.username}`);
-    const floors = d.style === "flat" ? 3 + Math.floor(r() * 2) : d.style === "townhouse" ? 2 + Math.floor(r() * 2) : d.style === "cottage" ? 1 : 2;
-    return { owner: o.username, district: d.id, x: at.x, z: at.z, rot: at.rot, style: d.style, wall: d.walls[Math.floor(r() * d.walls.length)], roof: d.roofs[Math.floor(r() * d.roofs.length)], floors };
+    residents.set(d.id, (residents.get(d.id) ?? 0) + 1);
+    const lot = next(k.byDistrict.get(d.id)!) ?? next(overflow) ?? next(everyLot);
+    if (!lot) continue;
+    used.add(lot.id);
+    taken.push({ owner: o.username, cand: lot });
+  }
+  const spare: Cand[] = [];
+  for (const d of DISTRICTS) {
+    const want = Math.max(d.minSpare, Math.ceil((residents.get(d.id) ?? 0) * 0.3));
+    const list = k.byDistrict.get(d.id)!;
+    let n = 0;
+    for (const c of list) {
+      if (n >= want) break;
+      if (used.has(c.id)) continue;
+      spare.push(c);
+      n++;
+    }
+  }
+
+  // ---- the walking graph: streets, and a door for every occupied house and building
+  const stops = [...k.places.map((p) => ({ street: p.street, s: p.s })), ...taken.map((t) => ({ street: t.cand.street, s: t.cand.s }))];
+  const g = buildGraph(k, stops);
+
+  const places: TownPlace[] = k.places.map((p, i) => ({
+    id: p.id, name: p.name, district: p.district, kind: p.kind, shape: p.shape, x: p.x, z: p.z, w: p.w, d: p.d, h: p.h, rot: p.rot, color: p.color, node: g.nodeOf[i],
+  }));
+  const homes: TownHome[] = taken.map((t, i) => ({
+    owner: t.owner, district: t.cand.district, x: t.cand.x, z: t.cand.z, rot: t.cand.rot, style: t.cand.style, wall: t.cand.wall, roof: t.cand.roof,
+    floors: t.cand.floors, w: t.cand.w, d: t.cand.d, node: g.nodeOf[k.places.length + i], address: t.cand.address,
+  }));
+  const lots: TownLot[] = spare.map((c) => {
+    const r = seeded(`use:${c.id}`)();
+    const fresh = c.district === "westfield";
+    const use = r < (fresh ? 0.3 : 0.35) ? "vacant" : r < (fresh ? 0.75 : 0.6) ? "site" : "plot";
+    return { id: c.id, district: c.district, x: c.x, z: c.z, rot: c.rot, style: c.style, wall: c.wall, roof: c.roof, floors: c.floors, w: c.w, d: c.d, use, address: c.address };
   });
 
-  const trees: [number, number, number][] = [];
-  const rnd = seeded("trees");
-  for (let i = 0; i < 900 && trees.length < 260; i++) {
-    const x = -150 + rnd() * 260;
-    const z = -100 + rnd() * (SHORE - 4 + 100);
-    if (roads.some((r) => segDist(x, z, r) < 3)) continue;
-    if (all.some((t) => Math.hypot(t.x - x, t.z - z) < t.size / 2 + 2.2)) continue;
-    if (DISTRICTS.some((d) => Math.hypot(d.x - x, d.z - z) < 8)) continue;
-    // fewer trees in the middle of a district, more on its edges and in the countryside between them
-    const nearest = Math.min(...DISTRICTS.map((d) => Math.hypot(d.x - x, d.z - z) / d.r));
-    if (nearest < 0.9 && rnd() < 0.75) continue;
-    trees.push([Math.round(x * 10) / 10, Math.round(z * 10) / 10, Math.round((0.8 + rnd() * 0.7) * 100) / 100]);
+  // ---- wild trees: more where the district is wooded, none on a road, a plot or a building
+  const footprints = [...k.places.map((p) => p.box), ...taken.map((t) => t.cand.box), ...spare.map((c) => c.box)];
+  const trees = [...k.streetTrees];
+  const rnd = seeded("wild-trees");
+  for (const d of DISTRICTS) {
+    const [x0, z0, x1, z1] = d.rect;
+    const tries = Math.round(((x1 - x0) * (z1 - z0) * d.wood) / 100) * 2;
+    let placed = 0;
+    for (let i = 0; i < tries && placed < tries / 2; i++) {
+      const x = x0 + 3 + rnd() * (x1 - x0 - 6);
+      const z = z0 + 3 + rnd() * (z1 - z0 - 6);
+      const size = r2(0.8 + rnd() * 0.7);
+      if (x < -143 || x > 103 || z < -103 || z > SHORE - 4) continue;
+      if (k.corridors.some((c) => pointInBox(c.box, x, z, 2.2))) continue;
+      if (SQUARES.some((q) => Math.hypot(x - q.x, z - q.z) < q.r + 2)) continue;
+      if (footprints.some((b) => pointInBox(b, x, z, 2.6))) continue;
+      trees.push([r1(x), r1(z), size]);
+      placed++;
+    }
+  }
+  // the greens have their own trees, round the edge
+  for (const q of SQUARES) {
+    if (q.kind !== "green") continue;
+    const r = seeded(`green:${q.name}`);
+    const n = Math.round(q.r * 1.3);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + r() * 0.3;
+      const rad = q.r * (0.45 + r() * 0.5);
+      trees.push([r1(q.x + Math.cos(a) * rad), r1(q.z + Math.sin(a) * rad), r2(0.9 + r() * 0.5)]);
+    }
   }
 
   const layout: TownLayout = {
-    districts: DISTRICTS.map(({ id, name, x, z, r, tint }) => ({ id, name, x, z, r, tint })),
-    roads,
-    links: LINKS,
+    rev: String(hashString(JSON.stringify([g.nodes, homes.map((h) => [h.owner, h.x, h.z])]))),
+    districts: DISTRICTS.map(({ id, name, x, z, r, tint, rect }) => ({ id, name, x, z, r, tint, rect })),
+    streets: STREETS.map((s) => ({ id: s.id, name: s.name, width: s.width, kind: s.kind, pts: s.pts })),
+    squares: SQUARES.map(({ name, x, z, r, kind }) => ({ name, x, z, r, kind })),
+    nodes: g.nodes,
+    edges: g.edges,
     places,
     homes,
+    spare: lots,
     trees,
     shore: SHORE,
   };

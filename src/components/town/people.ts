@@ -1,0 +1,633 @@
+import * as THREE from "three";
+import type { TownHome, TownLayout, TownPerson } from "@/lib/town";
+import { Batch, colour } from "./batch";
+import type { Surface } from "./ground";
+import { solid } from "./materials";
+import { Router, type Pt } from "./walk";
+
+/**
+ * The residents. Every body is made of a few boxes, and every box of every body is drawn by ONE instanced mesh per part (legs, arms, hands,
+ * torso, head, three hair styles): eight draw calls for the whole population, however many there are. A body is only rewritten into the
+ * buffers when something about it changed, so people standing still cost nothing per frame.
+ *
+ * Where they are comes from the server (`set`): a spot at a place, or hidden (asleep, away). Getting there is done here: along the
+ * pavement on the roads' own graph, out of the front door when waking, back to it to go to bed.
+ */
+
+const SCALE = 0.62;
+const WALK = 7.5;
+const FADE = 0.35;
+const LOOK_Y = 2.82;
+
+const WHITE = "#ffffff";
+const gray = (k: number) => new THREE.Color(k, k, k);
+
+function part(fn: (b: Batch) => void): THREE.BufferGeometry {
+  const b = new Batch();
+  b.ao = 0;
+  b.jitter = 0;
+  fn(b);
+  return b.geometry();
+}
+
+/** Every part is drawn at the origin of the body (feet on the ground, facing +z); the pivots of the limbs are at their tops. */
+const GEO = {
+  legs: () =>
+    part((b) => {
+      b.box(0, -1.05, 0, 0.32, 1.05, 0.32, WHITE, { bottom: true });
+      b.box(0, -1.05, 0.04, 0.34, 0.16, 0.42, gray(0.3), { bottom: true });
+    }),
+  arms: () => part((b) => b.box(0, -0.82, 0, 0.24, 0.82, 0.24, WHITE, { bottom: true })),
+  hands: () => part((b) => b.box(0, -1.04, 0, 0.2, 0.22, 0.2, WHITE, { bottom: true })),
+  torso: () =>
+    part((b) => {
+      b.box(0, 1.05, 0, 0.82, 1.0, 0.46, WHITE, { bottom: true });
+      b.box(0, 1.05, 0, 0.84, 0.12, 0.48, gray(0.55));
+    }),
+  head: () =>
+    part((b) => {
+      b.box(0, 2.09, 0, 0.58, 0.58, 0.56, WHITE, { bottom: true });
+      b.box(0, 2.28, 0.31, 0.1, 0.12, 0.08, WHITE);
+      for (const s of [-1, 1]) {
+        b.box(s * 0.13, 2.405, 0.29, 0.08, 0.09, 0.04, gray(0.05));
+        b.box(s * 0.13, 2.52, 0.285, 0.14, 0.035, 0.03, gray(0.4));
+      }
+      b.box(0, 2.2, 0.285, 0.2, 0.035, 0.03, gray(0.5));
+    }),
+  hairShort: () =>
+    part((b) => {
+      b.box(0, 2.62, -0.01, 0.64, 0.2, 0.62, WHITE);
+      b.box(0, 2.31, -0.3, 0.64, 0.38, 0.14, WHITE);
+    }),
+  hairLong: () =>
+    part((b) => {
+      b.box(0, 2.62, -0.01, 0.64, 0.2, 0.62, WHITE);
+      b.box(0, 1.925, -0.3, 0.64, 0.75, 0.16, WHITE);
+    }),
+  hairBun: () => part((b) => b.box(0, 2.8, -0.12, 0.28, 0.24, 0.26, WHITE)),
+};
+
+type PartName = keyof typeof GEO;
+/** instances per person, and whether the part throws a shadow */
+const PARTS: Record<PartName, [number, boolean]> = {
+  legs: [2, true],
+  arms: [2, false],
+  hands: [2, false],
+  torso: [1, true],
+  head: [1, true],
+  hairShort: [1, false],
+  hairLong: [1, false],
+  hairBun: [1, false],
+};
+
+interface Body {
+  username: string;
+  slot: number;
+  p: TownPerson;
+  home: TownHome | undefined;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  /** a heading to turn to while standing (towards whoever is next to them, or just looking round) */
+  want: number | null;
+  path: Pt[];
+  /** the little shuffle on the spot: slow, small steps */
+  slow: boolean;
+  phase: number;
+  /** 0 standing .. 1 walking: the legs ease in and out */
+  swing: number;
+  /** 0 arm down .. 1 phone in hand */
+  armUp: number;
+  phone: boolean;
+  walking: boolean;
+  visible: boolean;
+  /** on the way to the door to go in */
+  leaving: boolean;
+  fade: number;
+  fadeDir: number;
+  target: Pt | null;
+  open: boolean;
+  idleAt: number;
+  dirty: boolean;
+}
+
+const wrap = (a: number) => ((((a + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
+const smooth = (f: number) => f * f * (3 - 2 * f);
+
+const OPEN = new Set(["pier", "field", "market", "beach", "park"]);
+
+export interface Lights {
+  /** owners of homes where someone is up and about */
+  awake: Set<string>;
+  /** place id -> how many people are there */
+  busy: Map<string, number>;
+}
+
+export class People {
+  readonly group = new THREE.Group();
+  private bodies = new Map<string, Body>();
+  private homes = new Map<string, TownHome>();
+  private shapes = new Map<string, string>();
+  private meshes = {} as Record<PartName, THREE.InstancedMesh>;
+  private geos = {} as Record<PartName, THREE.BufferGeometry>;
+  private mat = solid();
+  private cap = 0;
+  private high = 0;
+  private free: number[] = [];
+  private faceT = 0;
+  private t = 0;
+  private dirtyAll = false;
+
+  // scratch
+  private root = new THREE.Matrix4();
+  private local = new THREE.Matrix4();
+  private out = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private v = new THREE.Vector3();
+  private s = new THREE.Vector3();
+  private up = new THREE.Vector3(0, 1, 0);
+  private zero = new THREE.Matrix4().makeScale(0, 0, 0);
+
+  constructor(
+    layout: TownLayout,
+    private surface: Surface,
+    private router: Router,
+    /** prefers-reduced-motion: people appear where they are and stand still */
+    private still = false,
+  ) {
+    this.group.name = "people";
+    for (const h of layout.homes) this.homes.set(h.owner, h);
+    for (const p of layout.places) this.shapes.set(p.id, p.shape);
+    for (const k of Object.keys(GEO) as PartName[]) this.geos[k] = GEO[k]();
+    this.build(128);
+  }
+
+  // ------------------------------------------------------------------ buffers
+
+  private build(cap: number) {
+    for (const k of Object.keys(this.meshes) as PartName[]) {
+      this.group.remove(this.meshes[k]);
+      this.meshes[k].dispose();
+    }
+    this.cap = cap;
+    for (const k of Object.keys(GEO) as PartName[]) {
+      const [per, shadow] = PARTS[k];
+      const m = new THREE.InstancedMesh(this.geos[k], this.mat, cap * per);
+      m.count = this.high * per;
+      m.frustumCulled = false;
+      m.castShadow = shadow;
+      m.name = `people:${k}`;
+      this.meshes[k] = m;
+      this.group.add(m);
+    }
+    for (const b of this.bodies.values()) {
+      this.paint(b);
+      b.dirty = true;
+    }
+    this.dirtyAll = true;
+  }
+
+  private setCounts() {
+    for (const k of Object.keys(PARTS) as PartName[]) this.meshes[k].count = this.high * PARTS[k][0];
+  }
+
+  private paint(b: Body) {
+    const L = b.p.look;
+    const m = this.meshes;
+    const s = b.slot;
+    const top = colour(L.top);
+    const bottom = colour(L.bottom);
+    const skin = colour(L.skin);
+    const hair = colour(L.hair);
+    m.legs.setColorAt(s * 2, bottom);
+    m.legs.setColorAt(s * 2 + 1, bottom);
+    m.arms.setColorAt(s * 2, top);
+    m.arms.setColorAt(s * 2 + 1, top);
+    m.hands.setColorAt(s * 2, skin);
+    m.hands.setColorAt(s * 2 + 1, skin);
+    m.torso.setColorAt(s, top);
+    m.head.setColorAt(s, skin);
+    m.hairShort.setColorAt(s, hair);
+    m.hairLong.setColorAt(s, hair);
+    m.hairBun.setColorAt(s, hair);
+    for (const k of Object.keys(m) as PartName[]) if (m[k].instanceColor) m[k].instanceColor!.needsUpdate = true;
+  }
+
+  private release(b: Body) {
+    for (const k of Object.keys(PARTS) as PartName[]) {
+      const per = PARTS[k][0];
+      for (let i = 0; i < per; i++) this.meshes[k].setMatrixAt(b.slot * per + i, this.zero);
+    }
+    this.free.push(b.slot);
+    this.dirtyAll = true;
+  }
+
+  // ------------------------------------------------------------------ the server's word
+
+  /** Where is the front door, and which way does it face? */
+  private door(h: TownHome): Pt & { heading: number } {
+    const fx = Math.sin(h.rot);
+    const fz = Math.cos(h.rot);
+    return { x: h.x + fx * (h.d / 2 + 0.25), z: h.z + fz * (h.d / 2 + 0.25), heading: Math.atan2(fx, fz) };
+  }
+
+  private spawn(p: TownPerson): Body {
+    let slot = this.free.pop();
+    if (slot === undefined) {
+      slot = this.high;
+      if (slot >= this.cap) this.build(this.cap * 2);
+      this.high = Math.max(this.high, slot + 1);
+      this.setCounts();
+    }
+    let h = 7;
+    for (let i = 0; i < p.username.length; i++) h = (Math.imul(h, 31) + p.username.charCodeAt(i)) | 0;
+    const b: Body = {
+      username: p.username,
+      slot,
+      p,
+      home: this.homes.get(p.username),
+      x: p.x,
+      y: 0,
+      z: p.z,
+      heading: ((h >>> 0) % 628) / 100 - 3.14,
+      want: null,
+      path: [],
+      slow: false,
+      phase: ((h >>> 3) % 100) / 16,
+      swing: 0,
+      armUp: 0,
+      phone: false,
+      walking: false,
+      visible: false,
+      leaving: false,
+      fade: 0,
+      fadeDir: 0,
+      target: null,
+      open: false,
+      idleAt: 0,
+      dirty: true,
+    };
+    this.bodies.set(p.username, b);
+    this.paint(b);
+    return b;
+  }
+
+  private place(b: Body, x: number, z: number) {
+    b.x = x;
+    b.z = z;
+    b.y = this.surface(x, z);
+  }
+
+  private show(b: Body, instant: boolean) {
+    b.visible = true;
+    b.idleAt = this.t + 2 + Math.random() * 14;
+    b.fade = instant ? 1 : 0;
+    b.fadeDir = instant ? 0 : 1;
+    b.dirty = true;
+  }
+
+  private hide(b: Body) {
+    b.visible = false;
+    b.leaving = false;
+    b.fade = 0;
+    b.fadeDir = 0;
+    b.path = [];
+    b.walking = false;
+    b.swing = 0;
+    for (const k of Object.keys(PARTS) as PartName[]) {
+      const per = PARTS[k][0];
+      for (let i = 0; i < per; i++) this.meshes[k].setMatrixAt(b.slot * per + i, this.zero);
+    }
+    this.dirtyAll = true;
+  }
+
+  /**
+   * The state of the town changed: put each person where the server says. `first` (and reduced motion) snaps everyone to their spot;
+   * otherwise they walk there.
+   */
+  set(people: TownPerson[], first: boolean) {
+    const snap = first || this.still;
+    const seen = new Set<string>();
+    for (const p of people) {
+      seen.add(p.username);
+      let b = this.bodies.get(p.username);
+      if (!b) b = this.spawn(p);
+      b.p = p;
+      b.phone = !!p.bubble && p.bubble.ago <= 4;
+      b.open = OPEN.has(this.shapes.get(p.at) ?? "");
+      const here = p.doing !== "asleep" && p.doing !== "away";
+      if (here) {
+        const moved = !b.target || Math.hypot(b.target.x - p.x, b.target.z - p.z) > 0.4;
+        b.target = { x: p.x, z: p.z };
+        if (!b.visible) {
+          if (snap || !b.home) {
+            this.place(b, p.x, p.z);
+            this.show(b, true);
+          } else {
+            const d = this.door(b.home);
+            this.place(b, d.x, d.z);
+            b.heading = d.heading;
+            this.show(b, false);
+            b.path = this.router.route(d, b.home.node, b.target, p.node);
+          }
+          b.leaving = false;
+        } else if (moved || b.leaving) {
+          if (snap) {
+            this.place(b, p.x, p.z);
+            b.path = [];
+          } else b.path = this.router.route({ x: b.x, z: b.z }, null, b.target, p.node);
+          b.slow = false;
+          if (b.leaving) {
+            b.leaving = false;
+            b.fadeDir = 1;
+          }
+        }
+      } else {
+        b.target = null;
+        if (b.visible && !b.leaving) {
+          if (snap || !b.home) this.hide(b);
+          else {
+            const d = this.door(b.home);
+            b.leaving = true;
+            b.slow = false;
+            b.path = this.router.route({ x: b.x, z: b.z }, null, d, b.home.node);
+          }
+        }
+      }
+      b.dirty = true;
+    }
+    for (const [name, b] of this.bodies) {
+      if (seen.has(name)) continue;
+      this.release(b);
+      this.bodies.delete(name);
+    }
+    this.lightState = null;
+  }
+
+  private lightState: Lights | null = null;
+
+  /** Which homes have someone up and which workplaces have people in them (for the windows). */
+  lights(): Lights {
+    if (this.lightState) return this.lightState;
+    const awake = new Set<string>();
+    const busy = new Map<string, number>();
+    for (const b of this.bodies.values()) {
+      if (b.p.doing === "home") awake.add(b.username);
+      else if (b.p.doing === "working" || b.p.doing === "out") busy.set(b.p.at, (busy.get(b.p.at) ?? 0) + 1);
+    }
+    return (this.lightState = { awake, busy });
+  }
+
+  // ------------------------------------------------------------------ queries
+
+  has(username: string): boolean {
+    return this.bodies.has(username);
+  }
+
+  /** Is the person in the street right now (not asleep indoors, not away)? */
+  visible(username: string): boolean {
+    const b = this.bodies.get(username);
+    return !!b && b.visible && b.fade > 0.2;
+  }
+
+  walking(username: string): boolean {
+    return !!this.bodies.get(username)?.walking;
+  }
+
+  /** The point they stand at, on the ground. */
+  position(username: string, out: THREE.Vector3): boolean {
+    const b = this.bodies.get(username);
+    if (!b || !b.visible) return false;
+    out.set(b.x, b.y, b.z);
+    return true;
+  }
+
+  /** A point just over their head, for names and speech. */
+  head(username: string, out: THREE.Vector3, lift = 0.35): boolean {
+    const b = this.bodies.get(username);
+    if (!b || !b.visible) return false;
+    out.set(b.x, b.y + LOOK_Y * SCALE * b.p.look.height + lift, b.z);
+    return true;
+  }
+
+  /** Where the person is while in the street, or where they will be: for flying the camera to them. */
+  focus(username: string): Pt | null {
+    const b = this.bodies.get(username);
+    if (!b) return null;
+    if (b.visible) return { x: b.x, z: b.z };
+    if (b.target) return b.target;
+    if (b.home) return this.door(b.home);
+    return null;
+  }
+
+  /** The nearest person under a ray (a capped cylinder round each body); `fat` makes the target easier to hit with a finger. */
+  pick(ray: THREE.Ray, fat = 0): { username: string; t: number } | null {
+    const o = ray.origin;
+    const d = ray.direction;
+    const a = d.x * d.x + d.z * d.z;
+    let best: { username: string; t: number } | null = null;
+    for (const b of this.bodies.values()) {
+      if (!b.visible || b.fade < 0.5) continue;
+      const r = 0.55 + 0.3 * b.p.look.build + fat;
+      const y0 = b.y - fat * 0.3;
+      const y1 = b.y + 1.8 * b.p.look.height + fat;
+      let lo: number;
+      let hi: number;
+      const ox = o.x - b.x;
+      const oz = o.z - b.z;
+      if (a < 1e-9) {
+        if (ox * ox + oz * oz > r * r || Math.abs(d.y) < 1e-9) continue;
+        lo = -Infinity;
+        hi = Infinity;
+      } else {
+        const B = ox * d.x + oz * d.z;
+        const C = ox * ox + oz * oz - r * r;
+        const disc = B * B - a * C;
+        if (disc < 0) continue;
+        const sq = Math.sqrt(disc);
+        lo = (-B - sq) / a;
+        hi = (-B + sq) / a;
+      }
+      let ta: number;
+      let tb: number;
+      if (Math.abs(d.y) < 1e-9) {
+        if (o.y < y0 || o.y > y1) continue;
+        ta = -Infinity;
+        tb = Infinity;
+      } else {
+        ta = (y0 - o.y) / d.y;
+        tb = (y1 - o.y) / d.y;
+        if (ta > tb) [ta, tb] = [tb, ta];
+      }
+      const t0 = Math.max(lo, ta, 0);
+      const t1 = Math.min(hi, tb);
+      if (t0 <= t1 && (!best || t0 < best.t)) best = { username: b.username, t: t0 };
+    }
+    return best;
+  }
+
+  // ------------------------------------------------------------------ every frame
+
+  step(dt: number, t: number) {
+    dt = Math.min(dt, 0.1);
+    this.t = t;
+    const face = t - this.faceT > 0.4;
+    if (face) this.faceT = t;
+    let any = this.dirtyAll;
+    this.dirtyAll = false;
+    for (const b of this.bodies.values()) {
+      if (!b.visible) continue;
+      let changed = b.dirty;
+
+      if (b.fadeDir !== 0) {
+        b.fade = Math.min(1, Math.max(0, b.fade + (b.fadeDir * dt) / FADE));
+        changed = true;
+        if (b.fade === 0 && b.fadeDir < 0) {
+          this.hide(b);
+          any = true;
+          continue;
+        }
+        if (b.fade === 1) b.fadeDir = 0;
+      }
+
+      let moving = false;
+      if (b.path.length) {
+        const tg = b.path[0];
+        const dx = tg.x - b.x;
+        const dz = tg.z - b.z;
+        const d = Math.hypot(dx, dz);
+        const sp = WALK * b.p.look.pace * (b.slow ? 0.35 : 1) * (b.fade < 1 ? 0.6 : 1);
+        const stride = sp * dt;
+        if (d <= stride) {
+          b.x = tg.x;
+          b.z = tg.z;
+          b.path.shift();
+        } else {
+          b.x += (dx / d) * stride;
+          b.z += (dz / d) * stride;
+        }
+        if (d > 1e-4) b.heading += wrap(Math.atan2(dx, dz) - b.heading) * Math.min(1, dt * 10);
+        b.y = this.surface(b.x, b.z);
+        b.phase += dt * 9 * b.p.look.pace * (b.slow ? 0.5 : 1);
+        moving = true;
+        changed = true;
+        if (!b.path.length) b.slow = false;
+      }
+      b.walking = moving && !b.slow;
+
+      // gone in at the door
+      if (!moving && b.leaving && b.fadeDir === 0) b.fadeDir = -1;
+
+      // legs ease in and out of the stride
+      const swingTo = moving ? (b.slow ? 0.45 : 1) : 0;
+      if (Math.abs(swingTo - b.swing) > 0.004) {
+        b.swing += (swingTo - b.swing) * Math.min(1, dt * 8);
+        changed = true;
+      } else if (b.swing !== swingTo) {
+        b.swing = swingTo;
+        changed = true;
+      }
+
+      // phone
+      const armTo = b.phone && !moving ? 1 : 0;
+      if (Math.abs(armTo - b.armUp) > 0.004) {
+        b.armUp += (armTo - b.armUp) * Math.min(1, dt * 7);
+        changed = true;
+      } else if (b.armUp !== armTo) {
+        b.armUp = armTo;
+        changed = true;
+      }
+
+      if (!moving && b.fade === 1 && !b.leaving) {
+        if (face) this.faceNeighbour(b);
+        if (b.want !== null) {
+          const dh = wrap(b.want - b.heading);
+          if (Math.abs(dh) > 0.01) {
+            b.heading += dh * Math.min(1, dt * 8);
+            changed = true;
+          } else b.want = null;
+        }
+        if (!this.still && t >= b.idleAt) this.idle(b, t);
+      }
+
+      if (changed) {
+        this.write(b);
+        b.dirty = false;
+        any = true;
+      }
+    }
+    if (any) for (const k of Object.keys(this.meshes) as PartName[]) this.meshes[k].instanceMatrix.needsUpdate = true;
+  }
+
+  /** Stand facing whoever is next to you at the same place. */
+  private faceNeighbour(b: Body) {
+    if (b.p.at === "home") return;
+    let best = 25;
+    let hx = 0;
+    let hz = 0;
+    for (const o of this.bodies.values()) {
+      if (o === b || !o.visible || o.p.at !== b.p.at || o.path.length) continue;
+      const d = (o.x - b.x) ** 2 + (o.z - b.z) ** 2;
+      if (d < best && d > 0.04) {
+        best = d;
+        hx = o.x - b.x;
+        hz = o.z - b.z;
+      }
+    }
+    if (best < 25) b.want = Math.atan2(hx, hz);
+  }
+
+  /** A shuffle on the spot, or a look round. */
+  private idle(b: Body, t: number) {
+    b.idleAt = t + 6 + Math.random() * 12;
+    if (!b.target || b.path.length) return;
+    if (Math.random() < 0.55) {
+      const r = b.open ? 1.2 : 0.5;
+      const a = Math.random() * Math.PI * 2;
+      b.path = [{ x: b.target.x + Math.cos(a) * r * Math.random(), z: b.target.z + Math.sin(a) * r * Math.random() }];
+      b.slow = true;
+    } else if (b.want === null) b.want = b.heading + (Math.random() - 0.5) * 2.2;
+  }
+
+  /** Write one body into the buffers. */
+  private write(b: Body) {
+    const L = b.p.look;
+    const m = this.meshes;
+    const f = smooth(b.fade);
+    const sc = SCALE * f;
+    const bob = b.walking ? Math.abs(Math.sin(b.phase)) * 0.08 : 0;
+    this.q.setFromAxisAngle(this.up, b.heading);
+    this.root.compose(this.v.set(b.x, b.y + bob, b.z), this.q, this.s.set(sc * L.build, sc * L.height, sc * L.build));
+    const s = b.slot;
+    m.torso.setMatrixAt(s, this.root);
+    m.head.setMatrixAt(s, this.root);
+    const style = L.hairStyle;
+    m.hairShort.setMatrixAt(s, style === 0 || style === 2 ? this.root : this.zero);
+    m.hairLong.setMatrixAt(s, style === 1 ? this.root : this.zero);
+    m.hairBun.setMatrixAt(s, style === 2 ? this.root : this.zero);
+
+    const a = Math.sin(b.phase) * 0.7 * b.swing;
+    this.limb(m.legs, s * 2, 0.2, 1.05, a);
+    this.limb(m.legs, s * 2 + 1, -0.2, 1.05, -a);
+    this.limb(m.arms, s * 2, 0.54, 1.98, -a * 0.8, m.hands);
+    this.limb(m.arms, s * 2 + 1, -0.54, 1.98, a * 0.8 * (1 - b.armUp) - 1.6 * b.armUp, m.hands);
+  }
+
+  private limb(mesh: THREE.InstancedMesh, i: number, x: number, y: number, angle: number, twin?: THREE.InstancedMesh) {
+    this.local.makeRotationX(angle).setPosition(x, y, 0);
+    this.out.multiplyMatrices(this.root, this.local);
+    mesh.setMatrixAt(i, this.out);
+    twin?.setMatrixAt(i, this.out);
+  }
+
+  dispose() {
+    for (const k of Object.keys(this.meshes) as PartName[]) {
+      this.group.remove(this.meshes[k]);
+      this.meshes[k].dispose();
+      this.geos[k].dispose();
+    }
+    this.mat.dispose();
+    this.bodies.clear();
+  }
+}
