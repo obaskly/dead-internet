@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { WORLD } from "@/lib/town";
 
 /**
  * Materials. Almost everything is a MeshStandardMaterial that has been patched with a few lines of shader, so it keeps the scene's lighting,
@@ -46,6 +47,8 @@ interface Patch {
   fragEmissive?: string;
   /** at the very end, `gl_FragColor` is set */
   fragEnd?: string;
+  /** replaces the fog (inside `#ifdef USE_FOG`; `fogFactor` is yours to set) */
+  fragFog?: string;
 }
 
 export function patch<M extends THREE.Material>(m: M, p: Patch): M {
@@ -59,6 +62,7 @@ export function patch<M extends THREE.Material>(m: M, p: Patch): M {
     if (p.fragColor) f = f.replace("#include <color_fragment>", `#include <color_fragment>\n${p.fragColor}`);
     if (p.fragEmissive) f = f.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${p.fragEmissive}`);
     if (p.fragEnd) f = f.replace("#include <dithering_fragment>", `${p.fragEnd}\n#include <dithering_fragment>`);
+    if (p.fragFog) f = f.replace("#include <fog_fragment>", p.fragFog);
     shader.vertexShader = v;
     shader.fragmentShader = f;
   };
@@ -93,6 +97,9 @@ export function grass(): THREE.MeshStandardMaterial {
       vec3 gc = mix(lush, sun, smoothstep(0.30, 0.70, big));
       gc = mix(gc, dry, smoothstep(0.62, 0.86, fbm(gp * 0.012 + 7.3)) * 0.7);
       gc *= 0.88 + 0.14 * fine + 0.06 * grit;
+      // in the lee of the walls the grass is darker and damper
+      float dw = min(min(gp.x - ${WORLD.west.toFixed(1)}, ${WORLD.east.toFixed(1)} - gp.x), gp.y - ${WORLD.north.toFixed(1)});
+      gc *= 0.6 + 0.4 * smoothstep(0.0, 34.0, dw);
       diffuseColor.rgb = gc;
     `,
   });

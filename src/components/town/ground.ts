@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { PAVEMENT, type TownLayout, type TownSquare } from "@/lib/town";
+import { PAVEMENT, WORLD, type TownLayout, type TownSquare } from "@/lib/town";
 import { Batch, rng } from "./batch";
 import { asphalt, grass, ground, pavement, sea, solid } from "./materials";
 import { along, polylineLength } from "./roads";
@@ -71,16 +71,19 @@ export function buildGround(layout: TownLayout, streets: StreetIndex): Ground {
   const group = new THREE.Group();
   const surface = makeSurface(layout);
 
-  // --- grass, out past the walls (nobody has seen what is there; the fog takes it) ---
-  const grassMesh = new THREE.Mesh(new THREE.PlaneGeometry(1300, 1300, 1, 1), grass());
+  // --- grass, from wall to wall (a little way into each, so there is no seam); nothing is drawn past the walls ---
+  const gx0 = WORLD.west - 2;
+  const gx1 = WORLD.east + 2;
+  const gz0 = WORLD.north - 2;
+  const grassMesh = new THREE.Mesh(new THREE.PlaneGeometry(gx1 - gx0, 58 - gz0, 1, 1), grass());
   grassMesh.rotation.x = -Math.PI / 2;
-  grassMesh.position.set(-20, 0, 58 - 650);
+  grassMesh.position.set((gx0 + gx1) / 2, 0, (gz0 + 58) / 2);
   grassMesh.receiveShadow = true;
   group.add(grassMesh);
 
   // --- the beach: a strip that shelves into the sea, darker where the water wets it ---
   {
-    const xs = [-600, 600];
+    const xs = [WORLD.west - 2, WORLD.east + 2];
     const pos: number[] = [];
     const col: number[] = [];
     const idx: number[] = [];

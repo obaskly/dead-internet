@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { TownLayout, TownPerson } from "@/lib/town";
+import { WORLD, type TownLayout, type TownPerson } from "@/lib/town";
 import { buildBuildings, type Buildings } from "./town/buildings";
 import { buildGround, type Ground } from "./town/ground";
+import { buildWalls, type Walls } from "./town/walls";
 import { U } from "./town/materials";
 import { pickBuilding } from "./town/pick";
 import { People } from "./town/people";
@@ -24,8 +25,10 @@ export interface SceneEvents {
   onHover: (p: Pick) => void;
 }
 
-/** What the camera may look at: the town, with a little room. */
-const BOUNDS = { x0: -140, x1: 100, z0: -100, z1: 100 };
+/** What the camera may look at: the town, with a little room (and a stretch of the sea in front). */
+const BOUNDS = { x0: -135, x1: 98, z0: -98, z1: 120 };
+/** Where the camera itself may be: inside the three walls and under their tops, out over the water as far as the open end. */
+const EYE = { x0: WORLD.west + 4, x1: WORLD.east - 4, z0: WORLD.north + 4, z1: 360, y1: 150 };
 
 /** Picture quality, best first. A slow machine steps down by itself and never back up. */
 const TIERS = [
@@ -58,6 +61,7 @@ export class TownScene {
   private hemi: THREE.HemisphereLight;
   private fog = new THREE.Fog("#9cc7de", 260, 640);
   private ground: Ground;
+  private walls: Walls;
   private buildings: Buildings;
   private props: Props;
   private sky = new Sky();
@@ -156,7 +160,8 @@ export class TownScene {
     this.props = buildProps(layout, streets, this.ground.surface, now);
     this.router = new Router(layout);
     this.people = new People(layout, this.ground.surface, this.router, this.reduced);
-    this.scene.add(this.ground.group, this.buildings.group, this.props.group, this.people.group);
+    this.walls = buildWalls();
+    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.props.group, this.people.group);
 
     // the ring under whoever is selected
     const ringGeo = new THREE.RingGeometry(0.85, 1.12, 40).rotateX(-Math.PI / 2);
@@ -184,7 +189,12 @@ export class TownScene {
     this.applyClock(true);
     this.setPeople(people, now, true);
     // a tall phone screen sees less of the town side to side: start further back
-    if (this.camera.aspect < 1) this.camera.position.sub(this.controls.target).multiplyScalar(Math.min(1.25 / this.camera.aspect, 1.85)).add(this.controls.target);
+    if (this.camera.aspect < 1) {
+      const k = Math.min(1.25 / this.camera.aspect, 1.85);
+      const off = this.camera.position.clone().sub(this.controls.target);
+      // further out sideways, but not higher than the walls allow
+      this.camera.position.set(this.controls.target.x + off.x * k, this.controls.target.y + off.y * Math.min(k, 1.2), this.controls.target.z + off.z * k);
+    }
 
     this.resize = new ResizeObserver(() => this.fit());
     this.resize.observe(host);
@@ -504,7 +514,10 @@ export class TownScene {
     tg.z = THREE.MathUtils.clamp(tg.z, BOUNDS.z0, BOUNDS.z1);
     tg.y = 0;
     this.controls.update();
-    if (this.camera.position.y < 2.5) this.camera.position.y = 2.5;
+    const cp = this.camera.position;
+    cp.x = THREE.MathUtils.clamp(cp.x, EYE.x0, EYE.x1);
+    cp.z = THREE.MathUtils.clamp(cp.z, EYE.z0, EYE.z1);
+    cp.y = THREE.MathUtils.clamp(cp.y, 2.5, EYE.y1);
     const dist = this.camera.position.distanceTo(tg);
     // the nearer the camera, the nearer the near plane can be; this keeps the depth buffer honest from far away
     const near = THREE.MathUtils.clamp(dist / 60, 0.4, 6);
@@ -624,6 +637,7 @@ export class TownScene {
     this.buildings.dispose();
     this.props.dispose();
     this.sky.dispose();
+    this.walls.dispose();
     this.ground.group.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();

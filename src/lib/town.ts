@@ -9,6 +9,12 @@ export const WORLD = {
   shore: 74,
   /** how tall the three walls are (nobody has seen the top) */
   wallHeight: 170,
+  /** z where the two side walls stop, out in the water */
+  wallEnd: 240,
+  /** how thick the walls are */
+  wallThick: 18,
+  /** x of the old doorway in the north wall: the end of the main avenue */
+  doorX: -8,
 } as const;
 
 export type DistrictId = "harbour" | "oldtown" | "orlin" | "civic" | "calder" | "marrow" | "brightwater" | "westfield";
