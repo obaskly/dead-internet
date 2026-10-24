@@ -2,7 +2,7 @@ import type { DB } from "../db";
 import { readClock, simNow } from "../clock";
 import { availabilityAt, rowToCharacter } from "../world/characters";
 import { computeTrends } from "../world/trends";
-import { ftsQuery, safeJson } from "../util/text";
+import { ftsQuery, pageSize, safeJson } from "../util/text";
 
 /** Everything here returns plain, public-safe objects. Private columns (secrets, flaws, memories, traits…) are never selected into views. */
 
@@ -97,7 +97,7 @@ export interface FeedOpts {
 
 export function getFeed(db: DB, o: FeedOpts = {}): PostView[] {
   const where: string[] = ["1=1"];
-  const params: Record<string, any> = { viewer: o.viewerId ?? "", limit: Math.min(o.limit ?? 30, 100) };
+  const params: Record<string, any> = { viewer: o.viewerId ?? "", limit: pageSize(o.limit, 30, 100) };
   if (o.community) { where.push("cm.slug = @community"); params.community = o.community; }
   if (o.topic) { where.push("p.id IN (SELECT post_id FROM post_topics WHERE topic = @topic)"); params.topic = o.topic.toLowerCase(); }
   if (o.authorUsername) { where.push("a.username = @author COLLATE NOCASE AND COALESCE(cm.is_anonymous,0) = 0"); params.author = o.authorUsername; }
@@ -217,7 +217,7 @@ export function listPeople(db: DB, f: PeopleFilter = {}): PersonCard[] {
     case "followed": cards.sort((a, b) => b.followerCount - a.followerCount); break;
     default: cards.sort((a, b) => a.name.localeCompare(b.name));
   }
-  return cards.slice(0, f.limit ?? 200);
+  return cards.slice(0, pageSize(f.limit, 200, 200));
 }
 
 export interface Profile extends PersonCard {

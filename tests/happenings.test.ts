@@ -176,16 +176,20 @@ describe("what residents and visitors are told", () => {
 
   it("is part of a resident's prompt only while it is on", () => {
     const db = world();
-    const { h } = someoneThere(db)!;
     const ctx = townContext(db);
     let checked = 0;
-    for (let t = h.endSim; t < h.endSim + 2 * HOUR; t += 20 * MIN) {
-      if (happeningAtPlace(t, h.place)) continue;
-      for (const c of ctx.chars) {
-        const w = whereIs(c, t, ctx);
-        if (w.at !== h.place || (w.doing !== "out" && w.doing !== "working")) continue;
-        checked++;
-        expect(whereYouAre(db, c, t)).not.toContain(h.text);
+    // who stands where depends on the residents of this run, so look across days until enough of them were checked
+    for (let d = 0; d < 40 && checked < 12; d++) {
+      for (const h of happeningsOnDay((DAY0 + d) * DAY)) {
+        for (let t = h.endSim; t < h.endSim + 2 * HOUR; t += 20 * MIN) {
+          if (happeningAtPlace(t, h.place)) continue;
+          for (const c of ctx.chars) {
+            const w = whereIs(c, t, ctx);
+            if (w.at !== h.place || (w.doing !== "out" && w.doing !== "working")) continue;
+            checked++;
+            expect(whereYouAre(db, c, t)).not.toContain(h.text);
+          }
+        }
       }
     }
     expect(checked).toBeGreaterThan(0);

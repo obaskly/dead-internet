@@ -136,6 +136,28 @@ describe("public read API", () => {
       expect(r.data.posts.length, q).toBeLessThanOrEqual(100);
     }
   });
+  it("a negative or fractional page size never means 'everything' or an error (SQLite reads LIMIT -1 as no limit and 2.5 as a mismatch)", async () => {
+    const count = async (h: typeof feed.GET, url: string, key: string) => {
+      const r = await call(h, url);
+      expect(r.status, url).toBe(200);
+      return r.data[key].length as number;
+    };
+    // sanity: the world has more than the sizes asked for, so the answers below cannot be "there was nothing else"
+    expect(await count(feed.GET, "/api/feed?limit=40", "posts")).toBe(40);
+    expect(await count(events.GET, "/api/events?limit=10", "events")).toBe(10);
+    for (const bad of ["-1", "-100000", "-0.5", "-Infinity"]) {
+      expect(await count(feed.GET, `/api/feed?limit=${bad}`, "posts"), `feed ${bad}`).toBeLessThanOrEqual(30);
+      expect(await count(events.GET, `/api/events?limit=${bad}`, "events"), `events ${bad}`).toBeLessThanOrEqual(40);
+    }
+    expect(await count(feed.GET, "/api/feed?limit=-1", "posts")).toBe(0);
+    expect(await count(events.GET, "/api/events?limit=-1", "events")).toBe(0);
+    expect(await count(feed.GET, "/api/feed?limit=2.5", "posts")).toBe(2);
+    expect(await count(events.GET, "/api/events?limit=2.5", "events")).toBe(2);
+    expect(await count(people.GET, "/api/people?limit=-1", "people")).toBe(0);
+    expect(await count(people.GET, "/api/people?limit=3.9", "people")).toBe(3);
+    expect(await count(feed.GET, "/api/feed?limit=1e9", "posts")).toBeLessThanOrEqual(100);
+    expect(await count(events.GET, "/api/events?limit=1e9", "events")).toBeLessThanOrEqual(150);
+  });
   it("unknown things are a clean 404, not a crash or a leak", async () => {
     for (const [h, url, params] of [
       [person.GET, "/api/people/nobody_here", { username: "nobody_here" }], [person.GET, "/api/people/..%2F..%2Fetc", { username: "../../etc" }],

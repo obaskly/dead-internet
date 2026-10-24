@@ -10,7 +10,7 @@ import { errandStats } from "../town/errandLife";
 import { planStats } from "../town/plans";
 import { happeningStats } from "../town/happenings";
 import { sceneStats } from "../town/scenes";
-import { safeJson } from "../util/text";
+import { pageSize, safeJson } from "../util/text";
 import { getPost, simInfo, type PersonRef, type PostView } from "./social";
 
 export interface EventView {
@@ -45,7 +45,7 @@ function toEvent(r: Record<string, any>): EventView {
 
 export function getEvents(db: DB, o: { limit?: number; before?: number; after?: number; minSig?: number; storylineId?: string; community?: string; kinds?: string[] } = {}): EventView[] {
   const where = ["e.is_public = 1"];
-  const p: Record<string, any> = { limit: Math.min(o.limit ?? 40, 150) };
+  const p: Record<string, any> = { limit: pageSize(o.limit, 40, 150) };
   if (o.before) { where.push("e.seq < @before"); p.before = o.before; }
   if (o.after) { where.push("e.seq > @after"); p.after = o.after; }
   if (o.minSig) { where.push("e.significance >= @minSig"); p.minSig = o.minSig; }

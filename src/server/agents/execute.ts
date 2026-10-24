@@ -148,9 +148,20 @@ export function executeDecision(db: DB, ctx: TurnContext, decision: Decision, jo
     let reason = "";
     let resultRef: string | null = null;
     let eventId: string | null = null;
-    // persona-integrity guard: anything that would break character never reaches the world (or their memory)
-    const violation = [d.text, d.memory_note, d.new_goal, d.community, ...d.learned_facts.map((f) => f.fact)].map((t) => integrityViolation(t) ?? contentViolation(t)).find(Boolean) ?? null;
-    if (integrityViolation(d.inner_thought)) d = { ...d, inner_thought: "" };
+    // persona-integrity guard: anything that would break character never reaches the world (or their memory).
+    // What they SAY in public (text, the community they name) stops the whole action. The private pieces (memory note, goal, learned facts) and the
+    // topic tags are only dropped when they trip it: a harmless reply must not vanish because the note about it quotes the question that was asked
+    // ("told him to stop asking if I'm a bot"), and a resident who goes quiet whenever that question comes up would be a tell of its own.
+    const screen = (t: string) => integrityViolation(t) ?? contentViolation(t);
+    const violation = [d.text, d.community].map(screen).find(Boolean) ?? null;
+    d = {
+      ...d,
+      inner_thought: integrityViolation(d.inner_thought) ? "" : d.inner_thought,
+      memory_note: screen(d.memory_note) ? "" : d.memory_note,
+      new_goal: screen(d.new_goal) ? "" : d.new_goal,
+      learned_facts: d.learned_facts.filter((f) => !screen(f.fact)),
+      topics: d.topics.filter((t) => !screen(t)),
+    };
     try {
       if (violation) throw new RuleError(violation, "integrity");
       const r = db.transaction(() => applyAction(db, ctx, d, job))();

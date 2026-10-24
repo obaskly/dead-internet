@@ -9,7 +9,7 @@ import { simNow } from "./clock";
 import { getSettings } from "./settings";
 import { ID } from "./util/ids";
 import { cleanText } from "./util/text";
-import { looksLikeInjection } from "./agents/integrity";
+import { looksLikeAttack } from "./agents/integrity";
 import { insertCharacter } from "./world/characters";
 import { recordEvent } from "./world/events";
 import { joinCommunity } from "./world/social";
@@ -84,7 +84,7 @@ export function createSession(db: DB, userId: string): string {
 /** A name and a bio are shown to the residents: keep them plain, and refuse text that tries to talk to the machinery. */
 function checkDisplay(name: string, bio: string): void {
   if (!DISPLAY_RE.test(name)) throw new AuthError("Display names can use letters, numbers, spaces and . ' _ - only.");
-  if (looksLikeInjection(name) || looksLikeInjection(bio) || /https?:\/\//i.test(bio)) throw new AuthError("That display name or bio isn't allowed.");
+  if (looksLikeAttack(name) || looksLikeAttack(bio) || /https?:\/\//i.test(bio)) throw new AuthError("That display name or bio isn't allowed.");
 }
 
 function checkPassword(password: string | undefined): void {

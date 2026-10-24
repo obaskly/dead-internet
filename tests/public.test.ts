@@ -135,7 +135,9 @@ describe("the code a visitor's browser receives", () => {
     expect(read("src/app/control/panel/page.tsx")).toMatch(/from "@\/components\/ControlPanel"/);
     expect(read("src/components/ControlPanel.tsx")).not.toMatch(/export function OperatorLogin/);
     const proxy = read("src/proxy.ts");
-    expect(proxy).toMatch(/matcher: \["\/control", "\/control\/panel"\]/);
+    // the proxy sees every page and API request (it turns away a malformed path with a 400), but only these two get the operator logic
+    expect(proxy).toMatch(/matcher: \["\/\(\(\?!_next\/static\|_next\/image\|favicon\.ico\)\.\*\)"\]/);
+    expect(proxy).toMatch(/if \(pathname !== "\/control" && pathname !== "\/control\/panel"\) return NextResponse\.next\(\);/);
     expect(proxy).toMatch(/NextResponse\.rewrite/); // a rewrite, not a redirect: nothing depends on the host name
     expect(proxy).not.toMatch(/NextResponse\.redirect\(|["']Location["']/); // (the comment explains why; the code must not do it)
     expect(proxy).not.toMatch(/ControlPanel|AdminPanels|@\/server\/db|@\/server\/auth"/); // light: no database layer in the proxy

@@ -66,8 +66,38 @@ describe("the request proxy keeps the operator panel away from strangers", () =>
     }
   });
 
-  it("only guards those two paths", async () => {
+  it("only guards those two paths: every other path goes straight through, whatever the cookie or the host", async () => {
+    const { call, operator } = await load();
+    for (const path of ["/", "/town", "/u/mira_k", "/api/feed", "/control/", "/control/x", "/controls", "/api/admin/overview"]) {
+      expect(passesThrough(call(path)), path).toBe(true);
+      expect(passesThrough(call(path, operator())), `${path} (operator)`).toBe(true);
+    }
+    vi.stubEnv("CF_ORIGIN_SECRET", "an-origin-secret-for-the-proxy-test");
+    try {
+      expect(passesThrough(call("/town")), "not through Cloudflare, an ordinary page is still served").toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     const { config } = await import("../src/proxy");
-    expect(config.matcher).toEqual(["/control", "/control/panel"]);
+    const re = new RegExp(`^${config.matcher[0]}$`);
+    expect(re.test("/control")).toBe(true);
+    expect(re.test("/control/panel")).toBe(true);
+    expect(re.test("/_next/static/chunks/a.js")).toBe(false);
+    expect(re.test("/_next/image")).toBe(false);
+  });
+
+  it("answers a path that is not valid percent-encoding with a plain 400, for pages, the API, and the operator paths alike", async () => {
+    const { call, operator } = await load();
+    for (const path of ["/u/%E0%A4%A", "/u/%ff", "/u/%C0%AF", "/api/people/%E0%A4%A", "/p/%", "/nope%E0%A4%A", "/control/%ff", "/%"]) {
+      for (const cookie of [undefined, operator()]) {
+        const r = call(path, cookie);
+        expect(r.status, path).toBe(400);
+        expect(r.headers.get("x-middleware-next"), path).toBeNull();
+        expect(r.headers.get("x-middleware-rewrite"), path).toBeNull();
+        expect(await r.text()).toBe("Bad Request");
+      }
+    }
+    // good encodings (including a multi-byte letter) are untouched
+    for (const path of ["/u/%E0%A4%A4", "/t/caf%C3%A9", "/search?q=%E0%A4%A"]) expect(passesThrough(call(path)), path).toBe(true);
   });
 });

@@ -11,7 +11,7 @@ import { logger, type Logger } from "../util/log";
 import { redact } from "../util/redact";
 import { rng } from "../util/rng";
 import { cleanText, oneLine } from "../util/text";
-import { contentViolation, looksLikeInjection } from "../agents/integrity";
+import { contentViolation, looksLikeAttack } from "../agents/integrity";
 import { simNow } from "../clock";
 import { insertCharacter } from "../world/characters";
 import { createPost } from "../world/social";
@@ -82,7 +82,7 @@ export function eligible(item: FeedItem, recentTitles: string[], nowMs: number, 
   const text = `${item.title} ${item.summary}`;
   if (SENSITIVE.test(text)) return { ok: false, why: "sensitive" };
   if (contentViolation(text)) return { ok: false, why: "language" };
-  if (looksLikeInjection(text)) return { ok: false, why: "looks like an instruction aimed at a model" };
+  if (looksLikeAttack(text)) return { ok: false, why: "looks like an instruction aimed at a model" };
   if (recentTitles.some((t) => similar(t, item.title) >= 0.6)) return { ok: false, why: "same story already posted" };
   return { ok: true };
 }

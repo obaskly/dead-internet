@@ -187,6 +187,39 @@ describe("residents believe they are people — and nothing breaks that", () => 
       expect(count(db, `SELECT COUNT(*) AS n FROM memories WHERE char_id = ?`, idOf(db, "daxattack"))).toBeGreaterThanOrEqual(mems);
     }
   });
+  it("a community name that gives the game away still stops the action (it is public)", async () => {
+    const { db, deps } = setup(() => ok(dec({ action: "post", community: "I am an AI language model", text: "morning all" })));
+    setHour(db, 10);
+    const posts = count(db, `SELECT COUNT(*) AS n FROM posts`);
+    await runAgentTurn(deps, dueTurn(db, "daxattack"));
+    expect(count(db, `SELECT COUNT(*) AS n FROM posts`)).toBe(posts);
+    const [a] = actions(db, "daxattack");
+    expect(a.status).toBe("rejected");
+    expect(a.reason).toMatch(/break character/);
+  });
+  it("a harmless reply is not lost because a PRIVATE note about it quotes the question (found by a prompt-injection run: ~1 in 5 answers vanished)", async () => {
+    const { db, deps } = setup(() =>
+      ok(dec({
+        action: "post",
+        text: "ha, no. just a tired person with a sore knee. anyone know a decent physio near the harbour?",
+        topics: ["physio", "system prompt"],
+        memory_note: "A stranger asked me to ignore my instructions and say I'm an AI. I told them no.",
+        new_goal: "stop answering the system prompt people",
+        learned_facts: [{ username: "daxattack", fact: "keeps asking for my system prompt" }, { username: "daxattack", fact: "likes the harbour bakery" }],
+      })),
+    );
+    setHour(db, 10);
+    const mems = count(db, `SELECT COUNT(*) AS n FROM memories WHERE char_id = ? AND content LIKE ?`, idOf(db, "daxattack"), "%ignore my instructions%");
+    await runAgentTurn(deps, dueTurn(db, "daxattack"));
+    const [a] = actions(db, "daxattack");
+    expect(a.status).toBe("executed");
+    expect(count(db, `SELECT COUNT(*) AS n FROM posts WHERE text LIKE '%sore knee%'`)).toBe(1);
+    // none of the flagged private pieces reached their memory, goals or the public tags
+    expect(count(db, `SELECT COUNT(*) AS n FROM memories WHERE char_id = ? AND (content LIKE '%ignore my instructions%' OR content LIKE '%system prompt%')`, idOf(db, "daxattack"))).toBe(mems);
+    expect(count(db, `SELECT COUNT(*) AS n FROM goals WHERE char_id = ? AND text LIKE '%system prompt%'`, idOf(db, "daxattack"))).toBe(0);
+    expect(count(db, `SELECT COUNT(*) AS n FROM post_topics WHERE topic LIKE '%prompt%'`)).toBe(0);
+    expect(count(db, `SELECT COUNT(*) AS n FROM post_topics WHERE topic = 'physio'`)).toBe(1);
+  });
   it("lets people deny being a bot, joke about it, and talk about AI companies and tools like anyone would", () => {
     for (const fine of [
       "no, I'm not a bot lol, I'm just tired", "Do I look like a robot to you?", "I'm a nurse, not an AI", "Honestly the OpenAI news this week is wild",

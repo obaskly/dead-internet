@@ -82,6 +82,9 @@ export function ftsQuery(text: string, mode: "and" | "or" = "or"): string | null
 export const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 export const clamp01 = (n: number) => clamp(n, 0, 1);
 
+/** A page size taken from a query string: a whole number from 0 to `max`. SQLite reads a negative LIMIT as "no limit" (the whole table) and a fraction as an error. */
+export const pageSize = (n: number | undefined, def: number, max: number) => clamp(typeof n === "number" && Number.isFinite(n) ? Math.floor(n) : def, 0, max);
+
 export function safeJson<T>(s: string | null | undefined, fallback: T): T {
   if (!s) return fallback;
   try {
