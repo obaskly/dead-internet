@@ -57,6 +57,8 @@ interface Tag {
   owner?: string;
   on: boolean;
   tx: string;
+  /** half the label's width in pixels, measured once the first time it is on screen (phone view only) */
+  half?: number;
 }
 
 const easeInOut = (k: number) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
@@ -124,6 +126,8 @@ export class TownScene {
   private slow = 0;
   private avg = { n: 0, sum: 0, at: performance.now() };
   private resize: ResizeObserver;
+  /** a phone-width view: fewer, narrower speech bubbles so the town stays visible */
+  private compact = false;
   private seen: IntersectionObserver | null = null;
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
@@ -525,6 +529,8 @@ export class TownScene {
     this.renderer.domElement.style.height = `${h}px`;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.compact = w < 560;
+    this.overlayRoot.classList.toggle("town-compact", this.compact);
     // a tall screen sees less of the town side to side, so it may stand further back
     this.controls.maxDistance = this.camera.aspect < 1 ? 400 : 280;
   }
@@ -635,11 +641,19 @@ export class TownScene {
     const w = this.host.clientWidth;
     const h = this.host.clientHeight;
     const v = this.tmp;
-    const show = (t: Tag, at: THREE.Vector3): boolean => {
+    // `edge`: keep this many pixels clear at the sides, so a bubble never runs off the screen
+    const show = (t: Tag, at: THREE.Vector3, edge = 0): boolean => {
       v.copy(at).project(this.camera);
       if (v.z > 1 || v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1) {
         hide(t);
         return false;
+      }
+      if (edge) {
+        const px = ((v.x + 1) / 2) * w;
+        if (px < edge || px > w - edge) {
+          hide(t);
+          return false;
+        }
       }
       if (!t.on) {
         t.el.style.display = "";
@@ -669,7 +683,9 @@ export class TownScene {
         hide(t);
         continue;
       }
-      show(t, t.at);
+      // on a phone a name that would be cut off by the screen edge is left out until it is panned into view
+      if (this.compact && t.on && t.half === undefined) t.half = t.el.offsetWidth / 2;
+      show(t, t.at, this.compact ? (t.half ?? 0) + 4 : 0);
     }
 
     // speech bubbles: the selected person's always, otherwise the freshest few that are on screen
@@ -677,11 +693,12 @@ export class TownScene {
     const fresh = [...this.bubbles.entries()].filter(([u]) => this.people.visible(u)).sort((a, b) => Number(a[1].el.dataset.ago) - Number(b[1].el.dataset.ago));
     for (const [u, t] of this.bubbles) if (!this.people.visible(u)) hide(t);
     let shown = 0;
-    const max = dist < 90 ? 5 : 3;
+    const max = this.compact ? 2 : dist < 90 ? 5 : 3;
+    const edge = this.compact ? 84 : 0;
     for (const [u, t] of fresh) {
       this.people.head(u, t.at, 0.35);
       const want = u === sel || (shown < max && Number(t.el.dataset.ago) <= 15);
-      if (!want || !show(t, t.at)) {
+      if (!want || !show(t, t.at, u === sel ? 0 : edge)) {
         hide(t);
         continue;
       }
