@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { Weather } from "@/lib/weather";
 import { GLSL_NOISE, U } from "./materials";
 
 /**
@@ -35,6 +36,11 @@ const DAWN_H = C("#e59a6b");
 const NIGHT_Z = C("#050912");
 const DAY_Z = C("#4f90c8");
 const DAWN_Z = C("#6b7fb0");
+// under cloud and in mist the sky goes to grey: a pale one by day, a dark one by night
+const GREY_DAY = C("#a7b1b8");
+const GREY_ZENITH = C("#7f8d99");
+const MIST_DAY = C("#cdd3d6");
+const tmp = new THREE.Color();
 
 /** 0 = new moon, 0.5 = full; counted from a known new moon (6 January 2000, 18:14 UTC). */
 export function moonPhase(now: number): number {
@@ -76,6 +82,7 @@ export class Sky {
       uPhase: { value: 0.5 },
       uDawn: { value: 0 },
       uClouds: { value: 0.5 },
+      uClear: { value: 1 },
       uSunCol: U.sunCol,
     };
     this.mat = new THREE.ShaderMaterial({
@@ -93,7 +100,7 @@ export class Sky {
         }`,
       fragmentShader: `
         varying vec3 vDir;
-        uniform float uTime, uNight, uPhase, uDawn, uClouds;
+        uniform float uTime, uNight, uPhase, uDawn, uClouds, uClear;
         uniform vec3 uHorizon, uZenith, uSun, uMoon, uSunCol;
         ${GLSL_NOISE}
         float h31(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -124,7 +131,7 @@ export class Sky {
           col += vec3(1.0, 0.55, 0.28) * pow(sd, 5.0) * uDawn * (1.0 - clamp(up * 1.5, 0.0, 1.0));
           // the sun itself
           float disc = smoothstep(0.9993, 0.9997, sd);
-          col += uSunCol * (disc * 2.2 + pow(sd, 90.0) * 0.55 + pow(sd, 14.0) * 0.12) * (1.0 - uNight);
+          col += uSunCol * (disc * 2.2 + pow(sd, 90.0) * 0.55 + pow(sd, 14.0) * 0.12) * (1.0 - uNight) * uClear;
 
           // stars, only where it is dark and the sky is clear
           if (uNight > 0.3 && d.y > 0.0) {
@@ -132,14 +139,14 @@ export class Sky {
             float s = h31(floor(g));
             float star = step(0.9962, s) * smoothstep(0.0, 0.25, 1.0 - length(fract(g) - 0.5) * 1.8);
             float tw = 0.65 + 0.35 * sin(uTime * (1.5 + s * 5.0) + s * 60.0);
-            col += vec3(0.85, 0.9, 1.0) * star * tw * smoothstep(0.3, 1.0, uNight) * (0.5 + d.y);
+            col += vec3(0.85, 0.9, 1.0) * star * tw * smoothstep(0.3, 1.0, uNight) * (0.5 + d.y) * uClear;
           }
 
           // the moon
           if (uNight > 0.15 && uMoon.y > -0.1) {
             float m = moonDisc(d, 0.045);
             float halo = pow(max(dot(d, uMoon), 0.0), 220.0) * 0.18;
-            col += vec3(0.86, 0.9, 1.0) * m * 1.15 * uNight + vec3(0.5, 0.6, 0.85) * halo * uNight;
+            col += (vec3(0.86, 0.9, 1.0) * m * 1.15 * uNight + vec3(0.5, 0.6, 0.85) * halo * uNight) * uClear;
           }
 
           // clouds: slow, flat, thinning towards the horizon
@@ -174,7 +181,7 @@ export class Sky {
     this.mesh.position.copy(camera.position);
   }
 
-  update(now: number): SkyLook {
+  update(now: number, wx?: Weather): SkyLook {
     const d = new Date(now);
     const h = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
     const elev = Math.sin(((h - 6) / 12) * Math.PI);
@@ -189,6 +196,19 @@ export class Sky {
     L.dawn = dawn;
     L.horizon.copy(NIGHT_H).lerp(DAY_H, day).lerp(DAWN_H, dawn * 0.55);
     const zenith = U.zenith.value.copy(NIGHT_Z).lerp(DAY_Z, day).lerp(DAWN_Z, dawn * 0.4);
+    const cover = wx?.cover ?? 0.25;
+    const rain = wx?.rain ?? 0;
+    const mist = wx?.mist ?? 0;
+    const gloom = wx?.gloom ?? 0.2;
+    if (wx) {
+      // cloud greys the whole sky, rain darkens it, mist whitens the horizon and swallows the zenith
+      L.horizon.lerp(tmp.copy(NIGHT_H).lerp(GREY_DAY, day), cover * 0.5 + rain * 0.22);
+      L.horizon.lerp(tmp.copy(NIGHT_H).lerp(MIST_DAY, day * 0.9 + 0.1), mist * 0.85);
+      zenith.lerp(tmp.copy(NIGHT_Z).lerp(GREY_ZENITH, day), cover * 0.55 + rain * 0.2);
+      zenith.lerp(L.horizon, mist * 0.7);
+    }
+    this.u.uClear.value = 1 - Math.max(gloom * 0.9, mist * 0.95);
+    this.u.uClouds.value = 0.12 + cover * 0.88;
     U.horizon.value.copy(L.horizon);
     U.night.value = night;
 
@@ -201,13 +221,14 @@ export class Sky {
     this.u.uDawn.value = dawn;
     U.sunDir.value.copy(L.sunPos).sub(SUN_TARGET).normalize();
 
-    L.sunIntensity = 0.5 + day * 1.8;
+    // under cloud the sun is a weaker, softer light and the sky itself does more of the lighting
+    L.sunIntensity = (0.5 + day * 1.8) * (1 - 0.78 * gloom) * (1 - 0.25 * mist);
     if (dawn > 0.3) L.sunColour.set("#ffc58a");
     else if (day > 0.5) L.sunColour.set("#fff1d6");
     else L.sunColour.set("#9fb4ff");
     U.sunCol.value.copy(L.sunColour);
-    L.hemiSky.set("#cfe6ff").lerp(C("#5a6fa0"), night * 0.75);
-    L.hemiIntensity = 0.7 + day * 0.4;
+    L.hemiSky.set("#cfe6ff").lerp(C("#5a6fa0"), night * 0.75).lerp(tmp.set("#c4ccd3"), gloom * 0.7 * (1 - night));
+    L.hemiIntensity = (0.7 + day * 0.4) * (1 + 0.2 * gloom + 0.1 * mist);
     void zenith;
     return L;
   }

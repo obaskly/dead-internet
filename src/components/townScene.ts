@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { WORLD, type TownLayout, type TownPerson } from "@/lib/town";
+import { isWeatherKind, presetWeather, weatherFor, type Weather } from "@/lib/weather";
 import { buildBuildings, type Buildings } from "./town/buildings";
 import { buildGround, type Ground } from "./town/ground";
 import { buildSmoke, type Smoke } from "./town/smoke";
@@ -9,6 +10,7 @@ import { U } from "./town/materials";
 import { pickBuilding } from "./town/pick";
 import { People } from "./town/people";
 import { buildProps, type Props } from "./town/props";
+import { buildRain, type Rain } from "./town/rain";
 import { StreetIndex } from "./town/roads";
 import { Sky, SUN_TARGET } from "./town/sky";
 import { Router } from "./town/walk";
@@ -65,6 +67,11 @@ export class TownScene {
   private walls: Walls;
   private buildings: Buildings;
   private smoke: Smoke;
+  private rain: Rain;
+  /** the sky over the town right now (from the date, unless the address asks for a particular one) */
+  private wx: Weather = weatherFor(0);
+  private wxForced: Weather | null = null;
+  private lastDamp = -1;
   private props: Props;
   private sky = new Sky();
   private router: Router;
@@ -117,6 +124,8 @@ export class TownScene {
     const q = new URLSearchParams(location.search).get("q");
     this.locked = q !== null && /^[0-3]$/.test(q);
     this.tier = this.locked ? Number(q) : this.coarse ? 2 : 0;
+    const wq = new URLSearchParams(location.search).get("weather");
+    if (isWeatherKind(wq)) this.wxForced = presetWeather(wq);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: !this.coarse, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = TIERS[this.tier].shadow > 0;
@@ -160,11 +169,12 @@ export class TownScene {
     this.ground = buildGround(layout, streets);
     this.buildings = buildBuildings(layout);
     this.smoke = buildSmoke(this.buildings.chimneys);
+    this.rain = buildRain();
     this.props = buildProps(layout, streets, this.ground.surface, now);
     this.router = new Router(layout);
     this.people = new People(layout, this.ground.surface, this.router, this.reduced);
     this.walls = buildWalls();
-    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.people.group);
+    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.people.group, this.rain.mesh);
 
     // the ring under whoever is selected
     const ringGeo = new THREE.RingGeometry(0.85, 1.12, 40).rotateX(-Math.PI / 2);
@@ -282,7 +292,9 @@ export class TownScene {
     if (!force && t - this.clockAt < 1000) return;
     this.clockAt = t;
     const at = this.now + (t - this.nowAt);
-    const L = this.sky.update(at);
+    const wx = (this.wx = this.wxForced ?? weatherFor(at));
+    const L = this.sky.update(at, wx);
+    U.gloom.value = Math.max(wx.gloom, wx.mist * 0.6);
     this.smoke.tint(L.night);
     this.fog.color.copy(L.horizon);
     this.sun.color.copy(L.sunColour);
@@ -291,12 +303,13 @@ export class TownScene {
     this.hemi.color.copy(L.hemiSky);
     this.hemi.groundColor.copy(L.hemiGround);
     this.hemi.intensity = L.hemiIntensity;
-    if (this.lightsDirty || Math.abs(L.night - this.lastNight) > 0.01) {
+    if (this.lightsDirty || Math.abs(L.night - this.lastNight) > 0.01 || Math.abs(wx.gloom - this.lastDamp) > 0.03) {
       this.lastNight = L.night;
+      this.lastDamp = wx.gloom;
       this.lightsDirty = false;
       const lit = this.people.lights();
       this.buildings.setLights(L.night, lit.awake, lit.busy);
-      this.smoke.setActive(at, L.night, lit.awake, lit.busy);
+      this.smoke.setActive(at, L.night, lit.awake, lit.busy, wx.gloom);
     }
   }
 
@@ -336,6 +349,14 @@ export class TownScene {
       this.sun.shadow.map = null;
     }
     this.shadowAt.x = NaN;
+    this.rain.setLayers(this.tier >= 2 ? 2 : 3);
+  }
+
+  /** Look at one kind of weather instead of the real one (for the address bar and the tests); null goes back to the date's. */
+  setWeather(kind: string | null) {
+    this.wxForced = isWeatherKind(kind) ? presetWeather(kind) : null;
+    this.clockAt = -1e9;
+    this.applyClock(true);
   }
 
   private govern(ms: number, t: number) {
@@ -361,7 +382,7 @@ export class TownScene {
 
   stats() {
     const i = this.renderer.info;
-    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit() };
+    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit(), weather: this.wx.kind, raining: this.wx.rain >= 0.01, veil: this.rain.mesh.visible };
   }
 
   // ---------- interaction ----------
@@ -497,7 +518,8 @@ export class TownScene {
     this.govern(raw, t);
     const sec = t / 1000;
     U.time.value = sec;
-    U.wind.value = 0.4 + 0.18 * Math.sin(sec * 0.13) + 0.1 * Math.sin(sec * 0.41);
+    // a wetter sky is a windier one
+    U.wind.value = 0.4 + 0.18 * Math.sin(sec * 0.13) + 0.1 * Math.sin(sec * 0.41) + this.wx.rain * 0.35 + this.wx.cover * 0.1;
 
     if (this.flight) {
       const k = Math.min(1, (t - this.flight.t0) / 900);
@@ -528,8 +550,11 @@ export class TownScene {
     // the nearer the camera, the nearer the near plane can be; this keeps the depth buffer honest from far away
     const near = THREE.MathUtils.clamp(dist / 60, 0.4, 6);
     // haze starts behind what the camera is looking at, so the town is clear from far away and the distance still fades
-    this.fog.near = dist + 120;
-    this.fog.far = dist + 560;
+    // mist and rain bring the haze in close
+    const { mist, rain } = this.wx;
+    this.fog.near = Math.max(8, dist + 120 - mist * 190 - rain * 70);
+    this.fog.far = Math.max(this.fog.near + 60, dist + 560 - mist * 390 - rain * 170);
+    this.rain.set(rain, THREE.MathUtils.clamp(1.3 - dist / 300, 0.35, 1), this.camera.aspect, Math.min(0.3, this.wx.gloom * 0.17 + mist * 0.12));
     if (Math.abs(near - this.camera.near) > 0.05) {
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
@@ -643,6 +668,7 @@ export class TownScene {
     this.people.dispose();
     this.buildings.dispose();
     this.smoke.dispose();
+    this.rain.dispose();
     this.props.dispose();
     this.sky.dispose();
     this.walls.dispose();

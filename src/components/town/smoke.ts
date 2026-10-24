@@ -11,12 +11,12 @@ import { U } from "./materials";
 
 export const PUFFS = 5;
 
-/** How much of the town has its fires going: most of it in winter, a few in summer, a little more in the evening and early morning. */
-export function smokeShare(now: number, night: number): number {
+/** How much of the town has its fires going: most of it in winter, a few in summer, a little more in the evening and early morning, and more under a grey sky. */
+export function smokeShare(now: number, night: number, damp = 0): number {
   const month = new Date(now).getUTCMonth();
   // Jan..Dec
   const season = [0.95, 0.9, 0.85, 0.6, 0.35, 0.15, 0.1, 0.12, 0.35, 0.65, 0.88, 0.95][month];
-  return Math.min(1, season + 0.2 * Math.min(1, night * 1.5));
+  return Math.min(1, season + 0.2 * Math.min(1, night * 1.5) + 0.15 * damp);
 }
 
 /** Is this chimney's fire lit? `cold` is the chimney's own threshold (0..1), `share` is `smokeShare`. */
@@ -77,7 +77,7 @@ export interface Smoke {
   /** chimneys drawn */
   count: number;
   /** who is home, which workplaces have people, how dark it is, the date: decides which chimneys smoke */
-  setActive(now: number, night: number, awake: ReadonlySet<string>, busy: ReadonlyMap<string, number>): void;
+  setActive(now: number, night: number, awake: ReadonlySet<string>, busy: ReadonlyMap<string, number>, damp?: number): void;
   /** ease the fires on and off, once a frame */
   step(dt: number): void;
   /** the colour of the smoke follows the light */
@@ -139,8 +139,8 @@ export function buildSmoke(chimneys: ChimneyRec[]): Smoke {
   return {
     mesh,
     count: n,
-    setActive(now, night, awake, busy) {
-      const share = smokeShare(now, night);
+    setActive(now, night, awake, busy, damp = 0) {
+      const share = smokeShare(now, night, damp);
       for (let i = 0; i < n; i++) {
         const owner = owners[i];
         want[i] = fireLit(cold[i], share, awake.has(owner) || (busy.get(owner) ?? 0) > 0) ? 1 : 0;

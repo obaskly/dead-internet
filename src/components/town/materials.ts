@@ -13,6 +13,8 @@ export const U = {
   night: { value: 0 },
   /** wind strength, 0..1 */
   wind: { value: 0.4 },
+  /** how grey and dull the light is under cloud, rain and mist, 0..1 */
+  gloom: { value: 0 },
   sunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3) },
   sunCol: { value: new THREE.Color("#fff1d6") },
   horizon: { value: new THREE.Color("#9cc7de") },
@@ -235,6 +237,8 @@ export function sea(shore: number): THREE.ShaderMaterial {
       {
         uTime: U.time,
         uNight: U.night,
+        uGloom: U.gloom,
+        uWind: U.wind,
         uSunDir: U.sunDir,
         uSunCol: U.sunCol,
         uHorizon: U.horizon,
@@ -258,7 +262,7 @@ export function sea(shore: number): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       #include <common>
       #include <fog_pars_fragment>
-      uniform float uTime, uNight, uShore;
+      uniform float uTime, uNight, uShore, uGloom, uWind;
       uniform vec3 uSunDir, uSunCol, uHorizon, uZenith, uShallow, uDeep;
       varying vec3 vW;
       ${GLSL_NOISE}
@@ -276,21 +280,25 @@ export function sea(shore: number): THREE.ShaderMaterial {
         float h0 = height(p, t);
         float hx = height(p + vec2(e, 0.0), t);
         float hz = height(p + vec2(0.0, e), t);
-        vec3 n = normalize(vec3(-(hx - h0) * 1.3, e, -(hz - h0) * 1.3));
+        // the wind roughens it: the same ripples, tilted harder
+        float chop = 1.3 * (0.6 + uWind * 0.8);
+        vec3 n = normalize(vec3(-(hx - h0) * chop, e, -(hz - h0) * chop));
         vec3 V = normalize(cameraPosition - vW);
         float depth = clamp((vW.z - uShore) / 46.0, 0.0, 1.0);
         vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 1.0, pow(depth, 0.6)));
         float lightK = mix(1.0, 0.18, uNight);
         body *= lightK;
+        // under cloud the water loses its colour and goes slate
+        body = mix(body, vec3(dot(body, vec3(0.34, 0.45, 0.21))) * vec3(0.82, 0.94, 1.0) * 0.8, uGloom * 0.75);
         float fres = pow(1.0 - max(dot(n, V), 0.0), 3.5);
         vec3 sky = mix(uHorizon, uZenith, 0.35);
         vec3 col = mix(body, sky, clamp(fres * 0.85 + 0.08, 0.0, 1.0));
         vec3 R = reflect(-normalize(uSunDir), n);
         float spec = pow(max(dot(R, V), 0.0), 110.0);
-        col += uSunCol * spec * 1.6 * (1.0 - uNight * 0.6);
+        col += uSunCol * spec * 1.6 * (1.0 - uNight * 0.6) * (1.0 - uGloom * 0.92);
         // sparkle on the crests
         float sp = smoothstep(0.93, 1.0, vnoise(p * 2.2 + vec2(t * 0.8, -t * 0.5))) * (1.0 - uNight * 0.7);
-        col += uSunCol * sp * 0.18;
+        col += uSunCol * sp * 0.18 * (1.0 - uGloom * 0.9);
         // foam where the water meets the sand: a band that breathes in and out
         float edge = vW.z - uShore;
         float breathe = 0.5 + 0.5 * sin(t * 0.7 + p.x * 0.09 + vnoise(p * 0.3) * 3.0);

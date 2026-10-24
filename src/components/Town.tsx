@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Doing, TownPerson, TownPeopleView, TownView } from "@/lib/town";
 import type { Pick, TownScene } from "./townScene";
 import { Avatar } from "./Avatar";
+import { weatherFor } from "@/lib/weather";
 
 const REFRESH_MS = 20_000;
 
@@ -132,7 +133,7 @@ export function Town({ initial }: { initial: TownView }) {
         <div ref={overlay} className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden />
         <div className="absolute left-3 top-3 pointer-events-none mono text-[11.5px] leading-snug bg-void/70 border border-line px-2.5 py-1.5">
           <div className="text-ink">PORT VESPER · {hhmm(clock)} UTC</div>
-          <div className="text-dim">{awake} awake · {counts.asleep ?? 0} asleep</div>
+          <div className="text-dim">{awake} awake · {counts.asleep ?? 0} asleep · {weatherFor(clock).label}</div>
         </div>
         {state === "loading" ? <div className="absolute inset-0 grid place-items-center text-dim text-[13px]">Building the town…</div> : null}
         {state === "failed" ? (
