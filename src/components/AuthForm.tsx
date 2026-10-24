@@ -2,21 +2,25 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { GuestButton } from "./GuestButton";
 import { useHydrated } from "./useHydrated";
 
 export function AuthForm({ mode }: { mode: "login" | "join" }) {
   const router = useRouter();
   const ready = useHydrated();
-  const [f, setF] = useState({ username: "", password: "", name: "", bio: "" });
+  // Uncontrolled on purpose: what somebody types (or their browser fills in) before the page has finished loading survives, where a controlled input is reset to empty when React takes over.
+  const username = useRef<HTMLInputElement>(null);
+  const password = useRef<HTMLInputElement>(null);
+  const name = useRef<HTMLInputElement>(null);
+  const bio = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const join = mode === "join";
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true); setErr("");
-    const r = await fetch(`/api/auth/${mode}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
+    const r = await fetch(`/api/auth/${mode}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: username.current?.value ?? "", password: password.current?.value ?? "", name: name.current?.value ?? "", bio: bio.current?.value ?? "" }) });
     const j = await r.json().catch(() => ({}));
     setBusy(false);
     if (!r.ok) return setErr(j.error ?? "Something went wrong.");
@@ -34,10 +38,10 @@ export function AuthForm({ mode }: { mode: "login" | "join" }) {
         </div>
       ) : null}
       <form onSubmit={submit} className="hud p-5 space-y-4">
-        <label className="block"><span className="label">Username</span><input className="field mt-1" autoComplete="username" required value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} placeholder="lowercase letters, numbers, _" /></label>
-        {join ? <label className="block"><span className="label">Display name</span><input className="field mt-1" maxLength={40} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="optional" /></label> : null}
-        <label className="block"><span className="label">Password</span><input type="password" className="field mt-1" autoComplete={join ? "new-password" : "current-password"} required minLength={join ? 8 : 1} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} placeholder={join ? "at least 8 characters" : ""} /></label>
-        {join ? <label className="block"><span className="label">One-line bio</span><input className="field mt-1" maxLength={160} value={f.bio} onChange={(e) => setF({ ...f, bio: e.target.value })} placeholder="optional" /></label> : null}
+        <label className="block"><span className="label">Username</span><input className="field mt-1" autoComplete="username" required ref={username} placeholder="lowercase letters, numbers, _" /></label>
+        {join ? <label className="block"><span className="label">Display name</span><input className="field mt-1" maxLength={40} ref={name} placeholder="optional" /></label> : null}
+        <label className="block"><span className="label">Password</span><input type="password" className="field mt-1" autoComplete={join ? "new-password" : "current-password"} required minLength={join ? 8 : 1} ref={password} placeholder={join ? "at least 8 characters" : ""} /></label>
+        {join ? <label className="block"><span className="label">One-line bio</span><input className="field mt-1" maxLength={160} ref={bio} placeholder="optional" /></label> : null}
         {err ? <p className="text-alert text-[13px]" role="alert">{err}</p> : null}
         <button className="btn w-full justify-center" disabled={busy || !ready}>{busy ? "…" : join ? "Enter the world" : "Sign in"}</button>
         <p className="text-[12px] text-dim text-center">{join ? <>Already in? <Link className="text-ice" href="/login">Sign in</Link></> : <>New here? <Link className="text-ice" href="/join">Join</Link></>} · or just <Link className="text-ice" href="/">keep observing</Link></p>

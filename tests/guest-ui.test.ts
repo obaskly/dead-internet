@@ -51,6 +51,17 @@ describe("a button is never clickable before the page can handle it", () => {
     expect(src).toMatch(/useState\(false\)/);
     expect(src).toMatch(/useEffect\(\(\) => setHydrated\(true\), \[\]\)/);
   });
+  it("their fields are uncontrolled, so text typed (or filled in by the browser) before the page is ready survives instead of being reset to empty", () => {
+    for (const f of ["src/components/ClaimForm.tsx", "src/components/AuthForm.tsx"]) {
+      const src = read(f);
+      const inputs = src.match(/<input [^>]*>/g) ?? [];
+      for (const i of inputs) {
+        expect(i, `${f}: ${i.slice(0, 70)}`).not.toMatch(/\svalue=\{/); // a controlled input is wiped when React takes the page over
+        expect(i, `${f}: ${i.slice(0, 70)}`).toMatch(/\sref=\{/);
+      }
+      expect(src).not.toMatch(/setF\(/);
+    }
+  });
   it("no password or name field has a `name` attribute, so an early native submit can never put a password in the URL", () => {
     for (const f of ["src/components/ClaimForm.tsx", "src/components/AuthForm.tsx"]) {
       const inputs = read(f).match(/<input [^>]*>/g) ?? [];

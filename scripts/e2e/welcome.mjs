@@ -255,6 +255,7 @@ try {
       check("…and they are never greeted again", await absent(page, 1800));
       await page.click('[data-testid="claim-chip"]');
       await page.waitForURL("**/claim", { timeout: 8000 });
+      await page.waitForSelector('[data-testid="claim-name"]', { timeout: 8000 });
       check("'save account' goes to the claim page, which shows their handle", (await page.locator("body").innerText()).includes(`@${me.viewer.username}`));
       await page.fill('[data-testid="claim-password"]', "short");
       await page.click('[data-testid="claim-submit"]');
