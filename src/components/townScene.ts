@@ -3,6 +3,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { WORLD, type TownLayout, type TownPerson } from "@/lib/town";
 import { buildBuildings, type Buildings } from "./town/buildings";
 import { buildGround, type Ground } from "./town/ground";
+import { buildSmoke, type Smoke } from "./town/smoke";
 import { buildWalls, type Walls } from "./town/walls";
 import { U } from "./town/materials";
 import { pickBuilding } from "./town/pick";
@@ -63,6 +64,7 @@ export class TownScene {
   private ground: Ground;
   private walls: Walls;
   private buildings: Buildings;
+  private smoke: Smoke;
   private props: Props;
   private sky = new Sky();
   private router: Router;
@@ -157,11 +159,12 @@ export class TownScene {
     const streets = new StreetIndex(layout);
     this.ground = buildGround(layout, streets);
     this.buildings = buildBuildings(layout);
+    this.smoke = buildSmoke(this.buildings.chimneys);
     this.props = buildProps(layout, streets, this.ground.surface, now);
     this.router = new Router(layout);
     this.people = new People(layout, this.ground.surface, this.router, this.reduced);
     this.walls = buildWalls();
-    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.props.group, this.people.group);
+    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.people.group);
 
     // the ring under whoever is selected
     const ringGeo = new THREE.RingGeometry(0.85, 1.12, 40).rotateX(-Math.PI / 2);
@@ -278,7 +281,9 @@ export class TownScene {
     const t = performance.now();
     if (!force && t - this.clockAt < 1000) return;
     this.clockAt = t;
-    const L = this.sky.update(this.now + (t - this.nowAt));
+    const at = this.now + (t - this.nowAt);
+    const L = this.sky.update(at);
+    this.smoke.tint(L.night);
     this.fog.color.copy(L.horizon);
     this.sun.color.copy(L.sunColour);
     this.sun.intensity = L.sunIntensity;
@@ -291,6 +296,7 @@ export class TownScene {
       this.lightsDirty = false;
       const lit = this.people.lights();
       this.buildings.setLights(L.night, lit.awake, lit.busy);
+      this.smoke.setActive(at, L.night, lit.awake, lit.busy);
     }
   }
 
@@ -355,7 +361,7 @@ export class TownScene {
 
   stats() {
     const i = this.renderer.info;
-    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles };
+    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit() };
   }
 
   // ---------- interaction ----------
@@ -533,6 +539,7 @@ export class TownScene {
     this.fitShadow(dist);
     this.sky.follow(this.camera);
     this.people.step(dt, sec);
+    this.smoke.step(dt);
     if (this.lightsDirty) this.applyClock(true);
     this.updateRing(sec);
     this.renderer.render(this.scene, this.camera);
@@ -635,6 +642,7 @@ export class TownScene {
     this.controls.dispose();
     this.people.dispose();
     this.buildings.dispose();
+    this.smoke.dispose();
     this.props.dispose();
     this.sky.dispose();
     this.walls.dispose();
