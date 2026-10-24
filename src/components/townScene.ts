@@ -286,7 +286,9 @@ export class TownScene {
       this.bubbles.set(p.username, t);
     }
     const a = t.el as HTMLAnchorElement;
-    a.href = `/p/${p.bubble.postId}`;
+    // a few words overheard in passing have no post behind them: a plain bubble, not a link
+    if (p.bubble.postId) a.href = `/p/${p.bubble.postId}`;
+    else a.removeAttribute("href");
     if (a.textContent !== p.bubble.text) a.textContent = p.bubble.text;
     a.dataset.ago = String(p.bubble.ago);
   }

@@ -757,6 +757,30 @@ CREATE TABLE errands_done (
 );
 `;
 
+// Town life, part three: scenes. A scene is what two residents said to each other when a plan was kept (or a run-in turned into a real chat):
+// a few lines, one model call, written down once (UNIQUE on kind + ref_id). It is mutable (queued -> done), so it is covered by full snapshots
+// like `plans`, not the append-only journal. The transcript is private to the operator; only a line or two of small talk may be drawn on the map.
+const m011 = `
+CREATE TABLE scenes (
+  seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+  id           TEXT NOT NULL UNIQUE,
+  kind         TEXT NOT NULL CHECK (kind IN ('plan', 'encounter')),
+  ref_id       TEXT NOT NULL,
+  a_id         TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  b_id         TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  place        TEXT NOT NULL,
+  sim_time     INTEGER NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('queued', 'done', 'filtered', 'failed')),
+  transcript   TEXT NOT NULL DEFAULT '[]',
+  overheard    TEXT NOT NULL DEFAULT '[]',
+  created_real INTEGER NOT NULL,
+  UNIQUE (kind, ref_id)
+);
+CREATE INDEX scenes_time ON scenes(sim_time);
+CREATE INDEX scenes_a ON scenes(a_id, sim_time);
+CREATE INDEX scenes_b ON scenes(b_id, sim_time);
+`;
+
 /**
  * RULE: a migration that has shipped is never edited. Change the schema with a NEW migration (for a CHECK constraint, rebuild
  * the table). tests/migrations.test.ts pins the checksum of every shipped migration, and the runner records each one in
@@ -773,4 +797,5 @@ export const MIGRATIONS: Migration[] = [
   { id: "008_guest_accounts", sql: m008 },
   { id: "009_town_life", sql: m009 },
   { id: "010_plans_errands", sql: m010 },
+  { id: "011_scenes", sql: m011 },
 ];

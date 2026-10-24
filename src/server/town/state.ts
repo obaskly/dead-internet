@@ -4,6 +4,7 @@ import { MIN, simNow } from "../clock";
 import { oneLine } from "../util/text";
 import { seeded } from "./layout";
 import { bodyLook } from "./look";
+import { sceneBubbles } from "./scenes";
 import { townContext, whereIs } from "./whereabouts";
 
 /**
@@ -69,6 +70,7 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
   const ctx = townContext(db);
   const { layout, chars, places, homes } = ctx;
   const said = bubbles(db, now);
+  const overheard = sceneBubbles(db, now);
 
   const districts = new Map(layout.districts.map((d) => [d.id, d]));
   const people: TownPerson[] = [];
@@ -78,6 +80,9 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
     if (!home) continue;
     const district = districts.get(home.district)!;
     const { doing, at } = whereIs(c, now, ctx);
+    // a few words overheard at a table: only while they are still at that place, and a post (which can be opened) wins
+    const heard = overheard.get(c.id);
+    const chat: TownBubble | null = heard && doing === "out" && at === heard.place ? { postId: null, text: heard.text, ago: heard.ago, replyTo: null } : null;
 
     const place = at === "home" ? null : places.get(at)!;
     const spot = place ? spotAt(place, c.username) : gardenSpot(home);
@@ -101,7 +106,7 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
       x: round(spot.x),
       z: round(spot.z),
       node: place ? place.node : home.node,
-      bubble: doing === "asleep" || doing === "away" ? null : said.get(c.id) ?? null,
+      bubble: doing === "asleep" || doing === "away" ? null : said.get(c.id) ?? chat,
     });
   }
   return { layout, view: { now, rev: layout.rev, people } };

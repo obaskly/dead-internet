@@ -149,7 +149,8 @@ export interface BodyLook {
 export type Doing = "asleep" | "working" | "out" | "home" | "away";
 
 export interface TownBubble {
-  postId: string;
+  /** the post it is from; null for a few words overheard in passing (nothing to open) */
+  postId: string | null;
   text: string;
   /** minutes since it was posted */
   ago: number;

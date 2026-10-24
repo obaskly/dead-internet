@@ -235,11 +235,15 @@ function Card({ picked, byUser, people, cats, layout, onClose, onChoose }: { pic
         <div className="mt-3 text-[13px]"><span className={p.doing === "asleep" || p.doing === "away" ? "text-dim" : "text-signal"}>●</span> {p.label}</div>
         {picked.type === "person" ? <div className="text-[12px] text-faint mt-0.5">Lives in {district}</div> : null}
         {picked.type === "home" && home ? <div className="text-[12px] text-faint mt-0.5">{home.address}{district ? ` · ${district}` : ""}</div> : null}
-        {p.bubble ? (
+        {p.bubble && p.bubble.postId ? (
           <Link href={`/p/${p.bubble.postId}`} className="block mt-3 border border-line bg-deep p-2.5 text-[13px] leading-snug hover:border-signal-dim">
             {p.bubble.replyTo ? <span className="text-faint">to @{p.bubble.replyTo} · </span> : null}“{p.bubble.text}”
             <span className="block text-[11px] text-faint mt-1">{p.bubble.ago < 1 ? "just now" : `${p.bubble.ago} min ago`}</span>
           </Link>
+        ) : p.bubble ? (
+          <div className="block mt-3 border border-line bg-deep p-2.5 text-[13px] leading-snug">
+            <span className="text-faint">overheard · </span>“{p.bubble.text}”
+          </div>
         ) : null}
         <div className="mt-3 flex gap-2 flex-wrap">
           <Link href={`/u/${p.username}`} className="btn !py-1 !px-2.5 !text-[12px]">Profile</Link>

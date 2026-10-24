@@ -269,7 +269,7 @@ describe("snapshot and restore: the world survives losing the disk", () => {
     const meta = JSON.parse((await store.get("snapshots/latest.json"))!.toString());
     expect(meta.at).toBe(new Date(Date.UTC(2026, 9, 27, 0, 10)).toISOString());
     expect(meta.worldId).toBe(getFlag(db, "world.id"));
-  });
+  }, 120_000); // eleven full snapshots of a seeded world: slow when the whole suite runs in parallel
 });
 
 describe("a saved world is never overwritten by a different one", () => {

@@ -227,3 +227,41 @@ export const ChronicleSchema = z.object({
   status: z.enum(["brewing", "active", "escalating", "cooling", "resolved"]).catch("active"),
   unresolved: z.array(z.string()).catch([]).transform((a) => a.map((s) => s.trim().slice(0, 140)).filter(Boolean).slice(0, 4)),
 });
+
+// A scene: what two residents said to each other in person (see agents/scene.ts). Speakers are "a" and "b", the two people in the order given.
+export const SCENE_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    lines: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { who: { type: "string", enum: ["a", "b"] }, text: { type: "string" } },
+        required: ["who", "text"],
+        additionalProperties: false,
+      },
+    },
+    a_takeaway: { type: "string" },
+    b_takeaway: { type: "string" },
+    closeness: { type: "integer" },
+    a_learned: { type: "string" },
+    b_learned: { type: "string" },
+    small_talk: { type: "array", items: { type: "integer" } },
+  },
+  required: ["lines", "a_takeaway", "b_takeaway", "closeness", "a_learned", "b_learned", "small_talk"],
+  additionalProperties: false,
+} as const;
+
+export const SceneSchema = z.object({
+  lines: z
+    .array(z.object({ who: z.enum(["a", "b"]), text: str(220) }))
+    .catch([])
+    .transform((a) => a.filter((l) => l.text).slice(0, 10)),
+  a_takeaway: str(320),
+  b_takeaway: str(320),
+  closeness: int(-1, 2),
+  a_learned: str(160),
+  b_learned: str(160),
+  small_talk: z.array(z.number().catch(-1)).catch([]).transform((a) => a.map((n) => Math.round(n)).slice(0, 4)),
+});
+export type SceneOutput = z.infer<typeof SceneSchema>;

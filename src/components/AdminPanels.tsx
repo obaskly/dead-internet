@@ -93,6 +93,13 @@ export function TownLifePanel({ s }: { s: AdminStatus }) {
         ] as const).map(([k, v, hint]) => <div key={k} title={hint}><div className="label">{k}</div><div className="tele text-2xl text-signal">{v}</div></div>)}
       </div>
       {Object.keys(t.plans.last24h).length ? <p className="text-[12px] text-dim mt-3">{Object.entries(t.plans.last24h).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k.replace("_", " ")} ${n}`).join(" · ")}</p> : null}
+      <div className="grid grid-cols-3 gap-x-6 gap-y-4 mt-4">
+        {([
+          ["SCENES WRITTEN, 24 H", `${t.scenes.last24h.done ?? 0}`, "short conversations written for kept plans and warm run-ins in the last day"],
+          ["SCENES DROPPED, 24 H", `${(t.scenes.last24h.filtered ?? 0) + (t.scenes.last24h.failed ?? 0)}`, "written but refused by the word checks, or unreadable"],
+          ["SCENES ALL TIME", `${t.scenes.total}`, "conversations on record"],
+        ] as const).map(([k, v, hint]) => <div key={k} title={hint}><div className="label">{k}</div><div className="tele text-2xl text-signal">{v}</div></div>)}
+      </div>
     </Panel>
   );
 }

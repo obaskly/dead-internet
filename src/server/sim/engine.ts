@@ -8,6 +8,7 @@ import { PERSON_PRIORITY } from "../llm/budget";
 import { runAgentTurn } from "../agents/turn";
 import { runReflection } from "../agents/reflect";
 import { runChronicle } from "../agents/chronicle";
+import { runScene } from "../agents/scene";
 import { logger, type Logger } from "../util/log";
 import { redact } from "../util/redact";
 import { countAi } from "../world/characters";
@@ -186,6 +187,7 @@ export class Engine {
         if (job.kind === "agent_turn") await runAgentTurn(deps, job);
         else if (job.kind === "reflection") await runReflection(deps, job);
         else if (job.kind === "chronicle") await runChronicle(deps, job);
+        else if (job.kind === "scene") await runScene(deps, job);
         else failJob(this.db, job, `unknown job kind ${job.kind}`);
         this.processed++;
       } catch (e) {

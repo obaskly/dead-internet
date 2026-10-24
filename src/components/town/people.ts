@@ -314,7 +314,7 @@ export class People {
       let b = this.bodies.get(p.username);
       if (!b) b = this.spawn(p);
       b.p = p;
-      b.phone = !!p.bubble && p.bubble.ago <= 4;
+      b.phone = !!p.bubble && !!p.bubble.postId && p.bubble.ago <= 4;
       b.open = OPEN.has(this.shapes.get(p.at) ?? "");
       const here = p.doing !== "asleep" && p.doing !== "away";
       if (here) {

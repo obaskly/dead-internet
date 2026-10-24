@@ -29,6 +29,9 @@ export interface Settings {
   "town.inviteNudge": number;
   "town.flakeChance": number;
   "town.errands": boolean;
+  "town.scenes": boolean;
+  "town.maxScenesPerDay": number;
+  "town.sceneBubbles": boolean;
   "search.enabled": boolean;
   "search.dailyLimit": number;
   "search.perHour": number;

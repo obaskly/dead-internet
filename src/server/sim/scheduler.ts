@@ -10,7 +10,7 @@ import { PERSON_PRIORITY } from "../llm/budget";
 import { availabilityAt, dailyTurnBudget, getCharacter, getState, nextWakeTime, turnsInSimDay } from "../world/characters";
 import type { Character } from "../world/types";
 
-export type JobKind = "agent_turn" | "reflection" | "chronicle";
+export type JobKind = "agent_turn" | "reflection" | "chronicle" | "scene";
 
 export interface Job {
   id: string;
