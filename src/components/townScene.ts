@@ -10,6 +10,7 @@ import { U } from "./town/materials";
 import { pickBuilding } from "./town/pick";
 import { People } from "./town/people";
 import { buildBirds, type Birds } from "./town/birds";
+import { buildFerry, type Ferry } from "./town/ferry";
 import { buildProps, type Props } from "./town/props";
 import { buildRain, type Rain } from "./town/rain";
 import { StreetIndex } from "./town/roads";
@@ -72,6 +73,7 @@ export class TownScene {
   private smoke: Smoke;
   private traffic: Traffic;
   private birds: Birds;
+  private ferry: Ferry;
   private rain: Rain;
   /** the sky over the town right now (from the date, unless the address asks for a particular one) */
   private wx: Weather = weatherFor(0);
@@ -181,10 +183,11 @@ export class TownScene {
     this.traffic.step(now);
     this.props = buildProps(layout, streets, this.ground.surface, now, { avoid: plan.posts, nearLane: plan.nearLane });
     this.birds = buildBirds(layout, this.ground.surface);
+    this.ferry = buildFerry({ reduced: this.reduced });
     this.router = new Router(layout);
     this.people = new People(layout, this.ground.surface, this.router, this.reduced);
     this.walls = buildWalls();
-    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.traffic.group, this.birds.group, this.people.group, this.rain.mesh);
+    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.traffic.group, this.birds.group, this.ferry.group, this.people.group, this.rain.mesh);
 
     // the ring under whoever is selected
     const ringGeo = new THREE.RingGeometry(0.85, 1.12, 40).rotateX(-Math.PI / 2);
@@ -392,7 +395,7 @@ export class TownScene {
 
   stats() {
     const i = this.renderer.info;
-    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit(), vehicles: this.traffic.vehicles(), trafficTriangles: this.traffic.triangles, birds: this.birds.counts, birdTriangles: this.birds.triangles, weather: this.wx.kind, raining: this.wx.rain >= 0.01, veil: this.rain.mesh.visible };
+    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit(), vehicles: this.traffic.vehicles(), trafficTriangles: this.traffic.triangles, birds: this.birds.counts, birdTriangles: this.birds.triangles, ferryTriangles: this.ferry.triangles, weather: this.wx.kind, raining: this.wx.rain >= 0.01, veil: this.rain.mesh.visible };
   }
 
   // ---------- interaction ----------
@@ -681,6 +684,7 @@ export class TownScene {
     this.smoke.dispose();
     this.traffic.dispose();
     this.birds.dispose();
+    this.ferry.dispose();
     this.rain.dispose();
     this.props.dispose();
     this.sky.dispose();
