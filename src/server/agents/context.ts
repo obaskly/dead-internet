@@ -17,6 +17,7 @@ import { computeTrends } from "../world/trends";
 import { openerHabits, overusedOpeners, overusedPhrases, threadStats } from "../world/texture";
 import { LENGTH_HINT, RUMOUR_KINDS, dayImpulse, moodTexture, pickLength, rumourImpulse, searchImpulse, wildReminder } from "./style";
 import { getSettings } from "../settings";
+import { whereYouAre } from "../town/knowledge";
 import { newsForResident } from "../news/relevance";
 import type { Character, CharacterState, Memory } from "../world/types";
 import type { Job } from "../sim/scheduler";
@@ -394,6 +395,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   ].filter(Boolean);
   const prompt = [
     `NOW: ${formatSim(nowSim)}. You are ${activity}. Mood: ${moodLabel(state.mood)}. Energy: ${word(state.energy, "drained", "okay", "energetic")}. Stress: ${word(state.stress, "low", "moderate", "high")}. Confidence: ${word(state.confidence, "shaky", "steady", "high")}.`,
+    whereYouAre(db, char, nowSim),
     `WHY YOU'RE LOOKING AT YOUR PHONE: ${triggerSummary}.`,
     state.concerns.length ? `ON YOUR MIND: ${state.concerns.join("; ")}` : "",
     sec("YOUR GOALS & PROMISES:", goalLines, "  (no active goals right now)"),

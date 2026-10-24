@@ -290,7 +290,7 @@ describe("where a resident is right now", () => {
     const b = registerUser(db, { username: "presence_b", password: "longenoughpassword" }).viewer;
     const toResident = sendMessage(db, { fromId: a.charId, toId: idOf(db, "daxattack"), text: "hi", delayMs: 0 });
     const toVisitor = sendMessage(db, { fromId: a.charId, toId: b.charId, text: "hi", delayMs: 0 });
-    expect(getConversation(db, toResident.conversationId, a.charId, { markAsRead: false })!.presence).toMatch(/^(Asleep|At work|Around)/);
+    expect(getConversation(db, toResident.conversationId, a.charId, { markAsRead: false })!.presence).toMatch(/^(Asleep|At |Away|Around)/); // the town adds "At <place> right now." and "At home right now."
     expect(getConversation(db, toVisitor.conversationId, a.charId, { markAsRead: false })!.presence).toBe("");
   });
 });

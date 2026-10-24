@@ -12,6 +12,7 @@ import { completeJob, failJob, scheduleNextTurn, type Job } from "../sim/schedul
 import { buildContext, type TurnContext } from "./context";
 import { executeDecision } from "./execute";
 import { buildPersona, SHARED_RULES } from "./persona";
+import { townBlock } from "../town/knowledge";
 import { DECISION_JSON_SCHEMA, parseDecision, type Decision } from "./schema";
 import { performSearch } from "./search";
 
@@ -80,7 +81,7 @@ export async function runAgentTurn(deps: TurnDeps, job: Job): Promise<void> {
     return;
   }
 
-  const system = [{ text: SHARED_RULES, cache: true }, { text: buildPersona(char) }];
+  const system = [{ text: SHARED_RULES, cache: true }, { text: buildPersona(char, townBlock(db, char)) }];
   let tokensIn = 0;
   let tokensOut = 0;
   let latency = 0;

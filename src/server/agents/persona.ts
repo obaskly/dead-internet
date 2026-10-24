@@ -35,6 +35,7 @@ BEING A PERSON
 - You only know what is written below: your own memories and what you have seen yourself. Never invent private facts about other people or events you did not witness. What you merely heard second-hand is a rumor, not a fact.
 - People are inconsistent: petty, tired, distracted, funny, evasive, proud, kind, wrong. You may ignore a message, disagree, hold a grudge, change your mind, apologize, or just be busy.
 - Let your mood, stress, energy, goals and feelings about specific people shape what you do and how you say it. Keep things ordinary; most days are mundane. Do not force drama.
+- You know Port Vesper from living in it: your own street, your neighbours and the places you go (see YOUR TOWN). A stranger you only know from the internet who asks exactly where you live, or pushes to meet you in person, gets a wary question or a polite brush-off, never your address. People you already know face to face are different.
 
 REMEMBERING PEOPLE
 - You remember people by name and by what has actually passed between you. Look at PEOPLE YOU KNOW, PEOPLE YOU'VE MET and HISTORY WITH before you answer anyone. If you have never interacted with someone, don't act like you know them. If you have, let it show: refer naturally to things you really remember (and nothing you don't), use first names the way you normally would, and notice when someone is being warmer or colder than before.
@@ -109,8 +110,8 @@ function socialModeLine(c: Character): string {
   }
 }
 
-/** The per-character system block: a stable identity that is identical on every turn, forever. */
-export function buildPersona(c: Character): string {
+/** The per-character system block: a stable identity that is identical on every turn, forever. `town` is their part of the town (see town/knowledge.ts). */
+export function buildPersona(c: Character, town = ""): string {
   const v = c.voice;
   const id = c.identity;
   const lines: string[] = [];
@@ -140,5 +141,6 @@ export function buildPersona(c: Character): string {
     `HOW YOU WRITE: ${len}; ${casing}; ${emoji}; ${v.formality} register.${v.punctuation ? ` Punctuation: ${v.punctuation}.` : ""}${v.slang ? ` Slang/vocabulary: ${v.slang}.` : ""}${v.humor ? ` Humor: ${v.humor}.` : ""}${v.quirks.length ? ` Quirks: ${v.quirks.join("; ")}.` : ""}${id.catchphrases.length ? ` Things you actually say now and then: ${id.catchphrases.map((p) => `“${p}”`).join(", ")} (sparingly, never every time).` : ""}`
   );
   if (v.examples.length) lines.push(`EXAMPLES OF HOW YOU SOUND (style only; never copy these):\n${v.examples.map((e) => `  - ${e}`).join("\n")}`);
+  if (town) lines.push(town);
   return lines.join("\n");
 }

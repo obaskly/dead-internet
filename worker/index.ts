@@ -16,6 +16,8 @@ import { reconcileOnStart } from "../src/server/sim/reconcile";
 import { ensureWorldId, seedWorld } from "../src/server/seed/world";
 import { applyArchetypes } from "../src/server/seed/archetypes";
 import { applyNewcomers } from "../src/server/seed/newcomers";
+import { applyTownLife } from "../src/server/seed/townlife";
+import { ensureHomes } from "../src/server/town/homes";
 import { getFlag, setFlag } from "../src/server/settings";
 import { generateResidents } from "../src/server/seed/generator";
 import { objectStoreFromEnv } from "../src/server/storage/bucket";
@@ -39,6 +41,10 @@ async function main() {
   if (wild.applied) log.info("gave the wild residents their quirks", wild as unknown as Record<string, unknown>);
   const newcomers = applyNewcomers(db);
   if (newcomers.added.length) log.info("welcomed newcomers to the town", newcomers as unknown as Record<string, unknown>);
+  const homes = ensureHomes(db);
+  if (homes) log.info("gave residents their addresses", { homes });
+  const townLife = applyTownLife(db);
+  if (townLife.applied) log.info("introduced neighbours and workmates", townLife as unknown as Record<string, unknown>);
   const generation = process.env.WORLD_GENERATION?.trim();
   if (generation && !getFlag(db, "world.generation")) setFlag(db, "world.generation", generation); // this world was born under it (prestart wiped anything older)
 

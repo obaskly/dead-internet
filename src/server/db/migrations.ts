@@ -696,6 +696,37 @@ ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX users_created ON users(created_real);
 `;
 
+// Town life, part one. \`character_homes\` freezes where each resident lives: an address, once given, never changes (the 3D town lays
+// houses out from the roster, so without this a newcomer could shift everybody else's street number). \`encounters\` is the record
+// of two residents who were in the same place at the same time; the pair is stored a_id < b_id, and the UNIQUE key makes the
+// resolver exactly-once per pair, place and 90-minute slot.
+const m009 = `
+CREATE TABLE character_homes (
+  char_id       TEXT PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+  lot_id        TEXT NOT NULL UNIQUE,
+  address       TEXT NOT NULL,
+  district      TEXT NOT NULL,
+  assigned_real INTEGER NOT NULL
+);
+CREATE TABLE encounters (
+  seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+  id           TEXT NOT NULL UNIQUE,
+  a_id         TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  b_id         TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  place        TEXT NOT NULL,
+  kind         TEXT NOT NULL CHECK (kind IN ('chance', 'ritual', 'regular', 'work', 'neighbour')),
+  sim_time     INTEGER NOT NULL,
+  bucket       INTEGER NOT NULL,
+  beat         TEXT NOT NULL,
+  created_real INTEGER NOT NULL,
+  CHECK (a_id < b_id),
+  UNIQUE (a_id, b_id, place, bucket)
+);
+CREATE INDEX encounters_time ON encounters(sim_time);
+CREATE INDEX encounters_a ON encounters(a_id, sim_time);
+CREATE INDEX encounters_b ON encounters(b_id, sim_time);
+`;
+
 /**
  * RULE: a migration that has shipped is never edited. Change the schema with a NEW migration (for a CHECK constraint, rebuild
  * the table). tests/migrations.test.ts pins the checksum of every shipped migration, and the runner records each one in
@@ -710,4 +741,5 @@ export const MIGRATIONS: Migration[] = [
   { id: "006_spotter_rumours", sql: m006 },
   { id: "007_anonymous_rumours", sql: m007 },
   { id: "008_guest_accounts", sql: m008 },
+  { id: "009_town_life", sql: m009 },
 ];

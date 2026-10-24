@@ -381,14 +381,23 @@ export interface HomeOwner {
   seq: number;
   username: string;
   location: string;
+  /** The lot this resident was given for good (see town/homes.ts): honoured when it still exists and is free. */
+  lot?: string;
 }
 
 const layoutCache = new Map<string, TownLayout>();
+/** Which lot each resident's house stands on. Kept beside the layout (not in it) because the layout is what the browser downloads. */
+const lotsOf = new WeakMap<TownLayout, Map<string, string>>();
+
+/** `username -> lot id` for every house in this layout. */
+export function lotIds(layout: TownLayout): Map<string, string> {
+  return lotsOf.get(layout) ?? new Map();
+}
 
 /** The whole town for these residents (pass every resident, in any order: they are sorted by arrival). */
 export function buildLayout(owners: HomeOwner[]): TownLayout {
   const sorted = [...owners].sort((a, b) => a.seq - b.seq);
-  const key = sorted.map((o) => `${o.username}@${o.location}`).join("|");
+  const key = sorted.map((o) => `${o.username}@${o.location}${o.lot ? `#${o.lot}` : ""}`).join("|");
   const hit = layoutCache.get(key);
   if (hit) return hit;
   const k = skeleton();
@@ -400,10 +409,20 @@ export function buildLayout(owners: HomeOwner[]): TownLayout {
   const everyLot = [...k.cands].sort((a, b) => (a.id < b.id ? -1 : 1));
   const taken: { owner: string; cand: Cand }[] = [];
   const residents = new Map<DistrictId, number>();
+  // houses people were given for good come first, so nobody who arrives later (or leaves) can move them
+  const byId = new Map(k.cands.map((c) => [c.id, c]));
+  const kept = new Map<string, Cand>();
+  for (const o of sorted) {
+    const c = o.lot ? byId.get(o.lot) : undefined;
+    if (c && !used.has(c.id)) {
+      used.add(c.id);
+      kept.set(o.username, c);
+    }
+  }
   for (const o of sorted) {
     const d = districtFor(o.location);
     residents.set(d.id, (residents.get(d.id) ?? 0) + 1);
-    const lot = next(k.byDistrict.get(d.id)!) ?? next(overflow) ?? next(everyLot);
+    const lot = kept.get(o.username) ?? next(k.byDistrict.get(d.id)!) ?? next(overflow) ?? next(everyLot);
     if (!lot) continue;
     used.add(lot.id);
     taken.push({ owner: o.username, cand: lot });
@@ -484,6 +503,7 @@ export function buildLayout(owners: HomeOwner[]): TownLayout {
     trees,
     shore: SHORE,
   };
+  lotsOf.set(layout, new Map(taken.map((t) => [t.owner, t.cand.id])));
   if (layoutCache.size > 20) layoutCache.clear();
   layoutCache.set(key, layout);
   return layout;

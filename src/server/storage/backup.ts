@@ -42,6 +42,7 @@ const TABLES: JournalTable[] = [
     },
   },
   { table: "interactions", owners: (r) => [r.a_id, r.b_id] },
+  { table: "encounters", owners: (r) => [r.a_id, r.b_id] },
   { table: "person_facts", owners: (r) => [r.char_id] },
   { table: "relationship_history", owners: (r) => [r.char_id] },
   { table: "belief_history", owners: (r) => [r.char_id] },

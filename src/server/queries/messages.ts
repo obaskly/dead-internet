@@ -3,7 +3,17 @@ import { simNow } from "../clock";
 import { markRead } from "../world/social";
 import { getCharacter } from "../world/characters";
 import { presenceLine } from "../world/presence";
+import { placeName, townContext, whereIs } from "../town/whereabouts";
+import type { Character } from "../world/types";
 import type { PersonRef } from "./social";
+
+/** Where a resident is right now: the same answer the 3D map draws, so "At Grindhouse Café" in a thread matches the dot on the map. */
+function presenceOf(db: DB, them: Character, simMs: number): string {
+  const ctx = townContext(db);
+  if (!ctx.homes.has(them.username)) return presenceLine(them, simMs); // the plan has no house for them: schedule only
+  const w = whereIs(them, simMs, ctx);
+  return presenceLine(them, simMs, { doing: w.doing, place: placeName(ctx, w.at) });
+}
 
 export interface ConversationSummary {
   id: string;
@@ -55,7 +65,7 @@ export function getConversation(db: DB, conversationId: string, viewerId: string
     messages: rows.map((m) => ({ id: m.id, mine: m.sender_id === viewerId, text: m.text, simTime: m.sim_time, read: m.read_real !== null })),
     typing,
     /** where the other person is right now (a resident's schedule: asleep, at work, around); empty for a visitor */
-    presence: them && them.kind === "ai" ? presenceLine(them, simNow(db, now)) : "",
+    presence: them && them.kind === "ai" ? presenceOf(db, them, simNow(db, now)) : "",
   };
 }
 

@@ -10,7 +10,10 @@ import { addMemory } from "@/server/world/memory";
 import { createPost, sendMessage } from "@/server/world/social";
 import { getFlag, setFlag } from "@/server/settings";
 import { ensureWorldId } from "@/server/seed/world";
-import { simNow } from "@/server/clock";
+import { HOUR, MIN, simNow } from "@/server/clock";
+import { ensureHomes } from "@/server/town/homes";
+import { resolveEncounters } from "@/server/town/encounters";
+import { clearTownContext } from "@/server/town/whereabouts";
 import { count, idOf, seededDb, tmpDir } from "./helpers";
 
 const dirs: string[] = [];
@@ -162,6 +165,26 @@ describe("snapshot and restore: the world survives losing the disk", () => {
     // seqs are preserved, so the journal cursor stays valid for the restored world
     expect(count(re, `SELECT MAX(seq) AS n FROM memories`)).toBe(count(db, `SELECT MAX(seq) AS n FROM memories`));
     expect(Number(getFlag(re, "journal.memories"))).toBe(count(re, `SELECT MAX(seq) AS n FROM memories`));
+    re.close();
+  });
+
+  it("the run-ins of the town after the last snapshot are kept too, once each, with their memories", async () => {
+    const { db, store } = await backedUp();
+    ensureHomes(db);
+    clearTownContext();
+    const from = Date.UTC(2026, 9, 23, 17, 0); // a Friday evening: plenty of the town is out
+    for (let t = from; t < from + 5 * HOUR; t += 25 * MIN) resolveEncounters(db, t, t, { every: 0 });
+    const n = rows(db, "encounters");
+    expect(n).toBeGreaterThan(2);
+    await flushJournal(db, store);
+    const file = path.join(newDir(), "db.sqlite");
+    await restoreIfEmpty(store, file);
+    const re = openDb(file);
+    expect(rows(re, "encounters")).toBe(n);
+    expect(rows(re, "memories")).toBe(rows(db, "memories"));
+    expect(count(re, `SELECT COUNT(*) AS n FROM interactions WHERE kind = 'meeting' AND is_private = 0`)).toBe(0);
+    expect(count(re, `SELECT COUNT(*) AS n FROM interactions WHERE kind = 'meeting'`)).toBe(count(db, `SELECT COUNT(*) AS n FROM interactions WHERE kind = 'meeting'`));
+    expect(Number(getFlag(re, "journal.encounters"))).toBe(count(re, `SELECT MAX(seq) AS n FROM encounters`));
     re.close();
   });
 

@@ -10,7 +10,7 @@ import { addMemory } from "./memory";
  * record of what objectively occurred), while each character's *interpretation* lives in their own
  * relationships row and memories. Private rows (DMs) only ever surface to the two people involved.
  */
-export type InteractionKind = "dm" | "reply" | "mention" | "repost" | "reaction" | "follow" | "backstory";
+export type InteractionKind = "dm" | "reply" | "mention" | "repost" | "reaction" | "follow" | "backstory" | "meeting";
 
 export interface InteractionInput {
   actorId: string;
@@ -74,6 +74,7 @@ const VERB: Record<InteractionKind, [string, string]> = {
   reaction: ["reacted to my post", "I reacted to their post"],
   follow: ["followed me", "I followed them"],
   backstory: ["knew me already", "I already knew them"],
+  meeting: ["we ran into each other", "we ran into each other"],
 };
 
 /** Append one interaction. Idempotent per (kind, ref, pair, actor). The very first one also becomes a permanent "first contact" memory for each AI participant. */
@@ -106,8 +107,9 @@ export function recordInteraction(db: DB, i: InteractionInput): string | null {
         charId: me,
         kind: "relationship",
         content: `First contact with @${o.username} (${o.name}) on ${formatSim(i.simTime)}: ${v}${i.text ? ` — “${oneLine(i.text, 300)}”` : "."}`,
-        importance: 6.5,
-        intensity: 0.5,
+        // passing somebody in the street is a smaller thing to remember than a first message
+        importance: i.kind === "meeting" ? 4 : 6.5,
+        intensity: i.kind === "meeting" ? 0.3 : 0.5,
         source: "witnessed",
         eventId: i.eventId ?? null,
         people: [them],
@@ -127,6 +129,7 @@ export interface PairHistory {
   reposts: number;
   follows: number;
   backstory: number;
+  meetings: number;
   everTalked: boolean;
   initiatedByMe: number;
   initiatedByThem: number;
@@ -157,7 +160,8 @@ export function pairHistory(db: DB, viewerId: string, otherId: string, recentN =
     reposts: sum("repost"),
     follows: sum("follow"),
     backstory: sum("backstory"),
-    everTalked: dms + replies + mentions + sum("backstory") > 0,
+    meetings: sum("meeting"),
+    everTalked: dms + replies + mentions + sum("backstory") + sum("meeting") > 0,
     initiatedByMe: rows.filter((r) => r.actor_id === viewerId).reduce((s, r) => s + r.n, 0),
     initiatedByThem: rows.filter((r) => r.actor_id === otherId).reduce((s, r) => s + r.n, 0),
     first: first ? rowToInteraction(first) : null,
@@ -169,7 +173,8 @@ export function pairHistory(db: DB, viewerId: string, otherId: string, recentN =
 function actDesc(viewerId: string, i: Interaction, uname: string): string {
   const who = i.actorId === viewerId ? "you" : `@${uname}`;
   if (i.kind === "backstory") return `you two already knew each other before this record begins${i.text ? ` (${oneLine(i.text, 120)})` : ""}`;
-  const verb: Record<InteractionKind, string> = { dm: "messaged", reply: "replied to", mention: "mentioned", repost: "reposted", reaction: "reacted to", follow: "followed", backstory: "knew" };
+  if (i.kind === "meeting") return `you and @${uname} ran into each other${i.text ? ` — ${oneLine(i.text, 160)}` : ""}`;
+  const verb: Record<InteractionKind, string> = { dm: "messaged", reply: "replied to", mention: "mentioned", repost: "reposted", reaction: "reacted to", follow: "followed", backstory: "knew", meeting: "met" };
   const obj = i.actorId === viewerId ? `@${uname}` : "you";
   const priv = i.isPrivate ? " (privately)" : "";
   return `${who} ${verb[i.kind]} ${obj}${priv}${i.text ? ` — “${oneLine(i.text, 160)}”` : ""}`;
@@ -189,6 +194,7 @@ export function describePairHistory(db: DB, viewerId: string, otherId: string, n
     h.reactions ? `${h.reactions} reaction${h.reactions > 1 ? "s" : ""}` : "",
     h.follows ? "follow" : "",
     h.backstory ? "a shared past from before this record" : "",
+    h.meetings ? `${h.meetings} time${h.meetings > 1 ? "s" : ""} you ran into each other in town` : "",
   ].filter(Boolean);
   const lines = [
     `@${o.username} (${o.name}): ${h.total} recorded interaction${h.total > 1 ? "s" : ""} since ${formatSim(h.first!.simTime, true)} (${parts.join(", ")}). ${
