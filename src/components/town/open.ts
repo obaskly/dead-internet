@@ -54,6 +54,24 @@ export function bus(c: Ctx, x: number, z: number, rot: number, col = "#e3b341") 
 
 const PLANK = ["#8a7254", "#7d6648", "#947c5c", "#85705a"];
 
+/** Where the iron mooring posts stand along a pier of length `L`, in the pier's own frame (x across, z along); `side` is which rail they are on. */
+function mooringSpots(L: number): { x: number; z: number; side: number }[] {
+  const W = 5.4;
+  const out: { x: number; z: number; side: number }[] = [];
+  for (let z = -L / 2 + 3; z < L / 2 - 1; z += 4.3) for (const sx of [-1, 1]) {
+    if (sx > 0 && Math.abs(z + 2.5) < 1.6) continue;
+    out.push({ x: sx * (W / 2 - 0.3), z: z + 0.9, side: sx });
+  }
+  return out;
+}
+
+/** The tops of the pier's mooring posts, in the town's coordinates: somewhere for a gull to stand. */
+export function pierPosts(p: TownPlace): { x: number; y: number; z: number }[] {
+  const cs = Math.cos(p.rot);
+  const sn = Math.sin(p.rot);
+  return mooringSpots(p.d).map((m) => ({ x: p.x + m.x * cs + m.z * sn, y: PIER_Y + 0.38, z: p.z - m.x * sn + m.z * cs }));
+}
+
 function pier(c: Ctx, p: TownPlace) {
   const b = c.b;
   const W = 5.4;
@@ -86,12 +104,10 @@ function pier(c: Ctx, p: TownPlace) {
     glowAt(c, x - sx * 0.4, PIER_Y + 2.92, z, 0.3, 0.3, 0.3, "#ffe2b0");
   }
   // moorings: iron posts and ropes that hang from them into the water, tied to nothing
-  for (let z = z0 + 3; z < L / 2 - 1; z += 4.3) for (const sx of [-1, 1]) {
-    const x = sx * (W / 2 - 0.3);
-    if (sx > 0 && Math.abs(z + 2.5) < 1.6) continue;
-    b.cyl(x, PIER_Y, z + 0.9, 0.13, 0.1, 0.38, 7, "#2b2d31");
-    b.box(x + sx * 0.14, PIER_Y - 0.9, z + 0.9, 0.04, 1.4, 0.04, "#b9a98a");
-    b.box(x + sx * 0.14, PIER_Y - 1.7, z + 0.9, 0.06, 0.2, 0.06, "#9a8c70");
+  for (const m of mooringSpots(L)) {
+    b.cyl(m.x, PIER_Y, m.z, 0.13, 0.1, 0.38, 7, "#2b2d31");
+    b.box(m.x + m.side * 0.14, PIER_Y - 0.9, m.z, 0.04, 1.4, 0.04, "#b9a98a");
+    b.box(m.x + m.side * 0.14, PIER_Y - 1.7, m.z, 0.06, 0.2, 0.06, "#9a8c70");
   }
   // a ladder down the east side
   for (const dz of [-0.25, 0.25]) b.box(W / 2 + 0.02, -1.6, -2.5 + dz, 0.05, 2.15, 0.05, "#7d8590");

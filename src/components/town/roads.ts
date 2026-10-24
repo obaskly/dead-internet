@@ -81,3 +81,30 @@ export function polylineLength(pts: [number, number][]): number {
   for (let i = 1; i < pts.length; i++) l += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
   return l;
 }
+
+/** A street lamp: where its pole stands, and which way its arm reaches (over the road). */
+export interface LampSpot {
+  x: number;
+  z: number;
+  ax: number;
+  az: number;
+}
+
+/** Metres between lamps along each kind of street (0 = none). */
+export const LAMP_GAP: Record<string, number> = { ring: 24, avenue: 22, promenade: 20, street: 28, lane: 38, path: 0 };
+
+/** Every street lamp in the town. Lamps alternate sides and keep out of junctions and squares; the scene draws them, the bus stops keep clear of them. */
+export function lampSpots(layout: TownLayout, streets: StreetIndex): LampSpot[] {
+  const out: LampSpot[] = [];
+  for (const st of layout.streets) {
+    const gap = LAMP_GAP[st.kind] ?? 0;
+    if (gap <= 0) continue;
+    const off = st.width / 2 + PAVEMENT * 0.3;
+    along(st.pts, gap, gap / 2).forEach((p, i) => {
+      if (streets.clearance(p.x, p.z, st.id) < 2.8 || streets.inSquare(p.x, p.z, 3)) return;
+      const side = i % 2 ? 1 : -1;
+      out.push({ x: p.x + p.nx * off * side, z: p.z + p.nz * off * side, ax: -p.nx * side, az: -p.nz * side });
+    });
+  }
+  return out;
+}

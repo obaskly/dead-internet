@@ -6,7 +6,7 @@ import { IRON, TIMBER, bench, makeCtx, type GlowRec } from "./facade";
 import { foliage, glow, solid, U } from "./materials";
 import { placeFurniture } from "./furniture";
 import { car } from "./open";
-import { along, polylineLength, type StreetIndex } from "./roads";
+import { along, lampSpots, polylineLength, type StreetIndex } from "./roads";
 import type { Surface } from "./ground";
 
 /**
@@ -18,6 +18,8 @@ export interface Props {
   group: THREE.Group;
   /** where every lamp is, so something else (a moth, a flicker) can use them */
   lamps: [number, number][];
+  /** where every parked car stands */
+  parked: [number, number][];
   dispose(): void;
 }
 
@@ -59,7 +61,15 @@ function lightPool(): THREE.ShaderMaterial {
   });
 }
 
-export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Surface, now: number): Props {
+/** What else shares the street: things that need room of their own. */
+export interface PropsRoom {
+  /** posts that furniture keeps clear of (the bus shelters) */
+  avoid?: [number, number][];
+  /** is this point within `margin` of a lane that vehicles drive? A parked car is not put there. */
+  nearLane?(x: number, z: number, margin: number): boolean;
+}
+
+export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Surface, now: number, room: PropsRoom = {}): Props {
   const group = new THREE.Group();
   group.name = "props";
   const disposables: { dispose(): void }[] = [];
@@ -136,35 +146,21 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
   const pools: [number, number][] = [];
   const r = rng("props");
 
-  const LAMP_GAP: Record<string, number> = { ring: 24, avenue: 22, promenade: 20, street: 28, lane: 38, path: 0 };
-  for (const st of layout.streets) {
-    const gap = LAMP_GAP[st.kind] ?? 0;
-    if (gap > 0) {
-      const off = st.width / 2 + PAVEMENT * 0.3;
-      const pts = along(st.pts, gap, gap / 2);
-      pts.forEach((p, i) => {
-        if (streets.clearance(p.x, p.z, st.id) < 2.8 || streets.inSquare(p.x, p.z, 3)) return;
-        const side = i % 2 ? 1 : -1;
-        const x = p.x + p.nx * off * side;
-        const z = p.z + p.nz * off * side;
-        const y = surface(x, z);
-        // the arm reaches over the road
-        const ax = -p.nx * side;
-        const az = -p.nz * side;
-        const rot = Math.atan2(ax, az);
-        b.cyl(x, y, z, 0.11, 0.075, 4.6, 6, IRON);
-        b.cyl(x, y, z, 0.2, 0.2, 0.35, 6, IRON);
-        b.frame(x, y + 4.6, z, rot, () => {
-          b.box(0, -0.05, 0.5, 0.08, 0.1, 1.1, IRON);
-          b.box(0, -0.2, 1.0, 0.42, 0.14, 0.62, IRON);
-        });
-        const hx = x + ax * 1.0;
-        const hz = z + az * 1.0;
-        glows.push({ x: hx, y: y + 4.34, z: hz, rot, sx: 0.3, sy: 0.08, sz: 0.46, col: "#ffd9a0" });
-        lamps.push([hx, hz]);
-        pools.push([hx, hz]);
-      });
-    }
+  for (const l of lampSpots(layout, streets)) {
+    const y = surface(l.x, l.z);
+    // the arm reaches over the road
+    const rot = Math.atan2(l.ax, l.az);
+    b.cyl(l.x, y, l.z, 0.11, 0.075, 4.6, 6, IRON);
+    b.cyl(l.x, y, l.z, 0.2, 0.2, 0.35, 6, IRON);
+    b.frame(l.x, y + 4.6, l.z, rot, () => {
+      b.box(0, -0.05, 0.5, 0.08, 0.1, 1.1, IRON);
+      b.box(0, -0.2, 1.0, 0.42, 0.14, 0.62, IRON);
+    });
+    const hx = l.x + l.ax * 1.0;
+    const hz = l.z + l.az * 1.0;
+    glows.push({ x: hx, y: y + 4.34, z: hz, rot, sx: 0.3, sy: 0.08, sz: 0.46, col: "#ffd9a0" });
+    lamps.push([hx, hz]);
+    pools.push([hx, hz]);
   }
 
   // benches round the squares, facing in
@@ -182,6 +178,7 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
   }
 
   // parked cars along the kerb
+  const parked: [number, number][] = [];
   const CARS: Record<string, number> = { avenue: 0.3, street: 0.34, lane: 0.22, ring: 0.18 };
   for (const st of layout.streets) {
     const chance = CARS[st.kind];
@@ -195,11 +192,14 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
       const z = p.z + p.nz * off * side;
       // face the way the traffic on that side goes
       const rot = Math.atan2(p.dx * side, p.dz * side);
+      // decided after every random draw, so the cars that remain are exactly where they always were
+      if (room.nearLane?.(x, z, 2.7)) continue;
       car(ctx, x, z, rot);
+      parked.push([x, z]);
     }
   }
   for (const g of ctx.glows) glows.push(g);
-  placeFurniture(layout, streets, surface, b, lamps);
+  placeFurniture(layout, streets, surface, b, [...lamps, ...(room.avoid ?? [])]);
 
   const geo = b.geometry();
   const solidMat = solid();
@@ -231,6 +231,7 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
   return {
     group,
     lamps,
+    parked,
     dispose() {
       for (const d of disposables) d.dispose();
     },
