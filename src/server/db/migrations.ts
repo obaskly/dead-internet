@@ -727,6 +727,36 @@ CREATE INDEX encounters_a ON encounters(a_id, sim_time);
 CREATE INDEX encounters_b ON encounters(b_id, sim_time);
 `;
 
+// Town life, part two: plans and errands. \`plans\` is an invitation between two residents ("coffee at Grindhouse tomorrow at 10:00") and
+// what became of it; unlike \`encounters\` it is mutable (the status moves), so it is covered by full snapshots, not the append-only
+// journal. \`errands_done\` makes "got the haircut" exactly-once per resident, errand and day.
+const m010 = `
+CREATE TABLE plans (
+  seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+  id           TEXT NOT NULL UNIQUE,
+  proposer_id  TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  invitee_id   TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  place        TEXT NOT NULL,
+  start_sim    INTEGER NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('proposed', 'confirmed', 'declined', 'expired', 'cancelled', 'kept', 'late', 'stood_up')),
+  created_sim  INTEGER NOT NULL,
+  resolved_sim INTEGER,
+  cancelled_by TEXT,
+  outcome      TEXT,
+  created_real INTEGER NOT NULL,
+  CHECK (proposer_id <> invitee_id)
+);
+CREATE INDEX plans_status ON plans(status, start_sim);
+CREATE INDEX plans_proposer ON plans(proposer_id, created_sim);
+CREATE INDEX plans_invitee ON plans(invitee_id, created_sim);
+CREATE TABLE errands_done (
+  char_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  errand  TEXT NOT NULL,
+  day     INTEGER NOT NULL,
+  PRIMARY KEY (char_id, errand, day)
+);
+`;
+
 /**
  * RULE: a migration that has shipped is never edited. Change the schema with a NEW migration (for a CHECK constraint, rebuild
  * the table). tests/migrations.test.ts pins the checksum of every shipped migration, and the runner records each one in
@@ -742,4 +772,5 @@ export const MIGRATIONS: Migration[] = [
   { id: "007_anonymous_rumours", sql: m007 },
   { id: "008_guest_accounts", sql: m008 },
   { id: "009_town_life", sql: m009 },
+  { id: "010_plans_errands", sql: m010 },
 ];

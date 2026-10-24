@@ -287,7 +287,7 @@ export function resolveEncounters(db: DB, nowSim: number, nowReal: number, o: { 
   if (last !== undefined && nowReal - last < gap) return 0;
   lastRun.set(db, nowReal);
 
-  const ctx = townContext(db);
+  const ctx = townContext(db, nowSim);
   const byPlace = present(ctx, nowSim);
   const people = [...byPlace.values()].flat();
   if (people.length < 2) return 0;
@@ -303,6 +303,7 @@ export function resolveEncounters(db: DB, nowSim: number, nowReal: number, o: { 
         const a = here[i];
         const b = here[j];
         if (a.w.doing === "working" && b.w.doing === "working") continue; // colleagues
+        if (a.w.plan && a.w.plan.id === b.w.plan?.id) continue; // they came to meet each other: the plan's own record says so
         const [lo, hi] = a.c.id < b.c.id ? [a.c.id, b.c.id] : [b.c.id, a.c.id];
         const k = `${lo}|${hi}`;
         const w = weigh(ctx, a.c, b.c, a.w, b.w, place, rels.get(k));
@@ -373,11 +374,14 @@ export function recentEncounters(db: DB, charId: string, nowSim: number, windowM
   return rows.map((r) => ({ otherId: r.other_id, username: r.username, name: r.name, place: r.place, kind: r.kind, simTime: r.sim_time }));
 }
 
-/** For the operator's overview: how many meetings happened lately, and how they split. */
-export function encounterStats(db: DB, nowSim: number): { last24h: number; byKind: Record<string, number> } {
+/** For the operator's overview: how many meetings happened lately, how they split, who was involved and how many addresses are on file. */
+export function encounterStats(db: DB, nowSim: number): { last24h: number; byKind: Record<string, number>; people: number; total: number; homes: number } {
   const rows = db.prepare(`SELECT kind, COUNT(*) AS n FROM encounters WHERE sim_time >= ? GROUP BY kind`).all(nowSim - DAY) as { kind: string; n: number }[];
   const byKind: Record<string, number> = {};
-  let total = 0;
-  for (const r of rows) { byKind[r.kind] = r.n; total += r.n; }
-  return { last24h: total, byKind };
+  let last24h = 0;
+  for (const r of rows) { byKind[r.kind] = r.n; last24h += r.n; }
+  const people = (db.prepare(`SELECT COUNT(*) AS n FROM (SELECT a_id AS id FROM encounters WHERE sim_time >= ? UNION SELECT b_id FROM encounters WHERE sim_time >= ?)`).get(nowSim - DAY, nowSim - DAY) as { n: number }).n;
+  const total = (db.prepare(`SELECT COUNT(*) AS n FROM encounters`).get() as { n: number }).n;
+  const homes = (db.prepare(`SELECT COUNT(*) AS n FROM character_homes`).get() as { n: number }).n;
+  return { last24h, byKind, people, total, homes };
 }

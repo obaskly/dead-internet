@@ -9,7 +9,7 @@ import { neighboursOf } from "./homes";
 import { seeded, workplaceFor } from "./layout";
 import { workmatesOf } from "./workmates";
 import { SHIFT, SIGHTS, VISIT, pick } from "./phrases";
-import { RITUALS, SLOT_MS, belongsTo, placeName, regularsOf, townContext, whereIs, type TownContext } from "./whereabouts";
+import { DIRECTORY, RITUALS, SLOT_MS, belongsTo, placeName, regularsOf, townContext, whereIs, type TownContext } from "./whereabouts";
 
 /**
  * What a resident knows about Port Vesper: their own street and neighbours, where they work, where they usually are (a block that never
@@ -19,8 +19,6 @@ import { RITUALS, SLOT_MS, belongsTo, placeName, regularsOf, townContext, whereI
  * walls, the bricked-up door, the open sea, the shut ferry terminal, the lighthouse). `tests/townlife.test.ts` scans it.
  */
 
-/** The places a resident would name when they say where they are going. Only ordinary ones. */
-const DIRECTORY = ["grindhouse", "bakery", "tacos", "anchor", "market", "park", "library", "pier", "beach", "pitch", "fade", "hotel", "museum", "playhouse", "vets"];
 const OUTDOORS = new Set(["park", "pier", "beach", "pitch", "market"]);
 
 function list(xs: string[]): string {
@@ -88,7 +86,7 @@ function weatherLine(label: string): string {
 export function whereYouAre(db: DB, c: Character, nowSim: number): string {
   const s = getSettings(db);
   if (!s["town.encounters"] && !s["town.sightLines"]) return "";
-  const ctx = townContext(db);
+  const ctx = townContext(db, nowSim);
   const home = ctx.homes.get(c.username);
   if (!home) return "";
   const w = whereIs(c, nowSim, ctx);
@@ -101,7 +99,12 @@ export function whereYouAre(db: DB, c: Character, nowSim: number): string {
 
   if (w.doing === "home") parts.push(`You are at home (${home.address}).`);
   else if (w.doing === "working") parts.push(`You are at ${place}, on shift, ${pick(r, SHIFT[w.at] ?? ["at work"])}.`);
-  else {
+  else if (w.plan) {
+    const mate = ctx.byId.get(w.plan.withId);
+    parts.push(mate ? `You are out at ${place} to meet ${firstName(mate.name)} (@${mate.username}), as you arranged.` : `You are out at ${place} to meet someone, as you arranged.`);
+  } else if (w.errand) {
+    parts.push(`You are out at ${place}, ${w.errand.label}.`);
+  } else {
     parts.push(`You are out at ${place}, ${pick(r, VISIT[w.at] ?? ["passing through"])}.`);
     if (w.ritual) parts.push(`It is ${w.ritual.name}.`);
   }

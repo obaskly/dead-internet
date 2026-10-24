@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Panel } from "./ui";
-import { KeyTable, RealismPanel, UsagePanel, type AdminStatus } from "./AdminPanels";
+import { KeyTable, RealismPanel, TownLifePanel, UsagePanel, type AdminStatus } from "./AdminPanels";
 import { Counter } from "./Live";
 
 interface Def { key: string; type: string; value: unknown; group: string; label: string; help: string; options?: string[]; min?: number; max?: number }
@@ -104,6 +104,7 @@ export function ControlPanel() {
         <div className="space-y-5 min-w-0">
           <UsagePanel s={s} />
           <RealismPanel s={s} />
+          <TownLifePanel s={s} />
           <Panel title="FAILED JOBS" aside={o.failedJobs.length ? <button className="btn btn-warn !py-0.5 !text-[10px]" onClick={() => post("/api/admin/jobs", { all: true }, "Retrying eligible jobs.")}>retry all</button> : null}>
             {o.failedJobs.length === 0 ? <p className="text-dim text-[13px]">No dead-lettered jobs.</p> : (
               <ul className="space-y-3">{o.failedJobs.map((j) => <li key={j.id} className="text-[12.5px]"><div className="flex items-center gap-2"><span className="chip chip-alert">{j.kind}</span><span className="mono text-dim">{j.username ? `@${j.username}` : ""}</span><button className="btn btn-ghost !py-0.5 !text-[10px] ml-auto" onClick={() => post("/api/admin/jobs", { id: j.id }, "Retrying.")}>retry</button></div><div className="text-faint mt-1 break-words">{j.attempts}/{j.maxAttempts} · {j.error}</div></li>)}</ul>

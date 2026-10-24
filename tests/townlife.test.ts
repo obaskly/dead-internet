@@ -12,6 +12,7 @@ import { presenceLine } from "@/server/world/presence";
 import { createCommunity, createPost, sendMessage } from "@/server/world/social";
 import { registerUser } from "@/server/auth";
 import { getConversation } from "@/server/queries/messages";
+import { getPublicStatus, getStatus } from "@/server/queries/world";
 import { ensureHomes, loadHomeRows, neighboursOf, parseAddress } from "@/server/town/homes";
 import { SIGHTS, SHIFT, VISIT } from "@/server/town/phrases";
 import { encounterStats, recentEncounters, resolveEncounters } from "@/server/town/encounters";
@@ -287,6 +288,19 @@ describe("encounters", () => {
     const stats = encounterStats(db, TUE_MORN + 18 * HOUR);
     expect(stats.last24h).toBeGreaterThan(15);
     expect(stats.last24h).toBeLessThan(150);
+    expect(stats.people).toBeGreaterThan(10);
+    expect(stats.total).toBeGreaterThanOrEqual(stats.last24h);
+    expect(stats.homes).toBe(count(db, `SELECT COUNT(*) AS n FROM character_homes`));
+    expect(stats.homes).toBeGreaterThanOrEqual(50);
+    expect(Object.values(stats.byKind).reduce((a, b) => a + b, 0)).toBe(stats.last24h);
+  });
+
+  it("the meters are for the operator: the full status has them, the public one never does", () => {
+    const db = world();
+    applyTownLife(db);
+    run(db, TUE_MORN - 6 * HOUR, 12, 20);
+    expect(getStatus(db, { admin: true }).town.total).toBeGreaterThan(0);
+    expect(JSON.stringify(getPublicStatus(db))).not.toMatch(/encounter|run-in|"town"|homes/i);
   });
 
   it("the prompt says who a resident just ran into, and only for a few hours", () => {

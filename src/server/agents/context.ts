@@ -18,6 +18,7 @@ import { openerHabits, overusedOpeners, overusedPhrases, threadStats } from "../
 import { LENGTH_HINT, RUMOUR_KINDS, dayImpulse, moodTexture, pickLength, rumourImpulse, searchImpulse, wildReminder } from "./style";
 import { getSettings } from "../settings";
 import { whereYouAre } from "../town/knowledge";
+import { planImpulse, plansSection } from "../town/plans";
 import { newsForResident } from "../news/relevance";
 import type { Character, CharacterState, Memory } from "../world/types";
 import type { Job } from "../sim/scheduler";
@@ -374,6 +375,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   // the bot spotter's verdicts become his public list, so every turn he is told how to stamp one; the town gossip is told about a fresh rumour she hasn't passed on
   const spotterLine = wild?.kind === SPOTTER_KIND ? SPOTTER_RULE : "";
   const plantLine = wild && RUMOUR_KINDS.has(wild.kind) && !searchLine && rng.chance(0.07) && canPlantRumour(db, charId) ? rumourImpulse() : "";
+  const planLine = !searchLine && !plantLine ? planImpulse(db, char, nowSim) : "";
   // the town's own Truman Show: the Noticer is handed a real "seam" to point at and somebody who might listen; everyone else who has met him is handed the option to follow
   const noticer = getNoticer(db);
   const noticerLines: string[] = [];
@@ -396,6 +398,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   const prompt = [
     `NOW: ${formatSim(nowSim)}. You are ${activity}. Mood: ${moodLabel(state.mood)}. Energy: ${word(state.energy, "drained", "okay", "energetic")}. Stress: ${word(state.stress, "low", "moderate", "high")}. Confidence: ${word(state.confidence, "shaky", "steady", "high")}.`,
     whereYouAre(db, char, nowSim),
+    plansSection(db, char, nowSim),
     `WHY YOU'RE LOOKING AT YOUR PHONE: ${triggerSummary}.`,
     state.concerns.length ? `ON YOUR MIND: ${state.concerns.join("; ")}` : "",
     sec("YOUR GOALS & PROMISES:", goalLines, "  (no active goals right now)"),
@@ -407,6 +410,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     spotterLine,
     rumourLine,
     plantLine,
+    planLine,
     ...noticerLines,
     impulse ? `FROM YOUR OWN DAY (if you feel like posting, a fresh post about something like this beats chiming into someone else's thread): ${impulse}` : "",
     `HOW THIS ONE SHOULD COME OUT: ${styleLines.join(" ")}`,

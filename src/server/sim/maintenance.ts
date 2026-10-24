@@ -11,6 +11,8 @@ import { decayStorylines, emergeStorylines } from "../world/storylines";
 import { activateCharacter, enqueueJob, rebalanceActiveSet, scheduleMissingTurns } from "./scheduler";
 import { ensureHomes } from "../town/homes";
 import { resolveEncounters } from "../town/encounters";
+import { resolvePlans } from "../town/plans";
+import { resolveErrands } from "../town/errandLife";
 
 /** Per-character emotional / energy drift. Pure arithmetic — never a model call. */
 export function decayStates(db: DB, nowSim: number): number {
@@ -157,6 +159,8 @@ export function runMaintenance(db: DB, nowSim: number, nowReal: number, which: "
     out.consolidated = consolidateSome(db, nowSim);
     out.homes = ensureHomes(db, nowReal);
     out.encounters = resolveEncounters(db, nowSim, nowReal);
+    out.plans = resolvePlans(db, nowSim, nowReal).length;
+    out.errands = resolveErrands(db, nowSim, nowReal).length;
     out.pruned = pruneUsage(db, nowReal);
     out.sessionsPruned = pruneSessions(db, nowReal);
     const r = rebalanceActiveSet(db, nowReal);

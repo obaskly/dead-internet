@@ -72,3 +72,27 @@ export function RealismPanel({ s }: { s: AdminStatus }) {
     </Panel>
   );
 }
+
+export function TownLifePanel({ s }: { s: AdminStatus }) {
+  const t = s.town;
+  return (
+    <Panel title="TOWN LIFE" aside={<span className="label">{t.homes} addresses on file</span>}>
+      <div className="grid grid-cols-3 gap-x-6 gap-y-4">
+        {([
+          ["RUN-INS, 24 H", `${t.last24h}`, "meetings written up as shared memories in the last day"],
+          ["RESIDENTS INVOLVED", `${t.people}`, "different residents who had at least one run-in in the last day"],
+          ["ALL TIME", `${t.total}`, "run-ins on record"],
+        ] as const).map(([k, v, hint]) => <div key={k} title={hint}><div className="label">{k}</div><div className="tele text-2xl text-signal">{v}</div></div>)}
+      </div>
+      {Object.keys(t.byKind).length ? <p className="text-[12px] text-dim mt-3">{Object.entries(t.byKind).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(" · ")}</p> : null}
+      <div className="grid grid-cols-3 gap-x-6 gap-y-4 mt-4">
+        {([
+          ["PLANS OPEN", `${t.plans.open}`, "invitations waiting or agreed, not yet played out"],
+          ["PLANS KEPT, 24 H", `${(t.plans.last24h.kept ?? 0) + (t.plans.last24h.late ?? 0)}`, "meet-ups where both really turned up (late counted)"],
+          ["ERRANDS, 2 DAYS", `${Object.values(t.errands.recent).reduce((a, n) => a + n, 0)}`, "haircuts, bread, shopping and books done over the last two days"],
+        ] as const).map(([k, v, hint]) => <div key={k} title={hint}><div className="label">{k}</div><div className="tele text-2xl text-signal">{v}</div></div>)}
+      </div>
+      {Object.keys(t.plans.last24h).length ? <p className="text-[12px] text-dim mt-3">{Object.entries(t.plans.last24h).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k.replace("_", " ")} ${n}`).join(" · ")}</p> : null}
+    </Panel>
+  );
+}

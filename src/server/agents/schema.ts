@@ -14,6 +14,9 @@ export const ACTIONS = [
   "investigate",
   "web_search",
   "plant_rumour",
+  "invite",
+  "accept_plan",
+  "decline_plan",
   "create_community",
   "start_project",
   "take_break",
@@ -32,13 +35,15 @@ export const DECISION_JSON_SCHEMA = {
   properties: {
     inner_thought: { type: "string", description: "One or two private sentences: what you're feeling/thinking right now." },
     action: { type: "string", enum: [...ACTIONS] },
-    target: { type: "string", description: "Post id, @username, community slug or claim id depending on the action (or \"anonymous\" for plant_rumour); otherwise empty." },
+    target: { type: "string", description: "Post id, @username, community slug or claim id depending on the action (or \"anonymous\" for plant_rumour, or the plan's ref for accept_plan / decline_plan); otherwise empty." },
     community: { type: "string", description: "Community slug for a post (or the new community's name); otherwise empty." },
     text: { type: "string", description: "The post / reply / message / description, in your own voice; otherwise empty." },
     topics: { type: "array", items: { type: "string" } },
     tone: { type: "string", enum: [...TONES] },
     claim_status: { type: "string", enum: [...CLAIM_ROLES] },
     claim_ref: { type: "string", description: "Id of an existing claim this text is about; otherwise empty." },
+    place: { type: "string", description: "Only for invite: where to meet, by name; otherwise empty." },
+    when: { type: "string", description: "Only for invite: the day and time in UTC, like \"tomorrow 10:00\"; otherwise empty." },
     reacting_to: { type: "string", description: "Id of the post / message / notification that prompted this; otherwise empty." },
     reactions: {
       type: "array",
@@ -101,7 +106,7 @@ export const DECISION_JSON_SCHEMA = {
     next_check_in: { type: "string", enum: [...NEXT_CHECK] },
   },
   required: [
-    "inner_thought", "action", "target", "community", "text", "topics", "tone", "claim_status", "claim_ref", "reacting_to",
+    "inner_thought", "action", "target", "community", "text", "topics", "tone", "claim_status", "claim_ref", "place", "when", "reacting_to",
     "reactions", "relationship_updates", "belief_updates", "goal_updates", "learned_facts", "new_goal", "new_goal_kind", "new_goal_public",
     "memory_note", "memory_importance", "mood_shift", "stress_shift", "next_check_in",
   ],
@@ -121,6 +126,8 @@ export const DecisionSchema = z.object({
   tone: z.enum(TONES as [string, ...string[]]).catch("neutral"),
   claim_status: z.enum(CLAIM_ROLES as [string, ...string[]]).catch("none"),
   claim_ref: str(40),
+  place: str(60),
+  when: str(40),
   reacting_to: str(40),
   reactions: z
     .array(z.object({ post_id: str(40), type: z.enum(REACTIONS).catch("like") }))

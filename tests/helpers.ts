@@ -90,7 +90,7 @@ export const ok = (text: string, extra: Partial<LlmCallOutput> = {}): LlmCallOut
 /** A complete, schema-valid decision with sensible empty defaults. */
 export function dec(over: Record<string, unknown> = {}): string {
   return JSON.stringify({
-    inner_thought: "thinking", action: "do_nothing", target: "", community: "", text: "", topics: [], tone: "neutral", claim_status: "none", claim_ref: "",
+    inner_thought: "thinking", action: "do_nothing", target: "", community: "", text: "", topics: [], tone: "neutral", claim_status: "none", claim_ref: "", place: "", when: "",
     reacting_to: "", reactions: [], relationship_updates: [], belief_updates: [], goal_updates: [], learned_facts: [], new_goal: "", new_goal_kind: "none",
     new_goal_public: false, memory_note: "", memory_importance: 0, mood_shift: 0, stress_shift: 0, next_check_in: "a_few_hours", ...over,
   });

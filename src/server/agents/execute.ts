@@ -8,6 +8,7 @@ import { getSettings } from "../settings";
 import { getCharacter, getCharacterByUsername, usernameOf } from "../world/characters";
 import { createClaim, getClaim, investigateClaim, setBelief } from "../world/claims";
 import { plantRumour } from "../world/rumours";
+import { acceptPlan, declinePlan, proposePlan } from "../town/plans";
 import { recordEvent } from "../world/events";
 import { addMemory } from "../world/memory";
 import { addPersonFact } from "../world/ledger";
@@ -406,6 +407,19 @@ function applyAction(db: DB, ctx: TurnContext, d: Decision, job: Job): { resultR
       // and the safe way to be wrong is towards hiding them, so anything that says "anon" counts; any other target (a handle, a slug) is ignored.
       const r = plantRumour(db, { planterId: char.id, text: d.text, anonymous: /anon/i.test(d.target) });
       return { resultRef: r.claimId, eventId: r.eventId };
+    }
+
+    case "invite": {
+      const r = proposePlan(db, { proposer: char, invitee: resolveUser(db, d.target), place: d.place, when: d.when, text: d.text, nowSim: simTime });
+      return { resultRef: r.planId, eventId: null };
+    }
+    case "accept_plan": {
+      const r = acceptPlan(db, { invitee: char, ref: d.target, text: d.text, nowSim: simTime });
+      return { resultRef: r.planId, eventId: null };
+    }
+    case "decline_plan": {
+      const r = declinePlan(db, { actor: char, ref: d.target, text: d.text, nowSim: simTime });
+      return { resultRef: r.planId, eventId: null };
     }
 
     case "start_project": {

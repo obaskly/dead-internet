@@ -2,9 +2,12 @@ import type { DB } from "../db";
 import type { Doing, TownHome, TownLayout, TownPlace } from "@/lib/town";
 import type { Character } from "../world/types";
 import { availabilityAt, listAiCharacters } from "../world/characters";
-import { dayOfWeek, hourOfDay, MIN } from "../clock";
+import { dayOfWeek, hourOfDay, MIN, simNow } from "../clock";
+import { getSettings } from "../settings";
 import { seeded, workplaceFor } from "./layout";
 import { layoutFor, loadHomeRows } from "./homes";
+import { clearErrandMemo, errandNow, type ErrandDef } from "./errands";
+import { loadStints, stintAt, type Stint } from "./stints";
 
 /**
  * ONE answer to "where is this person right now?". The 3D map, the "where you are" line in a resident's prompt, the
@@ -33,7 +36,10 @@ export const LEISURE: Leisure[] = [
 /** Places a stranger can walk into and be served: a worker there is somebody you can run into. */
 export const PUBLIC_VENUES = new Set(["grindhouse", "bakery", "tacos", "anchor", "fade", "market", "library", "vets", "museum", "hotel", "playhouse"]);
 
-const ADULT_ONLY = new Set(["anchor"]);
+export const ADULT_ONLY = new Set(["anchor"]);
+
+/** The places a resident would name when they say where they are going. Only ordinary ones. */
+export const DIRECTORY = ["grindhouse", "bakery", "tacos", "anchor", "market", "park", "library", "pier", "beach", "pitch", "fade", "hotel", "museum", "playhouse", "vets"];
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // weekly rituals: the town's habits. Whole groups of people turn up in the same place at the same time, week after week.
@@ -103,6 +109,10 @@ export interface TownContext {
   homes: Map<string, TownHome>;
   /** char id -> hiatus end (sim ms) for residents who are away right now */
   hiatus: Map<string, number>;
+  /** char id -> the confirmed plans they are due at around now (read afresh on every call, like `hiatus`) */
+  plans: Map<string, Stint[]>;
+  /** whether errands are switched on */
+  errands: boolean;
   regulars: Map<string, string[]>;
 }
 
@@ -110,10 +120,11 @@ let ctxMemo = new WeakMap<DB, { sig: string; at: number; ctx: TownContext }>();
 
 export function clearTownContext(): void {
   ctxMemo = new WeakMap();
+  clearErrandMemo();
 }
 
-/** Everything a whereabouts answer needs. The roster and layout are reused for up to a minute (or until the roster changes). */
-export function townContext(db: DB): TownContext {
+/** Everything a whereabouts answer needs. The roster and layout are reused for up to a minute (or until the roster changes). `atSim` is the moment the plans are read for (default: now). */
+export function townContext(db: DB, atSim?: number): TownContext {
   const s = db.prepare(`SELECT COUNT(*) AS n, COALESCE(MAX(seq), 0) AS m, COALESCE(SUM(is_dormant), 0) AS d FROM characters WHERE kind = 'ai'`).get() as { n: number; m: number; d: number };
   const h = db.prepare(`SELECT COUNT(*) AS n, COALESCE(MAX(assigned_real), 0) AS m FROM character_homes`).get() as { n: number; m: number };
   const sig = `${s.n}:${s.m}:${s.d}:${h.n}:${h.m}`;
@@ -122,7 +133,10 @@ export function townContext(db: DB): TownContext {
   const hiatus = new Map(
     (db.prepare(`SELECT char_id, hiatus_until_sim FROM character_state WHERE hiatus_until_sim IS NOT NULL`).all() as { char_id: string; hiatus_until_sim: number }[]).map((r) => [r.char_id, r.hiatus_until_sim])
   );
-  if (memo && memo.sig === sig && t - memo.at < 60_000) return { ...memo.ctx, hiatus };
+  const settings = getSettings(db);
+  const plans = settings["town.plans"] ? loadStints(db, atSim ?? simNow(db), settings["town.flakeChance"]) : new Map<string, Stint[]>();
+  const errands = settings["town.errands"];
+  if (memo && memo.sig === sig && t - memo.at < 60_000) return { ...memo.ctx, hiatus, plans, errands };
   const chars = listAiCharacters(db, { includeDormant: true });
   const layout = layoutFor(chars, loadHomeRows(db));
   const ctx: TownContext = {
@@ -133,6 +147,8 @@ export function townContext(db: DB): TownContext {
     places: new Map(layout.places.map((p) => [p.id, p])),
     homes: new Map(layout.homes.map((x) => [x.owner, x])),
     hiatus,
+    plans,
+    errands,
     regulars: new Map(),
   };
   ctxMemo.set(db, { sig, at: t, ctx });
@@ -156,8 +172,8 @@ export function hoursSinceWake(c: Character, simMs: number): number {
   return (hourOfDay(simMs) - c.schedule.wake + 24) % 24;
 }
 
-type Band = "morning" | "day" | "evening" | "late";
-function bandAt(simMs: number): Band {
+export type Band = "morning" | "day" | "evening" | "late";
+export function bandAt(simMs: number): Band {
   const h = hourOfDay(simMs);
   return h >= 5 && h < 11 ? "morning" : h >= 11 && h < 17 ? "day" : h >= 17 && h < 22 ? "evening" : "late";
 }
@@ -213,12 +229,31 @@ function chooseLeisure(c: Character, simMs: number, ctx: TownContext, from: { x:
   return LEISURE[LEISURE.length - 1].id;
 }
 
+/**
+ * Is this resident free to be out for the whole stretch? Awake (and not just up), not on shift, not at a weekly gathering: sampled every
+ * quarter hour. Used to pick errand slots and plan times, so nobody is sent out of bed or off a shift. Hiatus is not part of it (that is
+ * checked first by `whereIs`, and changes while a slot is memoised).
+ */
+export function freeBetween(c: Character, from: number, to: number): boolean {
+  if (hoursSinceWake(c, from) < 1 && availabilityAt(c, from) !== "asleep") return false;
+  for (let t = from; ; t += 15 * MIN) {
+    const at = Math.min(t, to);
+    if (availabilityAt(c, at) === "asleep" || shiftNow(c, at) || ritualNow(c, at)) return false;
+    if (at >= to) break;
+  }
+  return true;
+}
+
 export interface Where {
   doing: Doing;
   /** a place id, or "home" */
   at: string;
   /** the weekly gathering they are at, if that is why they are here */
   ritual: Ritual | null;
+  /** the plan they made with somebody, if that is why they are here */
+  plan?: { id: string; withId: string; lateMs: number } | null;
+  /** the errand they are out on, if that is why they are here */
+  errand?: ErrandDef | null;
 }
 
 export function workPlaceOf(c: Character, ctx: TownContext): TownPlace | null {
@@ -235,8 +270,18 @@ export function whereIs(c: Character, now: number, ctx: TownContext): Where {
   const work = workPlaceOf(c, ctx);
   if (work && shiftNow(c, now)) return { doing: "working", at: work.id, ritual: null };
 
+  // a plan they agreed to with somebody beats the habits below: they said they would be there
+  const stint = stintAt(ctx.plans, c.id, now);
+  if (stint && ctx.places.has(stint.place)) return { doing: "out", at: stint.place, ritual: null, plan: { id: stint.planId, withId: stint.withId, lateMs: stint.lateMs } };
+
   const ritual = ritualNow(c, now);
   if (ritual && ctx.places.has(ritual.place)) return { doing: "out", at: ritual.place, ritual };
+
+  // a chore that takes them out of the house (a haircut, the bread, the shopping)
+  if (ctx.errands) {
+    const slot = errandNow(c, now, work?.id ?? null, (a, b) => freeBetween(c, a, b));
+    if (slot && ctx.places.has(slot.def.place)) return { doing: "out", at: slot.def.place, ritual: null, errand: slot.def };
+  }
 
   const phase = seeded(`phase:${c.id}`)() * SLOT_MS;
   const slot = Math.floor((now + phase) / SLOT_MS);

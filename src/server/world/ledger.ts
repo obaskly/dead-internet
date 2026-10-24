@@ -173,6 +173,8 @@ export function pairHistory(db: DB, viewerId: string, otherId: string, recentN =
 function actDesc(viewerId: string, i: Interaction, uname: string): string {
   const who = i.actorId === viewerId ? "you" : `@${uname}`;
   if (i.kind === "backstory") return `you two already knew each other before this record begins${i.text ? ` (${oneLine(i.text, 120)})` : ""}`;
+  // a meeting that was arranged (the plan's id is the reference) is a different thing from passing somebody in the street
+  if (i.kind === "meeting" && i.refId?.startsWith("pln_")) return `you and @${uname} met up, as you had arranged${i.text ? ` — ${oneLine(i.text, 160)}` : ""}`;
   if (i.kind === "meeting") return `you and @${uname} ran into each other${i.text ? ` — ${oneLine(i.text, 160)}` : ""}`;
   const verb: Record<InteractionKind, string> = { dm: "messaged", reply: "replied to", mention: "mentioned", repost: "reposted", reaction: "reacted to", follow: "followed", backstory: "knew", meeting: "met" };
   const obj = i.actorId === viewerId ? `@${uname}` : "you";
