@@ -128,6 +128,8 @@ export class TownScene {
   private resize: ResizeObserver;
   /** a phone-width view: fewer, narrower speech bubbles so the town stays visible */
   private compact = false;
+  /** screen positions (x, y pairs) of the speech bubbles already up this frame */
+  private up: number[] = [];
   private seen: IntersectionObserver | null = null;
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
@@ -690,20 +692,37 @@ export class TownScene {
 
     // speech bubbles: the selected person's always, otherwise the freshest few that are on screen
     const sel = this.selected?.type === "person" ? this.selected.username : null;
-    const fresh = [...this.bubbles.entries()].filter(([u]) => this.people.visible(u)).sort((a, b) => Number(a[1].el.dataset.ago) - Number(b[1].el.dataset.ago));
+    // the selected person's bubble is placed first, then the freshest; one never sits on top of another
+    const fresh = [...this.bubbles.entries()]
+      .filter(([u]) => this.people.visible(u))
+      .sort((a, b) => (a[0] === sel ? -1 : b[0] === sel ? 1 : Number(a[1].el.dataset.ago) - Number(b[1].el.dataset.ago)));
     for (const [u, t] of this.bubbles) if (!this.people.visible(u)) hide(t);
     let shown = 0;
     const max = this.compact ? 2 : dist < 90 ? 5 : 3;
     const edge = this.compact ? 84 : 0;
+    const clearX = this.compact ? 156 : 220;
+    const clearY = this.compact ? 62 : 58;
+    const up = this.up;
+    up.length = 0;
     for (const [u, t] of fresh) {
       this.people.head(u, t.at, 0.35);
       const want = u === sel || (shown < max && Number(t.el.dataset.ago) <= 15);
-      if (!want || !show(t, t.at, u === sel ? 0 : edge)) {
+      if (!want) {
         hide(t);
         continue;
       }
-      t.el.classList.toggle("is-selected", u === sel);
+      const v = this.tmp.copy(t.at).project(this.camera);
+      const sx = ((v.x + 1) / 2) * w;
+      const sy = ((1 - v.y) / 2) * h;
+      let free = true;
+      if (u !== sel) for (let i = 0; i < up.length; i += 2) if (Math.abs(up[i] - sx) < clearX && Math.abs(up[i + 1] - sy) < clearY) free = false;
+      if (!free || !show(t, t.at, u === sel ? 0 : edge)) {
+        hide(t);
+        continue;
+      }
+      up.push(sx, sy);
       if (u !== sel) shown++;
+      t.el.classList.toggle("is-selected", u === sel);
     }
 
     // a name over whoever is hovered or selected
