@@ -4,6 +4,7 @@ import { Batch, colour, mix, rng } from "./batch";
 import { glowMesh } from "./buildings";
 import { IRON, TIMBER, bench, makeCtx, type GlowRec } from "./facade";
 import { foliage, glow, solid, U } from "./materials";
+import { placeFurniture } from "./furniture";
 import { car } from "./open";
 import { along, polylineLength, type StreetIndex } from "./roads";
 import type { Surface } from "./ground";
@@ -198,6 +199,7 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
     }
   }
   for (const g of ctx.glows) glows.push(g);
+  placeFurniture(layout, streets, surface, b, lamps);
 
   const geo = b.geometry();
   const solidMat = solid();
