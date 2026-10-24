@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { WORLD, type TownLayout, type TownPerson } from "@/lib/town";
+import { CATS, type CatId, type CatInfo } from "@/lib/townCats";
 import { isWeatherKind, presetWeather, weatherFor, type Weather } from "@/lib/weather";
 import { buildBuildings, type Buildings } from "./town/buildings";
 import { buildGround, type Ground } from "./town/ground";
@@ -10,6 +11,7 @@ import { U } from "./town/materials";
 import { pickBuilding } from "./town/pick";
 import { People } from "./town/people";
 import { buildBirds, type Birds } from "./town/birds";
+import { Cats } from "./town/cats";
 import { buildFerry, type Ferry } from "./town/ferry";
 import { buildProps, type Props } from "./town/props";
 import { buildRain, type Rain } from "./town/rain";
@@ -25,7 +27,7 @@ import { Router } from "./town/walk";
  * once and the people every few seconds; the people walk to wherever they are now, along the roads.
  */
 
-export type Pick = { type: "person"; username: string } | { type: "place"; id: string } | { type: "home"; owner: string } | null;
+export type Pick = { type: "person"; username: string } | { type: "cat"; id: CatId } | { type: "place"; id: string } | { type: "home"; owner: string } | null;
 
 export interface SceneEvents {
   onPick: (p: Pick) => void;
@@ -33,7 +35,7 @@ export interface SceneEvents {
 }
 
 /** What the camera may look at: the town, with a little room (and a stretch of the sea in front). */
-const BOUNDS = { x0: -135, x1: 98, z0: -98, z1: 120 };
+const BOUNDS = { x0: -135, x1: 98, z0: -104, z1: 120 };
 /** Where the camera itself may be: inside the three walls and under their tops, out over the water as far as the open end. */
 const EYE = { x0: WORLD.west + 4, x1: WORLD.east - 4, z0: WORLD.north + 4, z1: 360, y1: 150 };
 
@@ -83,6 +85,7 @@ export class TownScene {
   private sky = new Sky();
   private router: Router;
   private people: People;
+  private cats: Cats;
   private ring: THREE.Mesh;
 
   private tags: Tag[] = [];
@@ -96,6 +99,7 @@ export class TownScene {
   private selected: Pick = null;
   private hovered: Pick = null;
   private follow: string | null = null;
+  private followCat: CatId | null = null;
   private flight: { from: THREE.Vector3; to: THREE.Vector3; camFrom: THREE.Vector3; camTo: THREE.Vector3; t0: number } | null = null;
 
   private now: number;
@@ -155,6 +159,7 @@ export class TownScene {
     this.controls.screenSpacePanning = false;
     this.controls.addEventListener("start", () => {
       this.follow = null;
+      this.followCat = null;
       this.flight = null;
     });
 
@@ -186,8 +191,11 @@ export class TownScene {
     this.ferry = buildFerry({ reduced: this.reduced });
     this.router = new Router(layout);
     this.people = new People(layout, this.ground.surface, this.router, this.reduced);
+    this.cats = new Cats(layout, this.ground.surface, this.router, this.reduced);
+    // the strays shelter from the same sky the town is showing (a forced one included)
+    this.cats.rainy = (ms) => (this.wxForced ?? weatherFor(ms)).rain > 0.12;
     this.walls = buildWalls();
-    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.traffic.group, this.birds.group, this.ferry.group, this.people.group, this.rain.mesh);
+    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.traffic.group, this.birds.group, this.ferry.group, this.people.group, this.cats.group, this.rain.mesh);
 
     // the ring under whoever is selected
     const ringGeo = new THREE.RingGeometry(0.85, 1.12, 40).rotateX(-Math.PI / 2);
@@ -395,7 +403,7 @@ export class TownScene {
 
   stats() {
     const i = this.renderer.info;
-    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit(), vehicles: this.traffic.vehicles(), trafficTriangles: this.traffic.triangles, birds: this.birds.counts, birdTriangles: this.birds.triangles, ferryTriangles: this.ferry.triangles, weather: this.wx.kind, raining: this.wx.rain >= 0.01, veil: this.rain.mesh.visible };
+    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit(), vehicles: this.traffic.vehicles(), trafficTriangles: this.traffic.triangles, birds: this.birds.counts, birdTriangles: this.birds.triangles, ferryTriangles: this.ferry.triangles, catTriangles: this.cats.triangles, weather: this.wx.kind, raining: this.wx.rain >= 0.01, veil: this.rain.mesh.visible };
   }
 
   // ---------- interaction ----------
@@ -408,8 +416,11 @@ export class TownScene {
     const o = ray.origin;
     const d = ray.direction;
     const person = this.people.pick(ray, ev.pointerType === "touch" || this.coarse ? 0.9 : 0.25);
+    const cat = this.cats.pick(ray, ev.pointerType === "touch" || this.coarse ? 0.7 : 0.1);
     const b = pickBuilding({ ox: o.x, oy: o.y, oz: o.z, dx: d.x, dy: d.y, dz: d.z }, this.buildings.picks);
-    // people are small and usually stand in front of something bigger; but not through a wall
+    // people and cats are small and usually stand in front of something bigger; but not through a wall
+    const mine = cat && (!person || cat.t < person.t) ? cat : null;
+    if (mine && (!b || mine.t < b.t + 3)) return { type: "cat", id: mine.id };
     if (person && (!b || person.t < b.t + 3)) return { type: "person", username: person.username };
     if (b) return b.box.kind === "home" ? { type: "home", owner: b.box.id } : { type: "place", id: b.box.id };
     return null;
@@ -445,11 +456,14 @@ export class TownScene {
   select(p: Pick, fly = true) {
     this.selected = p;
     this.follow = p?.type === "person" ? p.username : null;
+    this.followCat = p?.type === "cat" ? p.id : null;
+    // a cat is small: let the camera come in close for one, and back out for anything else
+    if (p) this.controls.minDistance = p.type === "cat" ? 4 : 14;
     if (!p || !fly) return;
     const at = this.positionOf(p);
     if (!at) return;
     let offset = this.camera.position.clone().sub(this.controls.target);
-    offset.setLength(Math.min(offset.length(), p.type === "person" ? 48 : 70));
+    offset.setLength(Math.min(offset.length(), p.type === "person" ? 48 : p.type === "cat" ? 12 : 70));
     // look from the side that has the door, not from behind the building
     const front = (rot: number, dist: number, high: number) => new THREE.Vector3(Math.sin(rot) * dist, high, Math.cos(rot) * dist);
     if (p.type === "person") {
@@ -465,6 +479,9 @@ export class TownScene {
           if (l > 0.5) offset = new THREE.Vector3((dx / l) * 30, 24, (dz / l) * 30);
         }
       }
+    } else if (p.type === "cat") {
+      // from the south, a little above, close enough to see the animal and the spot it chose
+      offset = new THREE.Vector3(3.6, 6.2, 9);
     } else if (p.type === "home") {
       const h = this.layout.homes.find((x) => x.owner === p.owner);
       if (h) offset = front(h.rot, 34, 26);
@@ -482,10 +499,16 @@ export class TownScene {
     if (this.reduced) this.flight.t0 -= 1e6;
   }
 
+  /** The three strays and where each is at this moment (for the sidebar). */
+  catList(): CatInfo[] {
+    return this.cats.list(this.now + (performance.now() - this.nowAt));
+  }
+
   /** Where something is in the world, ground level (the door of a house for a sleeper). */
   positionOf(p: Pick): { x: number; z: number } | null {
     if (!p) return null;
     if (p.type === "person") return this.people.focus(p.username);
+    if (p.type === "cat") return this.cats.focus(p.id);
     if (p.type === "home") {
       const h = this.layout.homes.find((x) => x.owner === p.owner);
       return h ? { x: h.x, z: h.z } : null;
@@ -548,6 +571,14 @@ export class TownScene {
       this.controls.target.z += dz;
       this.camera.position.x += dx;
       this.camera.position.z += dz;
+    } else if (this.followCat && this.cats.position(this.followCat, this.tmp)) {
+      const k = 1 - Math.exp(-dt * 5);
+      const dx = (this.tmp.x - this.controls.target.x) * k;
+      const dz = (this.tmp.z - this.controls.target.z) * k;
+      this.controls.target.x += dx;
+      this.controls.target.z += dz;
+      this.camera.position.x += dx;
+      this.camera.position.z += dz;
     }
     // keep the camera over the town
     const tg = this.controls.target;
@@ -577,6 +608,7 @@ export class TownScene {
     this.fitShadow(dist);
     this.sky.follow(this.camera);
     this.people.step(dt, sec);
+    this.cats.step(dt, sec, this.now + (t - this.nowAt));
     this.smoke.step(dt);
     if (!this.reduced) this.traffic.step(this.now + (t - this.nowAt));
     if (this.lightsDirty) this.applyClock(true);
@@ -587,10 +619,13 @@ export class TownScene {
 
   private updateRing(sec: number) {
     const sel = this.selected?.type === "person" ? this.selected.username : null;
-    if (sel && this.people.position(sel, this.tmp2)) {
+    const cat = this.selected?.type === "cat" ? this.selected.id : null;
+    const found = sel ? this.people.position(sel, this.tmp2) : cat ? this.cats.position(cat, this.tmp2) : false;
+    if (found) {
       this.ring.visible = true;
-      const k = 1 + 0.07 * Math.sin(sec * 4);
-      this.ring.position.set(this.tmp2.x, this.tmp2.y + 0.1, this.tmp2.z);
+      // a cat is smaller than a person, and sits on whatever it sits on: the ring goes on the ground under it
+      const k = (1 + 0.07 * Math.sin(sec * 4)) * (cat ? 0.6 : 1);
+      this.ring.position.set(this.tmp2.x, (cat ? this.cats.ground(cat) : this.tmp2.y) + 0.1, this.tmp2.z);
       this.ring.scale.set(k, 1, k);
     } else this.ring.visible = false;
   }
@@ -658,8 +693,12 @@ export class TownScene {
     const tagFor = this.hovered?.type === "person" ? this.hovered.username : sel;
     const named = tagFor ? this.persons.get(tagFor) : null;
     const bubbleUp = tagFor ? this.bubbles.get(tagFor)?.on : false;
+    const stray = this.hovered?.type === "cat" ? this.hovered.id : this.selected?.type === "cat" ? this.selected.id : null;
     if (named && !bubbleUp && this.people.head(named.username, this.nameTag.at, 0.35)) {
       if (this.nameTag.el.textContent !== named.name) this.nameTag.el.textContent = named.name;
+      show(this.nameTag, this.nameTag.at);
+    } else if (!named && stray && this.cats.head(stray, this.nameTag.at, 0.25)) {
+      if (this.nameTag.el.textContent !== CATS[stray].name) this.nameTag.el.textContent = CATS[stray].name;
       show(this.nameTag, this.nameTag.at);
     } else hide(this.nameTag);
   }
@@ -680,6 +719,7 @@ export class TownScene {
     el.removeEventListener("webglcontextlost", this.onLost);
     this.controls.dispose();
     this.people.dispose();
+    this.cats.dispose();
     this.buildings.dispose();
     this.smoke.dispose();
     this.traffic.dispose();

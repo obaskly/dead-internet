@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Doing, TownPerson, TownPeopleView, TownView } from "@/lib/town";
+import type { CatInfo } from "@/lib/townCats";
 import type { Pick, TownScene } from "./townScene";
 import { Avatar } from "./Avatar";
 import { weatherFor } from "@/lib/weather";
@@ -24,6 +25,8 @@ export function Town({ initial }: { initial: TownView }) {
   const [people, setPeople] = useState<TownPerson[]>(initial.people);
   const [now, setNow] = useState(initial.now);
   const [picked, setPicked] = useState<Pick>(null);
+  // the strays are worked out in the browser from the date (there is nothing about them on the server)
+  const [cats, setCats] = useState<CatInfo[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   // the map only changes when the town is rebuilt on the server; the people move on it every few seconds
   const [layout, setLayout] = useState(initial.layout);
@@ -104,6 +107,14 @@ export function Town({ initial }: { initial: TownView }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (state !== "ready") return;
+    const read = () => setCats(scene.current?.catList() ?? []);
+    read();
+    const id = setInterval(read, 4000);
+    return () => clearInterval(id);
+  }, [state, layout]);
+
   // the clock in the corner keeps moving between refreshes
   const [clock, setClock] = useState(initial.now);
   useEffect(() => {
@@ -146,7 +157,7 @@ export function Town({ initial }: { initial: TownView }) {
             Drag to look around · scroll to zoom · click anyone
           </div>
         ) : null}
-        {picked ? <Card picked={picked} byUser={byUser} people={people} layout={layout} onClose={() => choose(null)} onChoose={choose} /> : null}
+        {picked ? <Card picked={picked} byUser={byUser} people={people} cats={cats} layout={layout} onClose={() => choose(null)} onChoose={choose} /> : null}
       </div>
 
       <section className="mt-6" aria-label="Who is where">
@@ -172,15 +183,41 @@ export function Town({ initial }: { initial: TownView }) {
               </div>
             );
           })}
+          {cats.length ? (
+            <div>
+              <div className="label mb-2">Strays · {cats.filter((c) => c.where).length} about</div>
+              <ul className="space-y-1">
+                {cats.map((c) => (
+                  <li key={c.id}>
+                    <button type="button" disabled={!c.where} onClick={() => { choose({ type: "cat", id: c.id }); host.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }} className="w-full text-left flex items-center gap-2 py-1 px-1.5 hover:bg-raise rounded-sm disabled:opacity-50 disabled:hover:bg-transparent">
+                      <span className="text-[13.5px] truncate">{c.name}</span>
+                      <span className="text-[12px] text-faint truncate ml-auto">{c.where ?? "not about"}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </div>
       </section>
     </div>
   );
 }
 
-function Card({ picked, byUser, people, layout, onClose, onChoose }: { picked: NonNullable<Pick>; byUser: Map<string, TownPerson>; people: TownPerson[]; layout: TownView["layout"]; onClose: () => void; onChoose: (p: Pick) => void }) {
+function Card({ picked, byUser, people, cats, layout, onClose, onChoose }: { picked: NonNullable<Pick>; byUser: Map<string, TownPerson>; people: TownPerson[]; cats: CatInfo[]; layout: TownView["layout"]; onClose: () => void; onChoose: (p: Pick) => void }) {
   let body: React.ReactNode = null;
-  if (picked.type === "person" || picked.type === "home") {
+  if (picked.type === "cat") {
+    const cat = cats.find((c) => c.id === picked.id);
+    if (!cat) return null;
+    body = (
+      <>
+        <div className="text-[15px] font-semibold">{cat.name}</div>
+        <div className="text-[12px] text-dim">A stray of Port Vesper</div>
+        <div className="mt-3 text-[13px]"><span className={cat.where ? "text-signal" : "text-dim"}>●</span> {cat.where ? cat.where.charAt(0).toUpperCase() + cat.where.slice(1) : "Not about right now"}</div>
+        <div className="text-[12.5px] text-dim mt-2 leading-snug">{cat.blurb}</div>
+      </>
+    );
+  } else if (picked.type === "person" || picked.type === "home") {
     const u = picked.type === "person" ? picked.username : picked.owner;
     const p = byUser.get(u);
     if (!p) return null;
