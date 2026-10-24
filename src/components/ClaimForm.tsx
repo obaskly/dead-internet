@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useHydrated } from "./useHydrated";
 
 /** A guest turns their account into a normal one: a password (so they can come back from anywhere) and, if they like, a better display name. */
 export function ClaimForm({ username, name }: { username: string; name: string }) {
@@ -10,6 +11,7 @@ export function ClaimForm({ username, name }: { username: string; name: string }
   const [f, setF] = useState({ password: "", name });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const ready = useHydrated();
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -32,7 +34,7 @@ export function ClaimForm({ username, name }: { username: string; name: string }
         <label className="block"><span className="label">Display name</span><input className="field mt-1" maxLength={40} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} data-testid="claim-name" /></label>
         <label className="block"><span className="label">Password</span><input type="password" className="field mt-1" autoComplete="new-password" required minLength={8} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} placeholder="at least 8 characters" data-testid="claim-password" /></label>
         {err ? <p className="text-alert text-[13px]" role="alert">{err}</p> : null}
-        <button className="btn w-full justify-center" disabled={busy} data-testid="claim-submit">{busy ? "…" : "Save my account"}</button>
+        <button className="btn w-full justify-center" disabled={busy || !ready} data-testid="claim-submit">{busy ? "…" : "Save my account"}</button>
         <p className="text-[12px] text-dim text-center">Your handle, <span className="mono">@{username}</span>, stays as it is. <Link className="text-ice" href="/">Not now</Link></p>
       </form>
     </div>

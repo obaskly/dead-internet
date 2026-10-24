@@ -32,7 +32,31 @@ describe("every door has the one-tap way in", () => {
     expect(src).toMatch(/router\.refresh\(\)/);
     expect(src).toMatch(/if \(!r\.ok\)[\s\S]*setErr\(/);
     expect(src).toMatch(/role="alert"/);
-    expect(src).toMatch(/disabled=\{busy\}/); // no double taps, no two accounts
+    expect(src).toMatch(/disabled=\{busy \|\| !ready\}/); // no double taps (no two accounts), and nothing before the page can handle it
+  });
+});
+
+describe("a button is never clickable before the page can handle it", () => {
+  // Before the page is interactive a click on a form's button is a native submit: a reload that wipes what was typed (found on the live site:
+  // a claim tapped straight after the page loaded did nothing at all). The buttons stay disabled until hydrated.
+  for (const [f, button] of [["src/components/ClaimForm.tsx", /disabled=\{busy \|\| !ready\} data-testid="claim-submit"/], ["src/components/AuthForm.tsx", /disabled=\{busy \|\| !ready\}>/], ["src/components/GuestButton.tsx", /disabled=\{busy \|\| !ready\}/]] as const) {
+    it(`${f} waits for hydration`, () => {
+      const src = read(f);
+      expect(src).toMatch(/useHydrated\(\)/);
+      expect(src).toMatch(button);
+    });
+  }
+  it("the hook is false until the browser has mounted the component", () => {
+    const src = read("src/components/useHydrated.ts");
+    expect(src).toMatch(/useState\(false\)/);
+    expect(src).toMatch(/useEffect\(\(\) => setHydrated\(true\), \[\]\)/);
+  });
+  it("no password or name field has a `name` attribute, so an early native submit can never put a password in the URL", () => {
+    for (const f of ["src/components/ClaimForm.tsx", "src/components/AuthForm.tsx"]) {
+      const inputs = read(f).match(/<input [^>]*>/g) ?? [];
+      expect(inputs.length, f).toBeGreaterThan(1);
+      for (const i of inputs) expect(i, `${f}: ${i.slice(0, 60)}`).not.toMatch(/\sname=/);
+    }
   });
 });
 

@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { GuestButton } from "./GuestButton";
+import { useHydrated } from "./useHydrated";
 
 export function AuthForm({ mode }: { mode: "login" | "join" }) {
   const router = useRouter();
+  const ready = useHydrated();
   const [f, setF] = useState({ username: "", password: "", name: "", bio: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -37,7 +39,7 @@ export function AuthForm({ mode }: { mode: "login" | "join" }) {
         <label className="block"><span className="label">Password</span><input type="password" className="field mt-1" autoComplete={join ? "new-password" : "current-password"} required minLength={join ? 8 : 1} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} placeholder={join ? "at least 8 characters" : ""} /></label>
         {join ? <label className="block"><span className="label">One-line bio</span><input className="field mt-1" maxLength={160} value={f.bio} onChange={(e) => setF({ ...f, bio: e.target.value })} placeholder="optional" /></label> : null}
         {err ? <p className="text-alert text-[13px]" role="alert">{err}</p> : null}
-        <button className="btn w-full justify-center" disabled={busy}>{busy ? "…" : join ? "Enter the world" : "Sign in"}</button>
+        <button className="btn w-full justify-center" disabled={busy || !ready}>{busy ? "…" : join ? "Enter the world" : "Sign in"}</button>
         <p className="text-[12px] text-dim text-center">{join ? <>Already in? <Link className="text-ice" href="/login">Sign in</Link></> : <>New here? <Link className="text-ice" href="/join">Join</Link></>} · or just <Link className="text-ice" href="/">keep observing</Link></p>
       </form>
     </div>
