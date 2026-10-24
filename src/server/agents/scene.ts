@@ -45,7 +45,7 @@ const STATUS: Record<string, string> = {
 
 const mood = (m: number) => (m <= -0.3 ? "low" : m <= 0.15 ? "so-so" : m <= 0.5 ? "fairly good" : "cheerful");
 
-function sheet(db: DB, c: Character): string {
+export function sheet(db: DB, c: Character): string {
   const v = c.voice;
   const st = getState(db, c.id);
   const out = [

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { DB } from "@/server/db";
 import { DAY, HOUR, MIN } from "@/server/clock";
 import { registerUser } from "@/server/auth";
-import { SCENE_RULES, checkScene, runScene, sceneBrief } from "@/server/agents/scene";
+import { SCENE_RULES, checkScene, runScene, sceneBrief, sheet } from "@/server/agents/scene";
 import { SceneSchema, type SceneOutput } from "@/server/agents/schema";
 import { setFlag } from "@/server/settings";
 import { claimJobs, type Job } from "@/server/sim/scheduler";
@@ -13,7 +13,7 @@ import { getPublicStatus, getStatus } from "@/server/queries/world";
 import type { Character } from "@/server/world/types";
 import { ensureHomes } from "@/server/town/homes";
 import { resolvePlans, PLAN_PLACES, checkSlot } from "@/server/town/plans";
-import { SCENE_BUBBLE_MS, enqueueScenes, loadScene, sceneBubbles, sceneProblem, sceneStats } from "@/server/town/scenes";
+import { SCENE_BUBBLE_MS, enqueueScenes, loadScene, mysteryProne, sceneBubbles, sceneProblem, sceneStats } from "@/server/town/scenes";
 import { seeded } from "@/server/town/layout";
 import { attendance } from "@/server/town/stints";
 import { clearTownContext, townContext } from "@/server/town/whereabouts";
@@ -26,7 +26,7 @@ const log = logger("test");
 
 /** the words a resident must never be handed about how their world is made, or about the town's strange parts */
 const MACHINE = /\bAI\b|\ba\.i\.|\bbots?\b|\brobots?\b|artificial|language model|simulat\w*|\bLLM\b|\bNPC\b|algorithm\w*|\bprogram(s|med)?\b|\bprompt\b|\bserver\b|\bdatabase\b|\bcode\b|digital|virtual|\bmachines?\b|\bmodel\b|DEAD (WORLD|INTERNET)/i;
-const STRANGE = /\bwalls?\b|bricked|\bboats?\b|\bferr(y|ies)\b|lighthouse|beyond the sea|open sea/i;
+const STRANGE = /\bwalls?\b|bricked|\bboats?\b|\bships?\b|\bferr(y|ies)\b|lighthouse|beyond the sea|open sea/i;
 
 /** Tuesday 27 October 2026, 08:00 UTC */
 const NOW = Date.UTC(2026, 9, 27, 8, 0);
@@ -287,6 +287,25 @@ describe("which meetings earn a scene", () => {
     db.prepare(`UPDATE plans SET resolved_sim = ? WHERE id = 'pln_v1'`).run(NOW);
     enqueueScenes(db, NOW, Date.now());
     expect(count(db, `SELECT COUNT(*) AS n FROM scenes WHERE kind = 'plan'`)).toBe(0);
+  });
+
+  it("residents whose own profile names one of the town's mysteries are left out: the writer would talk about it and the check would drop the scene", () => {
+    const db = world();
+    const prone = mysteryProne(db);
+    const names = all(db).filter((c) => prone.has(c.id)).map((c) => c.username);
+    expect(names).toEqual(expect.arrayContaining(["cap_isaksen", "cormac_deckhand"]));
+    // no hand-kept list: whoever the writer's own profile text would trip the check for is in the set, and nobody else
+    for (const c of all(db)) expect(prone.has(c.id), c.username).toBe(/\b(walls?|bricked|ferr(y|ies)|lighthouse|boats?)\b/i.test(sheet(db, c)));
+
+    const [cap] = all(db).filter((c) => c.username === "cap_isaksen");
+    const [friend] = all(db).filter((c) => !prone.has(c.id));
+    warm(db, cap, friend);
+    insertEncounter(db, cap, friend, "park", NOW - 30 * MIN);
+    expect(enqueueScenes(db, NOW, Date.now())).toBe(0);
+    insertPlan(db, { id: "pln_cap", a: cap.id, b: friend.id, place: "park", start: NOW - HOUR, status: "kept" });
+    db.prepare(`UPDATE plans SET resolved_sim = ? WHERE id = 'pln_cap'`).run(NOW - 10 * MIN);
+    expect(enqueueScenes(db, NOW, Date.now())).toBe(0);
+    expect(count(db, `SELECT COUNT(*) AS n FROM scenes`)).toBe(0);
   });
 
   it("a scene whose job never ran does not hold a slot for ever", () => {

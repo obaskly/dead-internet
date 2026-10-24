@@ -70,12 +70,36 @@ describe("what happens in town on a given day", () => {
         expect(h.startSim).toBeLessThanOrEqual(day + def.to * HOUR + 1);
         expect(h.endSim).toBeGreaterThan(h.startSim);
         expect(h.endSim - h.startSim).toBeLessThanOrEqual(def.lasts[1] * HOUR + 1);
-        expect(h.endSim).toBeLessThan(day + DAY); // nothing runs past midnight, so a day's list is complete on its own
+        expect(h.endSim).toBeLessThanOrEqual(day + DAY); // nothing runs past midnight (one may end exactly on it), so a day's list is complete on its own
       }
     }
     // most days have something (a day can lose its one event to rain)
     const empty = Array.from({ length: 365 }, (_, d) => happeningsOnDay((DAY0 + d) * DAY).length).filter((n) => n === 0).length;
     expect(empty).toBeLessThan(20);
+  });
+
+  it("holds for twenty-five years: every day well formed, one to three things, nothing in the rain that needs dry weather, no odd date throws", () => {
+    const byId = new Map(HAPPENINGS.map((h) => [h.id, h]));
+    const first = Date.UTC(2024, 0, 1) / DAY;
+    let empty = 0;
+    const days = 365 * 25 + 7;
+    for (let d = 0; d < days; d++) {
+      const day = (first + d) * DAY;
+      const list = happeningsOnDay(day);
+      if (!list.length) empty++;
+      expect(list.length).toBeLessThanOrEqual(3);
+      const places = new Set<string>();
+      for (const h of list) {
+        const def = byId.get(h.id)!;
+        expect(def, h.id).toBeDefined();
+        expect(Number.isFinite(h.startSim) && h.startSim >= day && h.endSim > h.startSim && h.endSim <= day + DAY, `${h.id} ${new Date(day).toISOString()}`).toBe(true);
+        expect(places.has(h.place), `${h.place} twice on ${new Date(day).toISOString()}`).toBe(false);
+        places.add(h.place);
+        if (def.dry) expect(weatherFor(h.startSim).label).not.toMatch(/rain/);
+      }
+    }
+    expect(empty / days).toBeLessThan(0.05);
+    for (const odd of [Number.NaN, Infinity, -Infinity, -1, 0, 8.64e15]) expect(() => happeningsAt(odd)).not.toThrow();
   });
 
   it("keeps outdoor things to dry weather", () => {

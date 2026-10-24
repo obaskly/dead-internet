@@ -6,6 +6,8 @@ import { ID } from "../util/ids";
 import { readPaceFactor } from "../sim/pace";
 import { enqueueJob } from "../sim/scheduler";
 import { contentViolation, integrityViolation } from "../agents/integrity";
+import { listAiCharacters } from "../world/characters";
+import type { Character } from "../world/types";
 import { seeded } from "./layout";
 import { townContext } from "./whereabouts";
 
@@ -38,6 +40,22 @@ export function sceneProblem(text: string): string | null {
   if (MYSTERY.test(text)) return "touches on something the town does not talk about";
   if (MACHINE.test(text)) return "breaks the illusion";
   return integrityViolation(text) ?? contentViolation(text);
+}
+
+/** The profile text a scene writer is handed for one resident (agents/scene.ts `sheet`): what could make them talk about a mystery. */
+function profileText(c: Character): string {
+  return [c.name, c.occupation, c.location ?? "", c.personalitySummary, c.interests.join(" "), JSON.stringify(c.voice), c.identity.wild?.persona ?? ""].join("\n");
+}
+
+/**
+ * Residents whose own profile names one of the town's mysteries (a retired ferry captain, a deckhand): the writer is given that profile and
+ * talks about it, and the check then drops the whole scene. They are left out up front, so no call and no slot of the day is spent on a scene
+ * that cannot be used. A meeting of theirs is still remembered in plain words, exactly as before.
+ */
+export function mysteryProne(db: DB): Set<string> {
+  const out = new Set<string>();
+  for (const c of listAiCharacters(db)) if (MYSTERY.test(profileText(c))) out.add(c.id);
+  return out;
 }
 
 export interface SceneRow {
@@ -106,12 +124,13 @@ export function enqueueScenes(db: DB, nowSim: number, nowReal: number): number {
   const usable = new Set(
     (db.prepare(`SELECT id FROM characters WHERE kind = 'ai' AND is_dormant = 0`).all() as { id: string }[]).map((r) => r.id)
   );
+  const prone = mysteryProne(db);
   const ctx = townContext(db, nowSim);
   const placeOk = (id: string) => {
     const name = ctx.places.get(id)?.name ?? id;
     return !MYSTERY.test(name) && !MYSTERY.test(id);
   };
-  const free = (a: string, b: string) => usable.has(a) && usable.has(b) && (perPerson.get(a) ?? 0) < PER_RESIDENT_PER_DAY && (perPerson.get(b) ?? 0) < PER_RESIDENT_PER_DAY;
+  const free = (a: string, b: string) => usable.has(a) && usable.has(b) && !prone.has(a) && !prone.has(b) && (perPerson.get(a) ?? 0) < PER_RESIDENT_PER_DAY && (perPerson.get(b) ?? 0) < PER_RESIDENT_PER_DAY;
 
   const picked: Candidate[] = [];
   const take = (c: Candidate) => {

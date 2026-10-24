@@ -18,7 +18,7 @@ export const VISIT: Record<string, string[]> = {
   pitch: ["watching a kickabout from the touchline", "stretching by the goal", "kicking a ball about"],
   fade: ["in the chair", "waiting for a cut", "flicking through a magazine"],
   hotel: ["in the lobby", "at the front desk", "waiting by the lifts"],
-  museum: ["reading a placard", "looking at the little ship in the glass case", "making a slow loop of the hall"],
+  museum: ["reading a placard", "looking at the little brass clock in the glass case", "making a slow loop of the hall"],
   playhouse: ["checking the posters", "waiting for the doors to open", "in the foyer"],
   vets: ["waiting with a carrier on the lap", "in the waiting room", "at reception"],
 };
@@ -51,7 +51,7 @@ export const SIGHTS: Record<string, string[]> = {
   pitch: ["somebody is pumping up a ball", "the goalposts need a coat of paint", "a kickabout is being half-organised"],
   fade: ["the clippers are buzzing", "the floor is carpeted in hair", "a magazine lies open at the crossword"],
   hotel: ["a porter is wheeling a trolley of cases", "the lobby smells of floor polish", "a bell rings at the desk"],
-  museum: ["footsteps echo in the hall", "a guide is explaining the old ship in the glass case to two visitors", "the display cases have just been polished"],
+  museum: ["footsteps echo in the hall", "a guide is explaining the old brass clock in the glass case to two visitors", "the display cases have just been polished"],
   playhouse: ["posters are being taped up", "somebody is practising a line in the foyer", "the box office is about to shut"],
   vets: ["a puppy is yapping in the waiting room", "somebody's carrier is wobbling on a knee", "the radio plays softly at reception"],
 };

@@ -31,7 +31,7 @@ const log = logger("test");
 
 /** every kind of word a resident must never be handed about how their world is made, or about the town's strange parts */
 const MACHINE = /\bAI\b|\ba\.i\.|\bbots?\b|\brobots?\b|artificial|language model|simulat\w*|\bLLM\b|\bNPC\b|algorithm\w*|\bprogram(s|med)?\b|\bprompt\b|\bserver\b|\bdatabase\b|\bcode\b|digital|virtual|\bmachines?\b|\bmodel\b|DEAD (WORLD|INTERNET)/i;
-const STRANGE = /\bwalls?\b|bricked|\bboats?\b|\bferr(y|ies)\b|lighthouse|beyond the sea|open sea/i;
+const STRANGE = /\bwalls?\b|bricked|\bboats?\b|\bships?\b|\bferr(y|ies)\b|lighthouse|beyond the sea|open sea/i;
 
 /** Tuesday 27 October 2026, 08:00 UTC */
 const NOW = Date.UTC(2026, 9, 27, 8, 0);
