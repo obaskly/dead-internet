@@ -32,6 +32,9 @@ export interface Settings {
   "town.errands": boolean;
   "town.scenes": boolean;
   "town.maxScenesPerDay": number;
+  "life.enabled": boolean;
+  "agents.keyTurnEffort": Effort;
+  "agents.keyTurnShare": number;
   "town.sceneBubbles": boolean;
   "search.enabled": boolean;
   "search.dailyLimit": number;

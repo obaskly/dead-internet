@@ -1,6 +1,7 @@
 import type { DB } from "../db";
 import type { Settings } from "../settings";
 import { getSettings } from "../settings";
+import type { Effort } from "../config";
 import { KeyManager } from "./keys";
 import { PERSON_PRIORITY, budgetCaps } from "./budget";
 import { LlmCallInput, LlmCallOutput, LlmError, LlmProvider, LlmUsage, ZERO_USAGE } from "./provider";
@@ -23,6 +24,8 @@ export interface GatewayRequest {
   priority?: number;
   meta: { kind: string; charId?: string; jobId?: string };
   maxAttempts?: number;
+  /** Thinking effort for this one call; the setting `llm.effort` when absent. */
+  effort?: Effort;
 }
 
 export interface GatewayResult extends LlmCallOutput {
@@ -275,7 +278,7 @@ export class LlmGateway {
     const input: LlmCallInput = {
       ...item.req.input,
       model: s["llm.model"],
-      effort: s["llm.effort"],
+      effort: item.req.effort ?? s["llm.effort"],
       thinking: s["llm.thinking"],
       maxTokens: item.req.input.maxTokens ?? s["llm.maxOutputTokens"],
     };

@@ -142,8 +142,9 @@ export function toneDeltaForSender(tone: Tone): RelDelta {
 export function decayTensions(db: DB, simElapsedMs: number): void {
   const days = simElapsedMs / DAY;
   if (days <= 0) return;
-  const f = Math.pow(0.94, days);
-  db.prepare(`UPDATE relationships SET tension = tension * ? WHERE tension > 0.005`).run(f);
+  // a real grudge (tension above half) fades slowly; ordinary awkwardness fades at the usual pace
+  db.prepare(`UPDATE relationships SET tension = tension * ? WHERE tension > 0.5`).run(Math.pow(0.98, days));
+  db.prepare(`UPDATE relationships SET tension = tension * ? WHERE tension > 0.005 AND tension <= 0.5`).run(Math.pow(0.94, days));
   db.prepare(`UPDATE relationships SET familiarity = MAX(0, familiarity - ?) WHERE familiarity > 0.05 AND pinned_status = 0 AND status IN ('acquaintance','friend')`).run(0.002 * days);
 }
 

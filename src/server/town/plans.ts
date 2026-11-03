@@ -570,6 +570,8 @@ export function resolvePlans(db: DB, nowSim: number, nowReal: number, o: { every
         addMemory(db, { charId: waiter.id, kind: "episodic", content: `You waited at ${place} for ${firstName(absent.name)} (@${absent.username}) and they never showed.`, importance: 5.5, valence: -0.4, intensity: 0.5, source: "witnessed", people: [absent.id], simTime: at });
         addMemory(db, { charId: absent.id, kind: "episodic", content: `You forgot about meeting ${firstName(waiter.name)} (@${waiter.username}) at ${place}. They'll have been waiting, and you let them down.`, importance: 4.5, valence: -0.3, intensity: 0.4, source: "witnessed", people: [waiter.id], simTime: at });
         applyDelta(db, waiter.id, absent.id, { tension: 0.04, affection: -0.02, trust: -0.02 }, at, "stood up");
+        // being stood up stings: the one who waited is lower and a little more wound up
+        db.prepare(`UPDATE character_state SET mood = MAX(-1, mood - 0.15), stress = MIN(1, stress + 0.08) WHERE char_id = ?`).run(waiter.id);
         if (nowSim - at < 3 * HOUR) activateCharacter(db, waiter.id, { reason: "the person you were meeting never turned up", priority: 35 });
         out.push({ planId: p.id, status: "stood_up", proposerId: a.id, inviteeId: b.id, place: p.place, startSim: p.start_sim, atSim: at, waiterId: waiter.id });
         continue;

@@ -139,14 +139,11 @@ export function searchImpulse(c: Pick<Character, "occupation" | "interests" | "h
   return `SOMETHING YOU'D LIKE TO CHECK: there's a specific thing about ${topic} you've been wondering about (a fact, a price, a how-to, a result) and you could look it up online right now. ${how}`;
 }
 
-/** The reminder a wild resident gets every turn: what they're known for, and one concrete way to show it right now. */
+/** The reminder a wild resident gets now and then: what they're known for, as a fact about themselves. */
 export function wildReminder(wild: { behaviours: string[] } | undefined, r: Rand): string {
   if (!wild?.behaviours.length) return "";
-  const one = pick(wild.behaviours, r);
-  // often an outright instruction (otherwise the morning's small talk swallows their personality), sometimes just a reminder
-  return r.next() < 0.6
-    ? `YOUR THING, RIGHT NOW: ${one} Do that, in your own voice, instead of ordinary small talk.`
-    : `YOUR THING (it's what you're known for; most of what you post should show it): ${one}`;
+  // a reminder of who they are, never an order: whether it shows up in this turn is theirs to decide
+  return `YOUR THING (part of who you are): ${pick(wild.behaviours, r)}`;
 }
 
 /** Who is the sort of person to start a rumour: the ones whose "thing" is spreading, spinning or inventing. Nobody else is ever nudged to. */

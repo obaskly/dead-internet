@@ -781,6 +781,20 @@ CREATE INDEX scenes_a ON scenes(a_id, sim_time);
 CREATE INDEX scenes_b ON scenes(b_id, sim_time);
 `;
 
+const m012 = `
+CREATE TABLE life_log (
+  seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+  char_id      TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  key          TEXT NOT NULL,
+  kind         TEXT NOT NULL,
+  sim_time     INTEGER NOT NULL,
+  data         TEXT NOT NULL DEFAULT '{}',
+  created_real INTEGER NOT NULL,
+  UNIQUE (char_id, key)
+);
+CREATE INDEX life_log_char ON life_log(char_id, sim_time);
+`;
+
 /**
  * RULE: a migration that has shipped is never edited. Change the schema with a NEW migration (for a CHECK constraint, rebuild
  * the table). tests/migrations.test.ts pins the checksum of every shipped migration, and the runner records each one in
@@ -798,4 +812,5 @@ export const MIGRATIONS: Migration[] = [
   { id: "009_town_life", sql: m009 },
   { id: "010_plans_errands", sql: m010 },
   { id: "011_scenes", sql: m011 },
+  { id: "012_life", sql: m012 },
 ];

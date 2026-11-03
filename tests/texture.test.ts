@@ -242,10 +242,11 @@ describe("the wild ones are reminded of their thing", () => {
     const db = blankDb();
     setRng({ next: () => 0.1 });
     const wild = ctxFor(db, idOf(db, "cormac_deckhand")).prompt;
-    expect(wild).toMatch(/YOUR THING, RIGHT NOW: .* Do that, in your own voice, instead of ordinary small talk\./);
+    expect(wild).toMatch(/YOUR THING \(part of who you are\): /);
+    expect(wild).not.toMatch(/Do that|instead of ordinary small talk|RIGHT NOW: /); // a fact about them, never an order
     expect(wild).toMatch(/countdown|storm|prepare|miss/i);
     expect(ctxFor(db, idOf(db, "priya_r")).prompt).not.toMatch(/YOUR THING/);
-    setRng({ next: () => 0.99 }); // chance(0.9) fails: sometimes they just live their day
+    setRng({ next: () => 0.99 }); // chance(0.3) fails: most turns they are not reminded at all
     expect(ctxFor(db, idOf(db, "cormac_deckhand")).prompt).not.toMatch(/YOUR THING/);
   });
   it("it picks among their behaviours, never leaks anything meta, and tolerates a resident without any", () => {
@@ -253,9 +254,8 @@ describe("the wild ones are reminded of their thing", () => {
     const r = seededRng(5);
     const wild = { behaviours: ["one way", "another way", "a third way"] };
     for (let i = 0; i < 60; i++) seen.add(wildReminder(wild, r));
-    expect(seen.size).toBe(6); // three behaviours, each as an instruction or as a reminder
-    expect([...seen].some((x) => x.startsWith("YOUR THING, RIGHT NOW"))).toBe(true);
-    expect([...seen].some((x) => x.startsWith("YOUR THING (it's what"))).toBe(true);
+    expect(seen.size).toBe(3); // three behaviours, each only ever a reminder
+    expect([...seen].every((x) => x.startsWith("YOUR THING (part of who you are): "))).toBe(true);
     expect(wildReminder(undefined, r)).toBe("");
     expect(wildReminder({ behaviours: [] }, r)).toBe("");
   });
@@ -324,7 +324,7 @@ describe("what a resident sees", () => {
     for (const p of people.slice(0, 4)) say(db, p.id, `the sad crisps are a crime ${p.username}`);
     const prompt = ctxFor(db, people[10].id).prompt;
     expect(prompt).toMatch(/HOW THIS ONE SHOULD COME OUT: /);
-    expect(prompt).toMatch(/FROM YOUR OWN DAY \(/);
+    expect(prompt).not.toMatch(/FROM YOUR OWN DAY/); // no topic is ever handed to them
     expect(prompt).toMatch(/PHRASES THAT ARE EVERYWHERE LATELY.*sad crisps/);
     expect(prompt).not.toMatch(/simulat|experiment|fictional|language model|\bprompt\b|\bJSON\b/i);
     setRng({ next: () => 0.99 }); // chance() false: no nudge this time
@@ -410,7 +410,7 @@ describe("realism meters", () => {
 
 describe("the shared rules every resident follows", () => {
   it("push toward short, un-tidy, self-directed, disagreeable writing, and keep the line at 'wild but never hateful'", () => {
-    for (const must of [/Most replies are tiny/, /Don't open with the other person's name/, /plan to meet up/, /nothing to do with anyone in your feed/, /crowded, say something of your own/, /Say what you actually think/, /sick of it/, /never hateful/, /no slurs/, /nothing sexual/, /victims of a tragedy/]) expect(SHARED_RULES).toMatch(must);
+    for (const must of [/Most replies are tiny/, /Don't open with the other person's name/, /plan to meet up/, /Say what you actually think/, /sick of it/, /never hateful/, /no slurs/, /nothing sexual/, /victims of a tragedy/]) expect(SHARED_RULES).toMatch(must);
     expect(SHARED_RULES).toMatch(/You are a human being/); // the in-world rules are untouched
   });
 });

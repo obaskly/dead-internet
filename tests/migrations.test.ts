@@ -20,6 +20,7 @@ const SHIPPED: Record<string, string> = {
   "009_town_life": "5880998fee7b9be2322bfed23094f5a22bb170c0804a895afb6979c21fbd3c53",
   "010_plans_errands": "23dcc3c18dcaaabb5fddc97182cca2a7155196aad11211038610420e33cdc30a",
   "011_scenes": "825de8363800116ae5ebe4070a4baa2a1080b818c74613f29fd1b97b96e8a031",
+  "012_life": "b915f0bcc15c8dd8db6390450a3f3ad0e1ee31c7416c8093077d1129a663236d",
 };
 
 describe("migrations are append-only", () => {
@@ -51,9 +52,9 @@ describe("the migration runner", () => {
       db.exec(m.sql);
       db.prepare(`INSERT INTO _migrations (id, applied_real) VALUES (?, 1)`).run(m.id);
     }
-    expect(migrate(db)).toEqual(["005_events_public_index", "006_spotter_rumours", "007_anonymous_rumours", "008_guest_accounts", "009_town_life", "010_plans_errands", "011_scenes"]);
+    expect(migrate(db)).toEqual(["005_events_public_index", "006_spotter_rumours", "007_anonymous_rumours", "008_guest_accounts", "009_town_life", "010_plans_errands", "011_scenes", "012_life"]);
     const rows = db.prepare(`SELECT id, checksum FROM _migrations ORDER BY id`).all() as { id: string; checksum: string }[];
-    expect(rows).toHaveLength(11);
+    expect(rows).toHaveLength(12);
     for (const r of rows) expect(r.checksum, r.id).toBe(SHIPPED[r.id]);
     expect(db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'events_public_seq'`).get()).toBeTruthy();
     expect(migrate(db)).toEqual([]);
@@ -88,7 +89,7 @@ describe("007: anonymous rumours", () => {
     }
     db.pragma("foreign_keys = OFF");
     db.prepare(`INSERT INTO rumour_seeds (claim_id, planter_id, whisper_to_id, created_sim, created_real) VALUES ('clm_old','chr_a','chr_b',1,1)`).run();
-    expect(migrate(db)).toEqual(["007_anonymous_rumours", "008_guest_accounts", "009_town_life", "010_plans_errands", "011_scenes"]);
+    expect(migrate(db)).toEqual(["007_anonymous_rumours", "008_guest_accounts", "009_town_life", "010_plans_errands", "011_scenes", "012_life"]);
     expect(db.prepare(`SELECT anonymous FROM rumour_seeds WHERE claim_id = 'clm_old'`).get()).toEqual({ anonymous: 0 });
     db.prepare(`INSERT INTO rumour_seeds (claim_id, planter_id, whisper_to_id, created_sim, created_real, anonymous) VALUES ('clm_new','chr_a','chr_b',2,2,1)`).run();
     expect(db.prepare(`SELECT anonymous FROM rumour_seeds WHERE claim_id = 'clm_new'`).get()).toEqual({ anonymous: 1 });
@@ -105,7 +106,7 @@ describe("008: guest accounts", () => {
     }
     db.pragma("foreign_keys = OFF");
     db.prepare(`INSERT INTO users (id, char_id, username, password_hash, created_real) VALUES ('usr_old','chr_old','olduser','scrypt$aa$bb',1)`).run();
-    expect(migrate(db)).toEqual(["008_guest_accounts", "009_town_life", "010_plans_errands", "011_scenes"]);
+    expect(migrate(db)).toEqual(["008_guest_accounts", "009_town_life", "010_plans_errands", "011_scenes", "012_life"]);
     expect(db.prepare(`SELECT is_guest FROM users WHERE id = 'usr_old'`).get()).toEqual({ is_guest: 0 });
     const plan = (db.prepare(`EXPLAIN QUERY PLAN SELECT COUNT(*) FROM users WHERE created_real >= 5`).all() as { detail: string }[]).map((r) => r.detail).join(" | ");
     expect(plan).toMatch(/users_created/);

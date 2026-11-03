@@ -15,10 +15,11 @@ import { getNoticer, noticerDmsToday, noticerLinesForOthers, recruitLine, seamLi
 import { injectionHint } from "./integrity";
 import { computeTrends } from "../world/trends";
 import { openerHabits, overusedOpeners, overusedPhrases, threadStats } from "../world/texture";
-import { LENGTH_HINT, RUMOUR_KINDS, dayImpulse, moodTexture, pickLength, rumourImpulse, searchImpulse, wildReminder } from "./style";
+import { LENGTH_HINT, RUMOUR_KINDS, moodTexture, pickLength, rumourImpulse, searchImpulse, wildReminder } from "./style";
 import { getSettings } from "../settings";
 import { whereYouAre } from "../town/knowledge";
 import { planImpulse, plansSection } from "../town/plans";
+import { lifeSection } from "../life/prompt";
 import { newsForResident } from "../news/relevance";
 import type { Character, CharacterState, Memory } from "../world/types";
 import type { Job } from "../sim/scheduler";
@@ -362,16 +363,15 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   // ---- assemble --------------------------------------------------------------------------------
   const activity = describeActivity(char, nowSim);
   const sec = (title: string, lines: string[], empty = "  (nothing)") => `${title}\n${lines.length ? lines.join("\n") : empty}`;
-  // how this particular message should come out: sampled fresh each turn (length, mood, openers), plus something from
-  // their own day, plus the catchphrases everybody is sick of by now
+  // how this particular message should come out: sampled fresh each turn (length, mood, openers), plus the catchphrases
+  // everybody is sick of by now. Their own life arrives as facts (YOUR LIFE RIGHT NOW), never as a topic handed to them.
   const hour = hourOfDay(nowSim);
   const habits = openerHabits(db, charId);
   const overused = overusedPhrases(db, nowSim, { excludeAuthorId: charId, limit: 5 });
   const openers = overusedOpeners(db, nowSim, { excludeAuthorId: charId });
   const wild = char.identity.wild;
-  // ordinary residents often post about their own day; the wild ones mostly do their thing instead
-  const impulse = !searchLine && rng.chance(wild ? 0.2 : 0.75) ? dayImpulse(char, activity, hour, rng, state.concerns) : ""; // a lookup hook replaces it (two competing suggestions help nobody)
-  const wildLine = wild && rng.chance(0.9) ? wildReminder(wild, rng) : "";
+  // a wild resident is reminded of their thing now and then, as part of who they are, never as an order
+  const wildLine = wild && rng.chance(0.3) ? wildReminder(wild, rng) : "";
   // the bot spotter's verdicts become his public list, so every turn he is told how to stamp one; the town gossip is told about a fresh rumour she hasn't passed on
   const spotterLine = wild?.kind === SPOTTER_KIND ? SPOTTER_RULE : "";
   const plantLine = wild && RUMOUR_KINDS.has(wild.kind) && !searchLine && rng.chance(0.07) && canPlantRumour(db, charId) ? rumourImpulse() : "";
@@ -399,6 +399,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     `NOW: ${formatSim(nowSim)}. You are ${activity}. Mood: ${moodLabel(state.mood)}. Energy: ${word(state.energy, "drained", "okay", "energetic")}. Stress: ${word(state.stress, "low", "moderate", "high")}. Confidence: ${word(state.confidence, "shaky", "steady", "high")}.`,
     whereYouAre(db, char, nowSim),
     plansSection(db, char, nowSim),
+    lifeSection(db, char, nowSim),
     `WHY YOU'RE LOOKING AT YOUR PHONE: ${triggerSummary}.`,
     state.concerns.length ? `ON YOUR MIND: ${state.concerns.join("; ")}` : "",
     sec("YOUR GOALS & PROMISES:", goalLines, "  (no active goals right now)"),
@@ -412,7 +413,6 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     plantLine,
     planLine,
     ...noticerLines,
-    impulse ? `FROM YOUR OWN DAY (if you feel like posting, a fresh post about something like this beats chiming into someone else's thread): ${impulse}` : "",
     `HOW THIS ONE SHOULD COME OUT: ${styleLines.join(" ")}`,
     overused.length ? `PHRASES THAT ARE EVERYWHERE LATELY (you're sick of them; don't use them): ${overused.map((o) => `“${o.phrase}”`).join(", ")}` : "",
     openers.length ? `EVERYONE HAS BEEN STARTING POSTS WITH: ${openers.map((o) => `“${o.opener}”`).join(", ")}. Start yours some other way.` : "",

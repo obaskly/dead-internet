@@ -9,6 +9,7 @@ import { encounterStats } from "../town/encounters";
 import { errandStats } from "../town/errandLife";
 import { planStats } from "../town/plans";
 import { happeningStats } from "../town/happenings";
+import { lifeStats } from "../life/resolve";
 import { sceneStats } from "../town/scenes";
 import { pageSize, safeJson } from "../util/text";
 import { getPost, simInfo, type PersonRef, type PostView } from "./social";
@@ -155,6 +156,7 @@ export function getStatus(db: DB, opts: { admin?: boolean } = {}) {
     mode: noKeys ? "demo" : data.aiState && data.aiState !== "ok" ? "paused" : "live",
     realism,
     town: { ...encounterStats(db, sNow), plans: planStats(db, sNow), errands: errandStats(db, sNow), scenes: sceneStats(db, sNow), happenings: happeningStats(sNow) },
+    life: lifeStats(db, sNow),
     // Which model runs the residents is the operator's business: the public status (this feeds the Observatory page and /api/status) never names it.
     ai: {
       state: (data.aiState as string) ?? (noKeys ? "no_keys" : "unknown"),

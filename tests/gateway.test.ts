@@ -251,3 +251,15 @@ describe("LLM gateway", () => {
     expect(withSearch).toBeCloseTo(0.03, 6);
   });
 });
+
+describe("per-request effort", () => {
+  it("a request can ask for its own effort; without one the configured effort is used", async () => {
+    const db = memDb();
+    const p = new ScriptedProvider(() => ok("x"));
+    const { gateway } = makeGateway(db, p);
+    await gateway.request({ ...req(), effort: "medium" });
+    await gateway.request(req());
+    expect(p.calls[0].input).toMatchObject({ effort: "medium" });
+    expect(p.calls[1].input).toMatchObject({ effort: "low" });
+  });
+});

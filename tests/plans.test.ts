@@ -572,8 +572,12 @@ describe("the day itself", () => {
   it("one of them forgets: the other waited and was stood up; it costs them something, and the waiter is woken", () => {
     const { db, m, id } = confirmed(0, null, 0.5);
     const before = getRel(db, m.a.id, m.b.id)!;
+    const moodBefore = db.prepare(`SELECT mood, stress FROM character_state WHERE char_id = ?`).get(m.a.id) as { mood: number; stress: number };
     const out = resolvePlans(db, m.start + 40 * MIN, Date.now(), quiet);
     expect(out[0]).toMatchObject({ status: "stood_up", waiterId: m.a.id });
+    const moodAfter = db.prepare(`SELECT mood, stress FROM character_state WHERE char_id = ?`).get(m.a.id) as { mood: number; stress: number };
+    expect(moodAfter.mood).toBeLessThan(moodBefore.mood); // being stood up shows in how they feel, not only in the friendship
+    expect(moodAfter.stress).toBeGreaterThan(moodBefore.stress);
     expect(status(db, id)).toEqual({ status: "stood_up", outcome: `${m.a.username} waited` });
     expect(mems(db, m.a.id, `You waited at%never showed%`)).toBe(1);
     expect(mems(db, m.b.id, `You forgot about meeting%`)).toBe(1);

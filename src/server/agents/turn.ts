@@ -81,12 +81,16 @@ export async function runAgentTurn(deps: TurnDeps, job: Job): Promise<void> {
     return;
   }
 
+  // a share of the turns that matter most (a person is talking to them, or a plan is on) get more thinking; the model is the same
+  const keyTurn = (job.priority >= 60 || /plan|invit/i.test(job.reason ?? "")) && rng.chance(settings["agents.keyTurnShare"]);
+  const keyEffort = keyTurn ? settings["agents.keyTurnEffort"] : undefined;
+
   const system = [{ text: SHARED_RULES, cache: true }, { text: buildPersona(char, townBlock(db, char)) }];
   let tokensIn = 0;
   let tokensOut = 0;
   let latency = 0;
   const call = async (user: string) => {
-    const r = await gateway.request({ input: { system, user, schema: DECISION_JSON_SCHEMA as unknown as Record<string, unknown> }, priority: job.priority, meta: { kind: "agent_turn", charId: char.id, jobId: job.id } });
+    const r = await gateway.request({ input: { system, user, schema: DECISION_JSON_SCHEMA as unknown as Record<string, unknown> }, priority: job.priority, effort: keyEffort, meta: { kind: "agent_turn", charId: char.id, jobId: job.id } });
     tokensIn += r.usage.inputTokens + r.usage.cacheReadTokens;
     tokensOut += r.usage.outputTokens;
     latency += r.latencyMs;
