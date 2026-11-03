@@ -107,6 +107,8 @@ interface Body {
   fade: number;
   fadeDir: number;
   target: Pt | null;
+  /** the door they are behind (or last used): where they come out and go in; null until known */
+  door: (Pt & { heading: number; node: number }) | null;
   open: boolean;
   idleAt: number;
   dirty: boolean;
@@ -264,6 +266,7 @@ export class People {
       fade: 0,
       fadeDir: 0,
       target: null,
+      door: null,
       open: false,
       idleAt: 0,
       dirty: true,
@@ -316,20 +319,28 @@ export class People {
       b.p = p;
       b.phone = !!p.bubble && !!p.bubble.postId && p.bubble.ago <= 4;
       b.open = OPEN.has(this.shapes.get(p.at) ?? "");
-      const here = p.doing !== "asleep" && p.doing !== "away";
+      // the door they are behind: the one of the house or building they are in (away: their own front door)
+      const homeDoor = b.home ? { ...this.door(b.home), node: b.home.node } : null;
+      const was = b.door;
+      if (p.indoors) b.door = { x: p.x, z: p.z, heading: p.facing, node: p.node };
+      else if (p.doing === "away" && homeDoor) b.door = homeDoor;
+      else if (!b.door && homeDoor) b.door = homeDoor;
+      const doorMoved = !!was && !!b.door && Math.hypot(was.x - b.door.x, was.z - b.door.z) > 0.2;
+      const here = !p.indoors && p.doing !== "away";
       if (here) {
         const moved = !b.target || Math.hypot(b.target.x - p.x, b.target.z - p.z) > 0.4;
         b.target = { x: p.x, z: p.z };
         if (!b.visible) {
-          if (snap || !b.home) {
+          const d = b.door;
+          if (snap || !d) {
             this.place(b, p.x, p.z);
             this.show(b, true);
           } else {
-            const d = this.door(b.home);
+            // out of the door of wherever they were
             this.place(b, d.x, d.z);
             b.heading = d.heading;
             this.show(b, false);
-            b.path = this.router.route(d, b.home.node, b.target, p.node);
+            b.path = this.router.route(d, d.node, b.target, p.node);
           }
           b.leaving = false;
         } else if (moved || b.leaving) {
@@ -345,13 +356,14 @@ export class People {
         }
       } else {
         b.target = null;
-        if (b.visible && !b.leaving) {
-          if (snap || !b.home) this.hide(b);
+        const d = b.door;
+        if (b.visible && (!b.leaving || doorMoved)) {
+          if (snap || !d) this.hide(b);
           else {
-            const d = this.door(b.home);
+            // in at the door of the house or building they are going into
             b.leaving = true;
             b.slow = false;
-            b.path = this.router.route({ x: b.x, z: b.z }, null, d, b.home.node);
+            b.path = this.router.route({ x: b.x, z: b.z }, null, d, d.node);
           }
         }
       }
@@ -403,10 +415,22 @@ export class People {
     return true;
   }
 
-  /** A point just over their head, for names and speech. */
+  /** Can they be heard: in the street, or indoors (their words then hang over the door they are behind)? */
+  voice(username: string): boolean {
+    const b = this.bodies.get(username);
+    if (!b) return false;
+    return (b.visible && b.fade > 0.2) || (!b.visible && b.p.indoors && !!b.door);
+  }
+
+  /** A point just over their head, for names and speech (indoors: over the door). */
   head(username: string, out: THREE.Vector3, lift = 0.35): boolean {
     const b = this.bodies.get(username);
-    if (!b || !b.visible) return false;
+    if (!b) return false;
+    if (!b.visible) {
+      if (!b.p.indoors || !b.door) return false;
+      out.set(b.door.x, this.surface(b.door.x, b.door.z) + 3.2 + lift, b.door.z);
+      return true;
+    }
     out.set(b.x, b.y + LOOK_Y * SCALE * b.p.look.height + lift, b.z);
     return true;
   }
@@ -417,6 +441,7 @@ export class People {
     if (!b) return null;
     if (b.visible) return { x: b.x, z: b.z };
     if (b.target) return b.target;
+    if (b.door) return { x: b.door.x, z: b.door.z };
     if (b.home) return this.door(b.home);
     return null;
   }

@@ -696,9 +696,9 @@ export class TownScene {
     const sel = this.selected?.type === "person" ? this.selected.username : null;
     // the selected person's bubble is placed first, then the freshest; one never sits on top of another
     const fresh = [...this.bubbles.entries()]
-      .filter(([u]) => this.people.visible(u))
+      .filter(([u]) => this.people.voice(u))
       .sort((a, b) => (a[0] === sel ? -1 : b[0] === sel ? 1 : Number(a[1].el.dataset.ago) - Number(b[1].el.dataset.ago)));
-    for (const [u, t] of this.bubbles) if (!this.people.visible(u)) hide(t);
+    for (const [u, t] of this.bubbles) if (!this.people.voice(u)) hide(t);
     let shown = 0;
     const max = this.compact ? 2 : dist < 90 ? 5 : 3;
     const edge = this.compact ? 84 : 0;

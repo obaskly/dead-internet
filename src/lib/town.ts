@@ -174,6 +174,18 @@ export interface TownPerson {
   /** the walking-graph node nearest that spot */
   node: number;
   bubble: TownBubble | null;
+  /** inside a house or an enclosed building (home, work, a shop, a hall): not drawn in the street; x/z is then the door they use */
+  indoors: boolean;
+  /** the way the building they use faces (its `rot`), so a body coming out of the door faces the street */
+  facing: number;
+}
+
+/** Places a person goes INTO. The rest (park, market, pier, beach, field, a food truck) are open air. */
+export const ENCLOSED_SHAPES: readonly PlaceShape[] = ["block", "tower", "hall", "shop"];
+
+/** The spot just outside a front door: `d` is the depth of the building, `rot` the way it faces. */
+export function doorPoint(b: { x: number; z: number; rot: number; d: number }): { x: number; z: number } {
+  return { x: b.x + Math.sin(b.rot) * (b.d / 2 + 0.25), z: b.z + Math.cos(b.rot) * (b.d / 2 + 0.25) };
 }
 
 /** An ordinary thing going on at a place right now (the bakery has run out of rye, a busker is playing). */

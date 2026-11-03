@@ -1,4 +1,5 @@
 import type { DB } from "../db";
+import { ENCLOSED_SHAPES, doorPoint } from "@/lib/town";
 import type { TownBubble, TownHappening, TownHome, TownLayout, TownPeopleView, TownPerson, TownPlace, TownView } from "@/lib/town";
 import { MIN, simNow } from "../clock";
 import { oneLine } from "../util/text";
@@ -87,7 +88,9 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
     const chat: TownBubble | null = heard && doing === "out" && at === heard.place ? { postId: null, text: heard.text, ago: heard.ago, replyTo: null } : null;
 
     const place = at === "home" ? null : places.get(at)!;
-    const spot = place ? spotAt(place, c.username) : gardenSpot(home);
+    // in a house or an enclosed building they are INSIDE: the body is not in the street, and x/z is the door they come out of
+    const indoors = doing !== "away" && (!place || ENCLOSED_SHAPES.includes(place.shape));
+    const spot = indoors ? doorPoint(place ?? home) : place ? spotAt(place, c.username) : gardenSpot(home);
     const label =
       doing === "away" ? "Away for a while"
       : doing === "asleep" ? "Asleep at home"
@@ -109,6 +112,8 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
       z: round(spot.z),
       node: place ? place.node : home.node,
       bubble: doing === "asleep" || doing === "away" ? null : said.get(c.id) ?? chat,
+      indoors,
+      facing: round((place ?? home).rot),
     });
   }
   const happenings: TownHappening[] = getSettings(db)["town.happenings"]

@@ -216,6 +216,46 @@ describe("where everybody is", () => {
     }
   });
 
+  it("keeps people who are home, at work or asleep INSIDE their building, with the door as their spot, at every hour of a week", () => {
+    const db = getDb();
+    const view = getTownView(db, { fresh: true });
+    const places = new Map(view.layout.places.map((pl) => [pl.id, pl]));
+    const homes = new Map(view.layout.homes.map((h) => [h.owner, h]));
+    const start = view.now;
+    const seen = { home: 0, working: 0, asleep: 0, outEnclosed: 0, outOpen: 0, away: 0 };
+    for (let i = 0; i < 7 * 48; i++) {
+      for (const p of townPeople(db, start + i * 30 * 60_000).people) {
+        const place = p.at === "home" ? null : places.get(p.at)!;
+        const b = place ?? homes.get(p.username)!;
+        const enclosed = !place || ["block", "tower", "hall", "shop"].includes(place.shape);
+        if (p.doing === "away") {
+          expect(p.indoors, `${p.username} is away`).toBe(false);
+          seen.away++;
+          continue;
+        }
+        expect(p.indoors, `${p.username} ${p.doing} at ${p.at}`).toBe(enclosed);
+        expect(p.facing).toBeCloseTo(b.rot, 1);
+        if (p.indoors) {
+          // the door: on the building's front, a hand's width off the wall
+          const dx = p.x - b.x;
+          const dz = p.z - b.z;
+          const along = dx * Math.sin(b.rot) + dz * Math.cos(b.rot);
+          const across = dx * Math.cos(b.rot) - dz * Math.sin(b.rot);
+          expect(along, p.username).toBeCloseTo(b.d / 2 + 0.25, 0);
+          expect(Math.abs(across), p.username).toBeLessThan(0.2);
+        }
+        if (p.doing === "home" || p.doing === "asleep") (p.doing === "home" ? seen.home++ : seen.asleep++, expect(p.indoors).toBe(true));
+        if (p.doing === "working" && enclosed) seen.working++;
+        if (p.doing === "out") enclosed ? seen.outEnclosed++ : seen.outOpen++;
+      }
+    }
+    // the sweep really covered each case (otherwise the checks above prove nothing)
+    expect(seen.home).toBeGreaterThan(0);
+    expect(seen.asleep).toBeGreaterThan(0);
+    expect(seen.working).toBeGreaterThan(0);
+    expect(seen.outEnclosed + seen.outOpen).toBeGreaterThan(0);
+  });
+
   it("keeps the people on the layout they were placed on", () => {
     const view = getTownView(getDb(), { fresh: true });
     expect(view.rev).toBe(view.layout.rev);
@@ -224,7 +264,7 @@ describe("where everybody is", () => {
 
   it("gives each person exactly the public fields", () => {
     const [p] = townPeople(getDb()).people;
-    expect(Object.keys(p).sort()).toEqual(["at", "bubble", "district", "doing", "label", "look", "name", "node", "occupation", "seed", "username", "x", "z"]);
+    expect(Object.keys(p).sort()).toEqual(["at", "bubble", "district", "doing", "facing", "indoors", "label", "look", "name", "node", "occupation", "seed", "username", "x", "z"]);
   });
 
   it("shows a public post over a head, but never one from an anonymous community", () => {
