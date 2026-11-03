@@ -358,9 +358,16 @@ export function recentSearches(db: DB, limit = 20) {
   return (db.prepare(`SELECT w.query, w.status, w.cost_usd, w.created_real, c.username FROM web_searches w JOIN characters c ON c.id = w.char_id ORDER BY w.seq DESC LIMIT ?`).all(limit) as Record<string, any>[]).map((r) => ({ query: r.query, status: r.status, costUsd: r.cost_usd, createdReal: r.created_real, username: r.username }));
 }
 
+/** Visitor accounts the operator made to check releases on the live site. They stay in the record (nothing is deleted)
+ *  but are kept off the public network map. */
+export const MAP_HIDDEN_USERNAMES: ReadonlySet<string> = new Set([
+  "release_check", "release_check2", "release_check3",
+  "guest_pwb622", "guest_8qe82h", "guest_6b35fx", "guest_bc2h4p",
+]);
+
 /** Social graph for the network map: top relationships by familiarity, public-safe (no feelings, only that a link exists). */
 export function networkGraph(db: DB) {
-  const nodes = (db.prepare(`SELECT username, name, avatar_seed, kind, age, occupation FROM characters ORDER BY seq`).all() as any[]).map((c) => ({ id: c.username, name: c.name, avatarSeed: c.avatar_seed, human: c.kind === "human", occupation: c.occupation }));
+  const nodes = (db.prepare(`SELECT username, name, avatar_seed, kind, age, occupation FROM characters ORDER BY seq`).all() as any[]).filter((c) => !MAP_HIDDEN_USERNAMES.has(c.username)).map((c) => ({ id: c.username, name: c.name, avatarSeed: c.avatar_seed, human: c.kind === "human", occupation: c.occupation }));
   const links = db
     .prepare(
       `SELECT a.username AS s, b.username AS t, MAX(r.familiarity) AS w
@@ -374,6 +381,7 @@ export function networkGraph(db: DB) {
     .all() as { s: string; t: string; w: number }[];
   const uniq = new Map<string, { s: string; t: string; w: number }>();
   for (const l of links) {
+    if (MAP_HIDDEN_USERNAMES.has(l.s) || MAP_HIDDEN_USERNAMES.has(l.t)) continue;
     const k = `${l.s}|${l.t}`;
     const cur = uniq.get(k);
     if (!cur || cur.w < l.w) uniq.set(k, l);

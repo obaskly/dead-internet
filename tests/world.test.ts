@@ -447,6 +447,17 @@ describe("trends, search, and public reads", () => {
     expect(blob).not.toMatch(/battery telemetry|secrets|flaws|fears|beliefs|traits|life_history|schedule/i);
     expect(networkGraph(d).nodes).toHaveLength(50);
   });
+  it("the network map leaves out the operator's release-check accounts but shows other visitors", async () => {
+    const { registerUser } = await import("@/server/auth");
+    const d = seededDb();
+    registerUser(d, { username: "release_check2", password: "a-long-test-password-1", name: "Release Check Two" });
+    registerUser(d, { username: "maparealvisitor", password: "a-long-test-password-1", name: "Real Visitor" });
+    const g = networkGraph(d);
+    const ids = g.nodes.map((n) => n.id);
+    expect(ids).not.toContain("release_check2");
+    expect(ids).toContain("maparealvisitor");
+    expect(JSON.stringify(g)).not.toMatch(/release.?check/i);
+  });
   it("reactions can be added and removed and counts stay correct", () => {
     const d = seededDb();
     const p = d.prepare(`SELECT id FROM posts LIMIT 1`).get() as { id: string };
