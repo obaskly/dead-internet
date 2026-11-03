@@ -107,6 +107,8 @@ interface Body {
   fade: number;
   fadeDir: number;
   target: Pt | null;
+  /** where they stand on a raised floor (the cook in a food truck): the floor rises under their feet as they get close to it */
+  floor: (Pt & { lift: number }) | null;
   /** the door they are behind (or last used): where they come out and go in; null until known */
   door: (Pt & { heading: number; node: number }) | null;
   open: boolean;
@@ -266,6 +268,7 @@ export class People {
       fade: 0,
       fadeDir: 0,
       target: null,
+      floor: null,
       door: null,
       open: false,
       idleAt: 0,
@@ -276,10 +279,17 @@ export class People {
     return b;
   }
 
+  /** The ground under a body, plus the floor of the truck once it is at the hatch (it steps up over the last 1.6 units). */
+  private ground(b: Body, x: number, z: number): number {
+    const f = b.floor;
+    const up = f ? f.lift * (1 - smooth(Math.min(1, Math.hypot(x - f.x, z - f.z) / 1.6))) : 0;
+    return this.surface(x, z) + up;
+  }
+
   private place(b: Body, x: number, z: number) {
     b.x = x;
     b.z = z;
-    b.y = this.surface(x, z);
+    b.y = this.ground(b, x, z);
   }
 
   private show(b: Body, instant: boolean) {
@@ -325,6 +335,7 @@ export class People {
       if (p.indoors) b.door = { x: p.x, z: p.z, heading: p.facing, node: p.node };
       else if (p.doing === "away" && homeDoor) b.door = homeDoor;
       else if (!b.door && homeDoor) b.door = homeDoor;
+      if (p.lift > 0) b.floor = { x: p.x, z: p.z, lift: p.lift };
       const doorMoved = !!was && !!b.door && Math.hypot(was.x - b.door.x, was.z - b.door.z) > 0.2;
       const here = !p.indoors && p.doing !== "away";
       if (here) {
@@ -533,7 +544,7 @@ export class People {
           b.z += (dz / d) * stride;
         }
         if (d > 1e-4) b.heading += wrap(Math.atan2(dx, dz) - b.heading) * Math.min(1, dt * 10);
-        b.y = this.surface(b.x, b.z);
+        b.y = this.ground(b, b.x, b.z);
         b.phase += dt * 9 * b.p.look.pace * (b.slow ? 0.5 : 1);
         moving = true;
         changed = true;

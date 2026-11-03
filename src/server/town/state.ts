@@ -1,5 +1,5 @@
 import type { DB } from "../db";
-import { ENCLOSED_SHAPES, doorPoint } from "@/lib/town";
+import { ENCLOSED_SHAPES, TRUCK, doorPoint, placeToWorld } from "@/lib/town";
 import type { TownBubble, TownHappening, TownHome, TownLayout, TownPeopleView, TownPerson, TownPlace, TownView } from "@/lib/town";
 import { MIN, simNow } from "../clock";
 import { oneLine } from "../util/text";
@@ -90,7 +90,9 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
     const place = at === "home" ? null : places.get(at)!;
     // in a house or an enclosed building they are INSIDE: the body is not in the street, and x/z is the door they come out of
     const indoors = doing !== "away" && (!place || ENCLOSED_SHAPES.includes(place.shape));
-    const spot = indoors ? doorPoint(place ?? home) : place ? spotAt(place, c.username) : gardenSpot(home);
+    // whoever works a food truck is IN it, behind the serving hatch, where a passer-by can see them
+    const cooking = doing === "working" && place?.shape === "truck";
+    const spot = cooking ? placeToWorld(place!, TRUCK.hatchX, TRUCK.cookZ) : indoors ? doorPoint(place ?? home) : place ? spotAt(place, c.username) : gardenSpot(home);
     const label =
       doing === "away" ? "Away for a while"
       : doing === "asleep" ? "Asleep at home"
@@ -114,6 +116,7 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
       bubble: doing === "asleep" || doing === "away" ? null : said.get(c.id) ?? chat,
       indoors,
       facing: round((place ?? home).rot),
+      lift: cooking ? TRUCK.floor : 0,
     });
   }
   const happenings: TownHappening[] = getSettings(db)["town.happenings"]

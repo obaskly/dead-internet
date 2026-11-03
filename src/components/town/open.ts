@@ -1,4 +1,4 @@
-import type { TownPlace } from "@/lib/town";
+import { TRUCK, type TownPlace } from "@/lib/town";
 import type { Batch } from "./batch";
 import { shade } from "./batch";
 import { BRICK, IRON, STONE, TIMBER, awning, bench, cloth, flagpole, glowAt, lettering, neon, pickets, railing, type Ctx } from "./facade";
@@ -465,16 +465,40 @@ function truck(c: Ctx, p: TownPlace) {
   b.box(-w / 2 + 0.85, 0.45, 0, 1.7, 1.5, d - 0.2, shade("#e8e4da", 0.95));
   b.box(-w / 2 + 0.9, 1.35, 0, 1.2, 0.7, d - 0.15, "#2b3340");
   b.box(-w / 2 + 0.85, 1.95, 0, 1.7, 0.1, d - 0.2, "#d9d6cf");
-  b.box(0.85, 0.5, 0, w - 1.7, 2.35, d, colour);
+  // the box is HOLLOW: a real serving hatch in the street-side wall, and a kitchen behind it where the cook stands
+  const x0 = 0.85 - (w - 1.7) / 2;
+  const x1 = 0.85 + (w - 1.7) / 2;
+  const ox0 = TRUCK.hatchX - TRUCK.hatchHalf;
+  const ox1 = TRUCK.hatchX + TRUCK.hatchHalf;
+  const t = 0.12;
+  const cream = "#e6d3a8";
+  const fz = d / 2 - t / 2;
+  b.box((x0 + ox0) / 2, 0.5, fz, ox0 - x0, 2.35, t, colour);
+  b.box((ox1 + x1) / 2, 0.5, fz, x1 - ox1, 2.35, t, colour);
+  b.box(TRUCK.hatchX, 0.5, fz, ox1 - ox0, TRUCK.sillY - 0.5, t, colour);
+  b.box(TRUCK.hatchX, TRUCK.headY, fz, ox1 - ox0, 2.85 - TRUCK.headY, t, colour);
+  b.box(0.85, 0.5, -d / 2 + t / 2, w - 1.7, 2.35, t, colour);
+  b.box(x0 + t / 2, 0.5, 0, t, 2.35, d - 2 * t, colour);
+  b.box(x1 - t / 2, 0.5, 0, t, 2.35, d - 2 * t, colour);
+  // inside: cream panels, a floor, a ceiling
+  b.box(0.85, TRUCK.floor, -d / 2 + t + 0.02, w - 1.7 - 2 * t, 2.1, 0.04, cream);
+  b.box(x0 + t + 0.02, TRUCK.floor, 0, 0.04, 2.1, d - 2 * t - 0.1, shade(cream, 0.9));
+  b.box(x1 - t - 0.02, TRUCK.floor, 0, 0.04, 2.1, d - 2 * t - 0.1, shade(cream, 0.9));
+  b.box(0.85, TRUCK.floor - 0.02, 0, w - 1.7 - 2 * t, 0.04, d - 2 * t, "#8a7a62");
+  b.box(0.85, 2.7, 0, w - 1.7 - 2 * t, 0.12, d - 2 * t, shade(colour, 0.9), { bottom: true });
+  b.box(TRUCK.hatchX - 0.9, TRUCK.floor + 0.5, -0.5, 0.9, 0.5, 0.5, "#8a8a86");
+  glowAt(c, TRUCK.hatchX, 2.55, TRUCK.cookZ, 0.5, 0.05, 0.3, "#ffe2b0");
   b.box(0.85, 2.85, 0, w - 1.7, 0.1, d + 0.1, shade(colour, 0.8));
   b.box(0, 0.35, 0, w, 0.25, d - 0.1, "#3a3a3d");
   for (const sx of [-w / 2 + 0.95, w / 2 - 0.9]) for (const sz of [-d / 2 + 0.05, d / 2 - 0.05]) b.ball(sx, 0.42, sz, 0.42, 0.42, 0.13, "#1d1d20");
   // the serving hatch on the street side, with an awning, a shelf and a menu board
   const hx = 0.9;
   const hz = d / 2;
-  b.box(hx, 1.2, hz + 0.02, 1.9, 1.15, 0.06, "#1d1d20");
-  b.box(hx, 1.2, hz + 0.05, 1.7, 0.95, 0.03, "#ffe2b0");
-  awning(b, hx, 2.45, hz, 2.3, 0.9, 0.35, "#c0392b", "#f4efe4", 6);
+  // the frame round the opening
+  b.box(ox0 - 0.04, TRUCK.sillY, hz + 0.02, 0.08, TRUCK.headY - TRUCK.sillY, 0.06, "#1d1d20");
+  b.box(ox1 + 0.04, TRUCK.sillY, hz + 0.02, 0.08, TRUCK.headY - TRUCK.sillY, 0.06, "#1d1d20");
+  b.box(TRUCK.hatchX, TRUCK.headY, hz + 0.02, ox1 - ox0 + 0.16, 0.08, 0.06, "#1d1d20");
+  awning(b, hx, 2.78, hz, 2.3, 0.9, 0.3, "#c0392b", "#f4efe4", 6);
   b.box(hx, 1.12, hz + 0.35, 2.1, 0.07, 0.6, "#8a8a86");
   b.box(hx + 1.35, 1.0, hz + 0.02, 0.5, 0.9, 0.04, "#2b3340");
   lettering(c, hx + 1.35, 1.4, hz + 0.05, 0.4, 0.05, "#e8e4da");

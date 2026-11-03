@@ -19,7 +19,7 @@ import { boxesClash, footprint, pointInBox, type Box } from "@/server/town/geome
 import { PLACE_DEFS } from "@/server/town/plan";
 import { getTownView, townPeople } from "@/server/town/state";
 import { findPath, reachable, roadGraph } from "@/lib/townPath";
-import { WORLD, type TownLayout } from "@/lib/town";
+import { TRUCK, WORLD, type TownLayout } from "@/lib/town";
 import * as townApi from "@/app/api/town/route";
 import { idOf } from "./helpers";
 
@@ -212,6 +212,7 @@ describe("where everybody is", () => {
       expect(p.node, p.username).toBeGreaterThanOrEqual(0);
       expect(p.node, p.username).toBeLessThan(view.layout.nodes.length);
       expect(findPath(g, p.node, 0).length, `${p.username} cannot walk anywhere`).toBeGreaterThan(0);
+      if (p.lift > 0) continue; // the cook in the food truck stands in it on purpose (own test below)
       for (const b of boxes) expect(pointInBox(b.box, p.x, p.z, 0.05), `${p.username} (${p.at}) is inside ${b.id}`).toBe(false);
     }
   });
@@ -256,6 +257,42 @@ describe("where everybody is", () => {
     expect(seen.outEnclosed + seen.outOpen).toBeGreaterThan(0);
   });
 
+  it("puts whoever works the food truck INSIDE it, at the hatch on the street side, on the kitchen floor; nobody else is lifted", () => {
+    const db = getDb();
+    const view = getTownView(db, { fresh: true });
+    const truck = view.layout.places.find((pl) => pl.shape === "truck")!;
+    expect(truck, "the town has a food truck").toBeTruthy();
+    let cooks = 0;
+    for (let i = 0; i < 7 * 48; i++) {
+      for (const p of townPeople(db, view.now + i * 30 * 60_000).people) {
+        if (p.lift === 0) {
+          // nobody else is ever inside the truck's body (the truck is 5 x 3 around its middle)
+          if (!p.indoors && p.doing !== "away") {
+            const dx = p.x - truck.x;
+            const dz = p.z - truck.z;
+            const lx = dx * Math.cos(truck.rot) - dz * Math.sin(truck.rot);
+            const lz = dx * Math.sin(truck.rot) + dz * Math.cos(truck.rot);
+            expect(Math.abs(lx) < truck.w / 2 && Math.abs(lz) < truck.d / 2, `${p.username} stands in the truck`).toBe(false);
+          }
+          continue;
+        }
+        cooks++;
+        expect(p.at).toBe(truck.id);
+        expect(p.doing).toBe("working");
+        expect(p.indoors).toBe(false);
+        expect(p.lift).toBeCloseTo(TRUCK.floor, 5);
+        const dx = p.x - truck.x;
+        const dz = p.z - truck.z;
+        const lx = dx * Math.cos(truck.rot) - dz * Math.sin(truck.rot);
+        const lz = dx * Math.sin(truck.rot) + dz * Math.cos(truck.rot);
+        expect(lx).toBeCloseTo(TRUCK.hatchX, 1);
+        expect(lz).toBeCloseTo(TRUCK.cookZ, 1);
+        expect(Math.abs(lz)).toBeLessThan(truck.d / 2 - 0.5); // well inside the walls
+      }
+    }
+    expect(cooks, "somebody cooks in the truck during the week").toBeGreaterThan(0);
+  });
+
   it("keeps the people on the layout they were placed on", () => {
     const view = getTownView(getDb(), { fresh: true });
     expect(view.rev).toBe(view.layout.rev);
@@ -264,7 +301,7 @@ describe("where everybody is", () => {
 
   it("gives each person exactly the public fields", () => {
     const [p] = townPeople(getDb()).people;
-    expect(Object.keys(p).sort()).toEqual(["at", "bubble", "district", "doing", "facing", "indoors", "label", "look", "name", "node", "occupation", "seed", "username", "x", "z"]);
+    expect(Object.keys(p).sort()).toEqual(["at", "bubble", "district", "doing", "facing", "indoors", "label", "lift", "look", "name", "node", "occupation", "seed", "username", "x", "z"]);
   });
 
   it("shows a public post over a head, but never one from an anonymous community", () => {

@@ -178,6 +178,19 @@ export interface TownPerson {
   indoors: boolean;
   /** the way the building they use faces (its `rot`), so a body coming out of the door faces the street */
   facing: number;
+  /** how far above the ground they stand: 0 in the street, the floor height of a food truck for whoever is cooking in it */
+  lift: number;
+}
+
+/**
+ * The food truck's kitchen, in the truck's own frame (x across, z towards the street): the serving hatch is at `hatchX`, the cook
+ * stands `cookZ` in from the middle, on a floor `floor` above the ground. Drawn in `components/town/open.ts`, used for where the cook stands.
+ */
+export const TRUCK = { hatchX: 0.9, hatchHalf: 0.85, cookZ: 0.3, floor: 0.6, sillY: 0.95, headY: 2.3 } as const;
+
+/** A point given in a place's own frame (x across its front, z towards the front) as a world point. */
+export function placeToWorld(b: { x: number; z: number; rot: number }, lx: number, lz: number): { x: number; z: number } {
+  return { x: b.x + Math.cos(b.rot) * lx + Math.sin(b.rot) * lz, z: b.z - Math.sin(b.rot) * lx + Math.cos(b.rot) * lz };
 }
 
 /** Places a person goes INTO. The rest (park, market, pier, beach, field, a food truck) are open air. */
