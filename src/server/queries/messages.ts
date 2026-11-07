@@ -9,6 +9,7 @@ import type { PersonRef } from "./social";
 
 /** Where a resident is right now: the same answer the 3D map draws, so "At Grindhouse Café" in a thread matches the dot on the map. */
 function presenceOf(db: DB, them: Character, simMs: number): string {
+  if (them.diedSim && them.diedSim <= simMs) return "Passed away.";
   const ctx = townContext(db);
   if (!ctx.homes.has(them.username)) return presenceLine(them, simMs); // the plan has no house for them: schedule only
   const w = whereIs(them, simMs, ctx);

@@ -226,6 +226,8 @@ export interface Profile extends PersonCard {
   publicGoals: { kind: string; text: string; progress: number; status: string }[];
   connections: { username: string; name: string; avatarSeed: string; status: string; label: string }[];
   isFollowing: boolean;
+  /** the year they died, when they have; the profile then reads as a remembrance */
+  diedYear: number | null;
 }
 
 export function getProfile(db: DB, username: string, viewerId?: string | null): Profile | null {
@@ -246,6 +248,7 @@ export function getProfile(db: DB, username: string, viewerId?: string | null): 
       )
       .all(r.id) as any[]),
     isFollowing: viewerId ? !!db.prepare(`SELECT 1 FROM follows WHERE follower_id = ? AND followee_id = ?`).get(viewerId, r.id) : false,
+    diedYear: r.died_sim && r.died_sim <= nowSim ? new Date(r.died_sim).getUTCFullYear() : null,
   };
 }
 

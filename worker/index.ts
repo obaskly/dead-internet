@@ -17,6 +17,8 @@ import { ensureWorldId, seedWorld } from "../src/server/seed/world";
 import { applyArchetypes } from "../src/server/seed/archetypes";
 import { applyNewcomers } from "../src/server/seed/newcomers";
 import { applyTownLife } from "../src/server/seed/townlife";
+import { applyKin } from "../src/server/seed/kin";
+import { applyBank } from "../src/server/seed/bank";
 import { ensureHomes } from "../src/server/town/homes";
 import { getFlag, setFlag } from "../src/server/settings";
 import { generateResidents } from "../src/server/seed/generator";
@@ -45,6 +47,10 @@ async function main() {
   if (homes) log.info("gave residents their addresses", { homes });
   const townLife = applyTownLife(db);
   if (townLife.applied) log.info("introduced neighbours and workmates", townLife as unknown as Record<string, unknown>);
+  const bank = applyBank(db);
+  if (bank.applied) log.info("opened the bank and gave it an analyst");
+  const kin = applyKin(db);
+  if (kin.applied) log.info("gave residents their children, a baby on the way and a wedding", kin as unknown as Record<string, unknown>);
   const generation = process.env.WORLD_GENERATION?.trim();
   if (generation && !getFlag(db, "world.generation")) setFlag(db, "world.generation", generation); // this world was born under it (prestart wiped anything older)
 

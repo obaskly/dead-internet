@@ -15,6 +15,11 @@ import { resolvePlans } from "../town/plans";
 import { resolveErrands } from "../town/errandLife";
 import { enqueueScenes } from "../town/scenes";
 import { resolveLife } from "../life/resolve";
+import { resolveEconomy } from "../economy/resolve";
+import { resolveHealth } from "../health/ailments";
+import { resolveKin } from "../kin/kin";
+import { resolveProjects } from "../projects/projects";
+import { resolveGatherings } from "../town/gatherings";
 
 /** Per-character emotional / energy drift. Pure arithmetic — never a model call. */
 export function decayStates(db: DB, nowSim: number): number {
@@ -165,6 +170,11 @@ export function runMaintenance(db: DB, nowSim: number, nowReal: number, which: "
     out.errands = resolveErrands(db, nowSim, nowReal).length;
     out.scenes = enqueueScenes(db, nowSim, nowReal);
     out.life = resolveLife(db, nowSim, nowReal);
+    out.economy = resolveEconomy(db, nowSim, nowReal);
+    out.health = resolveHealth(db, nowSim, nowReal);
+    out.kin = resolveKin(db, nowSim);
+    out.projects = resolveProjects(db, nowSim, nowReal);
+    out.gatherings = resolveGatherings(db, nowSim);
     out.pruned = pruneUsage(db, nowReal);
     out.sessionsPruned = pruneSessions(db, nowReal);
     const r = rebalanceActiveSet(db, nowReal);

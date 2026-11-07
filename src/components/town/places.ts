@@ -42,6 +42,8 @@ const WALL: Record<string, string> = {
   capital: "#2e3b4e",
   vets: "#e8efe0",
   estates: "#e8d7a8",
+  bank: "#d9d2bd",
+  chapel: "#e6dfcf",
 };
 
 export function placeWall(id: string, fallback: string): string {
@@ -519,6 +521,82 @@ function capital(c: Ctx, p: TownPlace) {
   portico(c, w, d / 2 - dep, { n: 4, depth: dep, ch: 4.6, r: 0.28, col: "#c8b078", top: "#c8a850" });
 }
 
+/** The savings bank: a stone front with a pediment, a gilt name board, lamps by the door and a cash machine on the side wall. */
+function bank(c: Ctx, p: TownPlace) {
+  const { w, d, h } = p;
+  const b = c.b;
+  const dep = 2.2;
+  const gold = "#c8a850";
+  b.frame(0, 0, -dep / 2, 0, () => {
+    body(c, w, d - dep, h, { wall: WALL.bank, front: { first: 1, ww: 1.0, gap: 1.4, wh: 1.8 }, door: { x: 0, w: 1.9, h: 2.9, col: "#2b2d31" }, roof: "flat", kit: 1, cornice: 0.5 });
+    // a cash machine let into the right-hand wall, lit
+    b.frame(w / 2, 0, 1.2, Math.PI / 2, () => {
+      b.box(0, 0.9, 0.06, 0.9, 1.5, 0.12, "#3a3f46");
+      b.box(0, 1.55, 0.13, 0.6, 0.4, 0.04, "#1b1d21");
+      glowAt(c, 0, 1.75, 0.16, 0.5, 0.3, 0.04, "#9fe0ff");
+      b.box(0, 1.2, 0.13, 0.4, 0.06, 0.04, "#8a8f96");
+    });
+  });
+  portico(c, w, d / 2 - dep, { n: 4, depth: dep, ch: 5.2, r: 0.3, col: WALL.bank, top: "#cbc2a4", pediment: true });
+  // the name on the architrave, in gilt, and a lamp each side of the door under the columns
+  lettering(c, 0, 0.5 + 5.2 + 0.58, d / 2 + 0.04, w * 0.5, 0.3, gold);
+  for (const s of [-1, 1]) {
+    glowAt(c, s * 1.6, 3.3, d / 2 - dep + 0.2, 0.22, 0.3, 0.2, "#ffe2b0");
+    flagpole(b, s * (w / 2 + 0.6), 0, d / 2 - dep + 1.0, 5.6, s < 0 ? "#2f4f8a" : "#b9382f", "#f4efe4");
+  }
+  // a brass plaque beside the door
+  b.box(1.9, 1.3, d / 2 - dep + 0.09, 0.5, 0.35, 0.03, gold);
+}
+
+/** The chapel: a stone nave with tall lit windows, a gable running front to back, a bell tower over the door with a spire and a cross. */
+function chapel(c: Ctx, p: TownPlace) {
+  const { w, d } = p;
+  const b = c.b;
+  const nave = 5.8;
+  const wall = WALL.chapel;
+  body(c, w, d, nave, { wall, floors: 1, bands: false, front: false, win: { ww: 0.85, wh: 2.7, gap: 1.7, yf: 0.55, edge: 1.4, win: { sill: true, bars: true } }, roof: "none", cornice: 0.2, plinth: sh(wall, 0.7) });
+  // the nave roof runs the length of the building
+  b.frame(0, 0, 0, Math.PI / 2, () => b.gable(0, nave, 0, d, w, 3.0, "#5a4a44", sh(wall, 0.97), 0.4, 0.15));
+  // buttresses along the sides
+  for (const s of [-1, 1]) for (const z of [-d * 0.28, d * 0.02, d * 0.3]) b.box(s * (w / 2 + 0.12), 0, z - 0.7, 0.34, 3.8, 0.4, sh(wall, 0.88), { top: sh(wall, 1.05) });
+  // the bell tower, flush with the front of the nave
+  const tw = 3.8;
+  const td = 3.2;
+  const tz = d / 2 - td / 2;
+  const th = 10.4;
+  b.frame(0, 0, tz, 0, () => {
+    b.box(0, 0, 0, tw, th, td, sh(wall, 0.98));
+    b.box(0, 0, 0, tw + 0.14, 0.55, td + 0.14, sh(wall, 0.7));
+    b.box(0, th - 0.34, 0, tw + 0.4, 0.34, td + 0.4, c.trim);
+    b.frustum(0, th, 0, tw / 2, td / 2, 4.4, 0, 0, "#4f5a66");
+    b.box(0, th + 4.4, 0, 0.08, 1.0, 0.08, "#c8a850");
+    b.box(0, th + 4.85, 0, 0.5, 0.08, 0.08, "#c8a850");
+    for (const f of FACES) {
+      onFace(b, f, tw, td, (width, zf) => {
+        // the belfry opening, dark with a lit slit, and a clock face on the front only
+        b.box(0, th - 3.4, zf + 0.03, 1.0, 2.0, 0.08, "#1d2229");
+        glowAt(c, 0, th - 2.5, zf + 0.09, 0.4, 1.0, 0.04, "#ffe7b0");
+        b.box(0, th - 3.5, zf + 0.06, 1.2, 0.14, 0.12, c.trim);
+        if (f === "front") {
+          b.box(0, 6.1, zf + 0.03, 1.1, 1.1, 0.06, "#f4efe4");
+          glowAt(c, 0, 6.65, zf + 0.08, 0.9, 0.9, 0.04, "#fff3d0");
+          b.box(0, 6.62, zf + 0.12, 0.05, 0.4, 0.03, "#2b2d31");
+          b.box(0.14, 6.62, zf + 0.12, 0.3, 0.05, 0.03, "#2b2d31");
+        }
+      });
+    }
+  });
+  // the door in the tower front, under a little gabled porch, with a rose window above it
+  doorAt(c, 0, 1.7, 2.8, "#5a3a2a", d / 2, false);
+  b.box(0, 0, d / 2 + 0.55, 3.0, 0.2, 1.1, STONE);
+  for (const s of [-1, 1]) b.box(s * 1.2, 0, d / 2 + 0.9, 0.16, 3.4, 0.16, "#d9d6cf");
+  b.gable(0, 3.4, d / 2 + 0.55, 3.0, 1.6, 0.9, "#5a4a44", sh(wall, 0.97), 0.2, 0.1);
+  glowAt(c, 0, 4.7, d / 2 + 0.07, 0.9, 0.9, 0.05, "#e3a46a");
+  glowAt(c, 0, 4.7, d / 2 + 0.07, 0.4, 0.4, 0.06, "#8fb8e8");
+  // narrow windows either side of the tower, on the front
+  for (const x of [-w * 0.34, w * 0.34]) windowAt(c, x, 3.3, 0.8, 2.4, d / 2, { sill: true, bars: true });
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // halls and civic buildings
 
@@ -802,7 +880,7 @@ function workshops(c: Ctx, p: TownPlace) {
 
 const BUILDERS: Record<string, (c: Ctx, p: TownPlace) => void> = {
   lumen, port, hotel, radio, ledger, museum, bakery, anchor, playhouse, grindhouse, fade, studios, hall, court, hospital, police,
-  offices, uni, library, kestrel, centre, school, depot, workshops, capital, vets, estates,
+  offices, uni, library, kestrel, centre, school, depot, workshops, capital, vets, estates, bank, chapel,
 };
 
 /** A generic building for a place that has no builder of its own (a new id added to the plan without one). */
@@ -814,7 +892,7 @@ function plain(c: Ctx, p: TownPlace) {
 export function drawPlace(b: Batch, g: Batch, c: Ctx, p: TownPlace) {
   b.frame(p.x, 0, p.z, p.rot, () =>
     g.frame(p.x, 0, p.z, p.rot, () => {
-      if (p.shape === "pier" || p.shape === "beach" || p.shape === "park" || p.shape === "field" || p.shape === "market" || p.shape === "truck") drawOpenPlace(c, g, p);
+      if (p.shape === "pier" || p.shape === "beach" || p.shape === "park" || p.shape === "field" || p.shape === "market" || p.shape === "truck" || p.shape === "yard") drawOpenPlace(c, g, p);
       else (BUILDERS[p.id] ?? plain)(c, p);
     }),
   );

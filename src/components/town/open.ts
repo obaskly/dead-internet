@@ -535,6 +535,53 @@ function truck(c: Ctx, p: TownPlace) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------------------------------
+// the cemetery
+
+/**
+ * A walled burying ground. The stones themselves are NOT drawn here (they come and go with the town's deaths: see graves.ts); this is the
+ * place they stand in: grass, a gravelled path from the gate, a low iron fence, gate pillars with a lantern, yews, a bench and a plain obelisk.
+ * The rows start at the back wall (lz -d/2 + 2.6, 2.6 apart), so the strip at the front is left for the path, the bench and the obelisk.
+ */
+function cemetery(c: Ctx, f: Batch, p: TownPlace) {
+  const b = c.b;
+  const hw = p.w / 2;
+  const hd = p.d / 2;
+  f.floor([-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd], 0.05, "#58774f");
+  // the gravel path from the gate up the middle, and a cross path behind the front strip
+  f.ribbon([[0, hd + 1.2], [0, hd - 1], [0, 1.2]], 0.7, 0.075, "#b9ad92");
+  f.ribbon([[-hw + 1.4, 3.6], [hw - 1.4, 3.6]], 0.45, 0.075, "#b9ad92");
+  f.disc(0, 0.08, 3.6, 1.5, 12, "#b9ad92");
+  // a plain obelisk where the paths meet
+  b.box(0, 0, 3.6, 1.2, 0.35, 1.2, STONE);
+  b.box(0, 0.35, 3.6, 0.9, 0.3, 0.9, "#a9a393");
+  b.frustum(0, 0.65, 3.6, 0.32, 0.32, 2.5, 0.12, 0.12, "#cfc9ba");
+  b.frustum(0, 3.15, 3.6, 0.12, 0.12, 0.35, 0, 0, "#cfc9ba");
+  // the fence, with the gate open
+  railing(b, -hw, hw, hd, 0, 0.95, IRON, [[-1.1, 1.1]], 0.42);
+  railing(b, -hw, hw, -hd, 0, 0.95, IRON, [], 0.42);
+  b.frame(0, 0, 0, Math.PI / 2, () => {
+    railing(b, -hd, hd, hw, 0, 0.95, IRON, [], 0.42);
+    railing(b, -hd, hd, -hw, 0, 0.95, IRON, [], 0.42);
+  });
+  // gate pillars, each with a stone cap, and a lantern that lights at night
+  for (const s of [-1, 1]) {
+    b.box(s * 1.35, 0, hd, 0.5, 2.0, 0.5, STONE);
+    b.box(s * 1.35, 2.0, hd, 0.64, 0.14, 0.64, "#a9a393");
+    b.frustum(s * 1.35, 2.14, hd, 0.26, 0.26, 0.28, 0.04, 0.04, STONE);
+    glowAt(c, s * 1.35, 1.55, hd + 0.28, 0.16, 0.26, 0.04, "#ffd9a0");
+  }
+  b.box(0, 2.1, hd, 2.7, 0.07, 0.07, IRON);
+  // yews at the corners and by the path: dark, narrow, old
+  for (const [x, z] of [[-hw + 1.2, hd - 1.2], [hw - 1.2, hd - 1.2], [-hw + 1.2, 4.6], [hw - 1.2, 4.6], [-4.6, hd - 1.6], [4.6, hd - 1.6]] as const) {
+    b.cyl(x, 0, z, 0.2, 0.15, 1.2, 6, "#4a3a2a");
+    b.ball(x, 2.6, z, 0.85, 1.9, 0.85, "#264a32", c.r() * 3);
+  }
+  // a bench facing the path and a litter bin
+  bench(b, -3.0, 7.2, Math.PI / 2, TIMBER);
+  b.cyl(2.6, 0, hd - 1.0, 0.22, 0.2, 0.75, 8, "#3f5a46");
+}
+
 export function drawOpenPlace(c: Ctx, flat: Batch, p: TownPlace) {
   switch (p.shape) {
     case "pier":
@@ -549,6 +596,8 @@ export function drawOpenPlace(c: Ctx, flat: Batch, p: TownPlace) {
       return market(c, p);
     case "truck":
       return truck(c, p);
+    case "yard":
+      return cemetery(c, flat, p);
   }
 }
 

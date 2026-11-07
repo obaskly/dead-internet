@@ -32,6 +32,8 @@ export function Town({ initial }: { initial: TownView }) {
   // the map only changes when the town is rebuilt on the server; the people move on it every few seconds
   const [layout, setLayout] = useState(initial.layout);
   const latest = useRef({ people: initial.people, now: initial.now, picked: null as Pick });
+  // the little ones with a resident and the stones in the cemetery
+  const life = useRef({ companions: initial.companions ?? [], graves: initial.graves ?? [] });
   latest.current.people = people;
   latest.current.now = now;
   latest.current.picked = picked;
@@ -52,6 +54,7 @@ export function Town({ initial }: { initial: TownView }) {
           onHover: () => {},
         });
         made.select(latest.current.picked, false);
+        made.setLife(life.current.companions, life.current.graves);
         scene.current = made;
         setState("ready");
       } catch (e) {
@@ -90,12 +93,15 @@ export function Town({ initial }: { initial: TownView }) {
           setPeople(next.people);
           setHappenings(next.happenings ?? []);
           setNow(next.now);
+          life.current = { companions: next.companions ?? [], graves: next.graves ?? [] };
           latest.current.people = next.people;
           latest.current.now = next.now;
           setLayout(next.layout);
           return;
         }
+        life.current = { companions: v.companions ?? [], graves: v.graves ?? [] };
         scene.current?.setPeople(v.people, v.now);
+        scene.current?.setLife(life.current.companions, life.current.graves);
       } catch {
         /* the next tick will try again */
       }

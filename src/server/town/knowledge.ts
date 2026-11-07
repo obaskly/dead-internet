@@ -103,7 +103,10 @@ export function whereYouAre(db: DB, c: Character, nowSim: number): string {
 
   if (w.doing === "home") parts.push(`You are at home (${home.address}).`);
   else if (w.doing === "working") parts.push(`You are at ${place}, on shift, ${pick(r, SHIFT[w.at] ?? ["at work"])}.`);
-  else if (w.plan) {
+  else if (w.gathering) {
+    const g = w.gathering;
+    parts.push(`You are at ${place} for ${g.title}.`);
+  } else if (w.plan) {
     const mate = ctx.byId.get(w.plan.withId);
     parts.push(mate ? `You are out at ${place} to meet ${firstName(mate.name)} (@${mate.username}), as you arranged.` : `You are out at ${place} to meet someone, as you arranged.`);
   } else if (w.errand) {
@@ -122,7 +125,7 @@ export function whereYouAre(db: DB, c: Character, nowSim: number): string {
     if (bits.length) parts.push(`Also there: ${list(bits)}.`);
   }
 
-  const faces = place ? localsLine(w.at, nowSim) : "";
+  const faces = place && !w.gathering ? localsLine(w.at, nowSim) : "";
   if (faces) parts.push(faces);
 
   const going = s["town.happenings"] && place ? happeningAtPlace(nowSim, w.at) : null;

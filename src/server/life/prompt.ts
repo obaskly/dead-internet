@@ -6,6 +6,11 @@ import { bodyFacts, lingeringFacts } from "./body";
 import { calendarFacts } from "./calendar";
 import { activeEvents } from "./events";
 import { weatherFacts } from "./weather";
+import { moneyLines } from "../economy/lines";
+import { griefLines } from "../health/death";
+import { healthLines } from "../health/ailments";
+import { kinLines } from "../kin/kin";
+import { projectLines } from "../projects/projects";
 
 /** Most lines a resident is handed at once: a life, not a list. */
 export const MAX_LIFE_LINES = 5;
@@ -23,7 +28,10 @@ export function lifeLines(db: DB, char: Character, nowSim: number): string[] {
   const arcs = arcsNow(char, nowSim).map((a) => a.text.now);
   const sky = weatherFacts(char, nowSim).map((f) => f.text);
   const rest = cal.filter((f) => !f.key.startsWith("birthday") && !f.key.startsWith("holiday")).map((f) => f.text);
-  return [...day, ...incidents, ...body, ...sky, ...arcs, ...rest].slice(0, MAX_LIFE_LINES);
+  // what has changed their life comes first: a loss, their health, money, something they are waiting on, the little ones at home
+  const weighty = [...griefLines(db, char.id, nowSim), ...healthLines(db, char, nowSim)];
+  const standing = [...moneyLines(db, char, nowSim), ...projectLines(db, char, nowSim), ...kinLines(db, char, nowSim)];
+  return [...day, ...weighty, ...incidents, ...standing, ...body, ...sky, ...arcs, ...rest].slice(0, MAX_LIFE_LINES);
 }
 
 export function lifeSection(db: DB, char: Character, nowSim: number): string {

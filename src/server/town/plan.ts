@@ -167,6 +167,9 @@ export const PLACE_DEFS: PlaceDef[] = [
   { id: "capital", name: "Brightwater Capital", district: "brightwater", kind: "work", shape: "tower", w: 9, d: 9, h: 12, color: "#2e3b4e", anchor: { street: "westgate", at: [-72, 28], side: "a" } },
   { id: "vets", name: "Brightwater Vets", district: "brightwater", kind: "work", shape: "shop", w: 7, d: 6, h: 5, color: "#9cf26b", anchor: { street: "brightwater-drive", at: [-104, 38], side: "b" } },
   { id: "estates", name: "Seaview Estates", district: "brightwater", kind: "work", shape: "shop", w: 7, d: 6, h: 5, color: "#ffd36e", anchor: { street: "middle-ave", at: [-98, 14], side: "a" } },
+  { id: "bank", name: "Vesper Savings Bank", district: "harbour", kind: "work", shape: "hall", w: 11, d: 9, h: 10, color: "#d9d2bd", anchor: { street: "middle-ave", at: [-32, 14], side: "a" } },
+  { id: "chapel", name: "St Aldric's Chapel", district: "calder", kind: "both", shape: "hall", w: 9, d: 12, h: 9, color: "#e6dfcf", anchor: { street: "college-road", at: [-106, -56], side: "b" } },
+  { id: "cemetery", name: "Calder Hill Cemetery", district: "calder", kind: "leisure", shape: "yard", w: 24, d: 20, h: 0.3, color: "#5a7a52", anchor: { street: "college-road", at: [-106, -92], side: "b" } },
 ];
 
 export const SQUARES: TownSquare[] = [

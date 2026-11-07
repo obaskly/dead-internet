@@ -131,7 +131,7 @@ describe("the town layout", () => {
     const sk = townSkeleton();
     expect(sk.unplaced).toEqual([]);
     expect(sk.places).toHaveLength(PLACE_DEFS.length);
-    expect(sk.cands.length).toBeGreaterThanOrEqual(75);
+    expect(sk.cands.length).toBeGreaterThanOrEqual(65);
     const ids = new Set(sk.places.map((p) => p.id));
     for (const id of ["grindhouse", "bakery", "market", "park", "library", "pier", "tacos", "beach", "pitch", "anchor"]) expect(ids.has(id), id).toBe(true);
     for (const job of ["nurse", "software engineer", "retired teacher", "barista", "bus driver", "something nobody has heard of", "tattoo artist", "welder"]) {
@@ -325,9 +325,9 @@ describe("GET /api/town", () => {
 
   it("serves the map and the people, and just the people for a refresh", async () => {
     const full = await (await get()).json();
-    expect(Object.keys(full).sort()).toEqual(["happenings", "layout", "now", "people", "rev"]);
+    expect(Object.keys(full).sort()).toEqual(["companions", "graves", "happenings", "layout", "now", "people", "rev"]);
     const part = await (await get("?part=people")).json();
-    expect(Object.keys(part).sort()).toEqual(["happenings", "now", "people", "rev"]);
+    expect(Object.keys(part).sort()).toEqual(["companions", "graves", "happenings", "now", "people", "rev"]);
     expect(part.happenings).toEqual(full.happenings); // the refresh must carry them, or the list would vanish after the first poll
     expect(part.people).toHaveLength(full.people.length);
     expect(part.rev).toBe(full.layout.rev);

@@ -795,6 +795,85 @@ CREATE TABLE life_log (
 CREATE INDEX life_log_char ON life_log(char_id, sim_time);
 `;
 
+const m013 = `
+ALTER TABLE characters ADD COLUMN died_sim INTEGER;
+
+CREATE TABLE accounts (
+  owner         TEXT PRIMARY KEY,
+  balance_cents INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE money_tx (
+  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+  key        TEXT NOT NULL UNIQUE,
+  from_owner TEXT NOT NULL,
+  to_owner   TEXT NOT NULL,
+  cents      INTEGER NOT NULL CHECK (cents > 0),
+  reason     TEXT NOT NULL,
+  sim_time   INTEGER NOT NULL
+);
+CREATE INDEX money_tx_from ON money_tx(from_owner, sim_time);
+CREATE INDEX money_tx_to ON money_tx(to_owner, sim_time);
+
+CREATE TABLE ailments (
+  seq       INTEGER PRIMARY KEY AUTOINCREMENT,
+  char_id   TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  key       TEXT NOT NULL,
+  kind      TEXT NOT NULL,
+  serious   INTEGER NOT NULL DEFAULT 0,
+  start_sim INTEGER NOT NULL,
+  end_sim   INTEGER NOT NULL,
+  outcome   TEXT NOT NULL DEFAULT 'recovers' CHECK (outcome IN ('recovers','dies')),
+  status    TEXT NOT NULL DEFAULT 'ongoing' CHECK (status IN ('ongoing','recovered','died')),
+  UNIQUE (char_id, key)
+);
+CREATE INDEX ailments_char ON ailments(char_id, status);
+
+CREATE TABLE kin (
+  id         TEXT PRIMARY KEY,
+  parent_id  TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  gender     TEXT NOT NULL CHECK (gender IN ('f','m','n')),
+  born_sim   INTEGER NOT NULL,
+  weekends   INTEGER NOT NULL DEFAULT 0,
+  source     TEXT NOT NULL DEFAULT 'family',
+  announced  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX kin_parent ON kin(parent_id);
+
+CREATE TABLE projects (
+  id         TEXT PRIMARY KEY,
+  char_id    TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,
+  title      TEXT NOT NULL,
+  start_sim  INTEGER NOT NULL,
+  reveal_sim INTEGER NOT NULL,
+  passes     INTEGER NOT NULL,
+  data       TEXT NOT NULL DEFAULT '{}',
+  status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','revealed')),
+  UNIQUE (char_id, kind, start_sim)
+);
+CREATE INDEX projects_char ON projects(char_id, status);
+CREATE INDEX projects_reveal ON projects(status, reveal_sim);
+
+CREATE TABLE gatherings (
+  id        TEXT PRIMARY KEY,
+  kind      TEXT NOT NULL CHECK (kind IN ('funeral','wedding','reception')),
+  place     TEXT NOT NULL,
+  title     TEXT NOT NULL,
+  start_sim INTEGER NOT NULL,
+  end_sim   INTEGER NOT NULL,
+  ref       TEXT NOT NULL DEFAULT '',
+  noted     INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (kind, ref)
+);
+CREATE INDEX gatherings_time ON gatherings(start_sim);
+CREATE TABLE gathering_guests (
+  gathering_id TEXT NOT NULL REFERENCES gatherings(id) ON DELETE CASCADE,
+  char_id      TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  PRIMARY KEY (gathering_id, char_id)
+);
+`;
+
 /**
  * RULE: a migration that has shipped is never edited. Change the schema with a NEW migration (for a CHECK constraint, rebuild
  * the table). tests/migrations.test.ts pins the checksum of every shipped migration, and the runner records each one in
@@ -813,4 +892,5 @@ export const MIGRATIONS: Migration[] = [
   { id: "010_plans_errands", sql: m010 },
   { id: "011_scenes", sql: m011 },
   { id: "012_life", sql: m012 },
+  { id: "013_economy_health_kin", sql: m013 },
 ];

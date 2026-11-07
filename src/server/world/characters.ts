@@ -45,6 +45,7 @@ export function rowToCharacter(r: Record<string, any>): Character {
     avatarSeed: r.avatar_seed || r.id,
     origin: r.origin,
     isDormant: !!r.is_dormant,
+    diedSim: r.died_sim ?? null,
     createdSim: r.created_sim,
   };
 }

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { WORLD, type TownLayout, type TownPerson } from "@/lib/town";
+import { WORLD, type TownCompanion, type TownGrave, type TownLayout, type TownPerson } from "@/lib/town";
 import { CATS, type CatId, type CatInfo } from "@/lib/townCats";
 import { isWeatherKind, lampLevel, presetWeather, weatherFor, type Weather } from "@/lib/weather";
 import { buildBuildings, type Buildings } from "./town/buildings";
@@ -12,6 +12,7 @@ import { pickBuilding } from "./town/pick";
 import { People } from "./town/people";
 import { buildBirds, type Birds } from "./town/birds";
 import { Cats } from "./town/cats";
+import { Graves } from "./town/graves";
 import { buildFerry, type Ferry } from "./town/ferry";
 import { buildProps, type Props } from "./town/props";
 import { buildRain, type Rain } from "./town/rain";
@@ -87,6 +88,7 @@ export class TownScene {
   private sky = new Sky();
   private router: Router;
   private people: People;
+  private graves: Graves;
   private cats: Cats;
   private ring: THREE.Mesh;
 
@@ -197,11 +199,12 @@ export class TownScene {
     this.ferry = buildFerry({ reduced: this.reduced });
     this.router = new Router(layout);
     this.people = new People(layout, this.ground.surface, this.router, this.reduced);
+    this.graves = new Graves(layout, this.ground.surface);
     this.cats = new Cats(layout, this.ground.surface, this.router, this.reduced);
     // the strays shelter from the same sky the town is showing (a forced one included)
     this.cats.rainy = (ms) => (this.wxForced ?? weatherFor(ms)).rain > 0.12;
     this.walls = buildWalls();
-    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.traffic.group, this.birds.group, this.ferry.group, this.people.group, this.cats.group, this.rain.mesh);
+    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.traffic.group, this.birds.group, this.ferry.group, this.people.group, this.graves.group, this.cats.group, this.rain.mesh);
 
     // the ring under whoever is selected
     const ringGeo = new THREE.RingGeometry(0.85, 1.12, 40).rotateX(-Math.PI / 2);
@@ -306,6 +309,12 @@ export class TownScene {
     for (const p of people) this.syncBubble(p);
     for (const u of [...this.bubbles.keys()]) if (!this.persons.has(u)) this.syncBubble({ username: u, bubble: null } as TownPerson);
     this.lightsDirty = true;
+  }
+
+  /** The little ones who are with a resident, and the stones in the cemetery. */
+  setLife(companions: TownCompanion[], graves: TownGrave[]) {
+    this.people.setCompanions(companions);
+    this.graves.set(graves);
   }
 
   /** The server's clock; between calls the scene keeps time itself. */
@@ -414,7 +423,7 @@ export class TownScene {
 
   stats() {
     const i = this.renderer.info;
-    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit(), vehicles: this.traffic.vehicles(), trafficTriangles: this.traffic.triangles, birds: this.birds.counts, birdTriangles: this.birds.triangles, ferryTriangles: this.ferry.triangles, catTriangles: this.cats.triangles, weather: this.wx.kind, raining: this.wx.rain >= 0.01, veil: this.rain.mesh.visible };
+    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit(), vehicles: this.traffic.vehicles(), trafficTriangles: this.traffic.triangles, birds: this.birds.counts, birdTriangles: this.birds.triangles, ferryTriangles: this.ferry.triangles, catTriangles: this.cats.triangles, companions: this.people.companionStats(), graves: this.graves.count(), weather: this.wx.kind, raining: this.wx.rain >= 0.01, veil: this.rain.mesh.visible };
   }
 
   // ---------- interaction ----------
@@ -760,6 +769,7 @@ export class TownScene {
     el.removeEventListener("webglcontextlost", this.onLost);
     this.controls.dispose();
     this.people.dispose();
+    this.graves.dispose();
     this.cats.dispose();
     this.buildings.dispose();
     this.smoke.dispose();

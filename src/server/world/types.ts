@@ -92,6 +92,8 @@ export interface Character {
   avatarSeed: string;
   origin: string;
   isDormant: boolean;
+  /** set when the resident has died (their row is kept; they are also dormant, and never woken) */
+  diedSim?: number | null;
   createdSim: number;
 }
 

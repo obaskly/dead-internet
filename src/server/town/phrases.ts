@@ -21,6 +21,9 @@ export const VISIT: Record<string, string[]> = {
   museum: ["reading a placard", "looking at the little brass clock in the glass case", "making a slow loop of the hall"],
   playhouse: ["checking the posters", "waiting for the doors to open", "in the foyer"],
   vets: ["waiting with a carrier on the lap", "in the waiting room", "at reception"],
+  bank: ["queuing for the counter", "filling in a slip at the side desk", "waiting to be called through", "checking a paying-in book"],
+  chapel: ["sitting quietly in a pew", "lighting a candle", "reading the notice board in the porch"],
+  cemetery: ["walking slowly between the rows", "standing a while at a grave", "tidying a plot"],
 };
 
 /** What somebody working at that place is doing. */
@@ -35,6 +38,9 @@ export const SHIFT: Record<string, string[]> = {
   museum: ["at the ticket desk", "guiding a visitor round the hall"],
   playhouse: ["setting out the foyer", "taping up a poster"],
   vets: ["at reception", "writing up a chart"],
+  bank: ["at the counter", "going through a loan file", "answering the phone at the desk"],
+  chapel: ["setting out the chairs", "sweeping the aisle"],
+  cemetery: ["trimming the grass", "raking the paths"],
 };
 
 /** Small ordinary things a person standing there might notice. Nothing that is not plain daily life; read by residents, so no word about how the world is made or about the town's strange parts. */
@@ -54,6 +60,9 @@ export const SIGHTS: Record<string, string[]> = {
   museum: ["footsteps echo in the hall", "a guide is explaining the old brass clock in the glass case to two visitors", "the display cases have just been polished"],
   playhouse: ["posters are being taped up", "somebody is practising a line in the foyer", "the box office is about to shut"],
   vets: ["a puppy is yapping in the waiting room", "somebody's carrier is wobbling on a knee", "the radio plays softly at reception"],
+  bank: ["a queue has formed at the one open counter", "somebody is arguing quietly with a form", "the pen on its chain does not work"],
+  chapel: ["the bell has just stopped ringing", "somebody has left fresh flowers by the door", "the light through the window falls across the front pews"],
+  cemetery: ["the grass has just been cut", "someone has left a jar of flowers by a grave", "a robin is hopping along the path"],
 };
 
 const FALLBACK_VISIT = ["passing through"];

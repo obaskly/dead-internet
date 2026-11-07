@@ -39,6 +39,18 @@ export interface ErrandDef {
 
 export const ERRANDS: ErrandDef[] = [
   {
+    id: "bank",
+    place: "bank",
+    label: "sorting something out at the bank",
+    done: ["Went into {place} to sort out some paperwork.", "Spent twenty minutes in the queue at {place}.", "Paid something in at {place}."],
+    everyDays: 21,
+    from: 9.5,
+    to: 16,
+    minutes: 30,
+    share: 0.5,
+    shut: [0, 6],
+  },
+  {
     id: "haircut",
     place: "fade",
     label: "getting a haircut",

@@ -196,6 +196,7 @@ export function activateCharacter(db: DB, charId: string, o: ActivateOpts): Acti
     if (f > 1.25 && rng.chance(1 - 1 / f)) return "skipped";
   }
 
+  if (c.diedSim) return "skipped"; // the dead are not woken by anyone
   if (c.isDormant) {
     if (o.priority < 40) return "skipped";
     const active = (db.prepare(`SELECT COUNT(*) AS n FROM characters WHERE kind='ai' AND is_dormant=0`).get() as { n: number }).n;
@@ -380,7 +381,7 @@ export function rebalanceActiveSet(db: DB, now = Date.now()): { parked: number; 
       parked++;
     }
   } else if (active.length < max) {
-    const dormant = db.prepare(`SELECT id FROM characters WHERE kind='ai' AND is_dormant=1`).all() as { id: string }[];
+    const dormant = db.prepare(`SELECT id FROM characters WHERE kind='ai' AND is_dormant=1 AND died_sim IS NULL`).all() as { id: string }[];
     for (const r of rng.shuffle(dormant).slice(0, max - active.length)) {
       db.prepare(`UPDATE characters SET is_dormant = 0 WHERE id = ?`).run(r.id);
       woken++;

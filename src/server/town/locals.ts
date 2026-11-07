@@ -31,6 +31,9 @@ export const LOCALS: Local[] = [
   { id: "jonas", name: "Jonas Pell", place: "museum", role: "sits by the entrance with a ledger", from: 10, to: 17 },
   { id: "hattie", name: "Hattie Quill", place: "vets", role: "answers the phones", from: 8.5, to: 17 },
   { id: "rudo", name: "Rudo Falk", place: "hotel", role: "works the reception desk", from: 7, to: 22 },
+  { id: "colm", name: "Colm Reardon", place: "bank", role: "sits at the enquiries desk", from: 9, to: 16.5 },
+  { id: "verity", name: "Verity Ashdown", place: "chapel", role: "looks after the chapel", from: 9, to: 17 },
+  { id: "hugh", name: "Hugh Marlowe", place: "cemetery", role: "keeps the grounds", from: 8, to: 15 },
   { id: "bram", name: "Bram Oyelaran", place: "playhouse", role: "opens the doors and tears the tickets", from: 15, to: 22 },
 ];
 

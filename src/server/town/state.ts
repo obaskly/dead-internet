@@ -1,7 +1,8 @@
 import type { DB } from "../db";
-import { ENCLOSED_SHAPES, TRUCK, doorPoint, placeToWorld } from "@/lib/town";
-import type { TownBubble, TownHappening, TownHome, TownLayout, TownPeopleView, TownPerson, TownPlace, TownView } from "@/lib/town";
+import { ENCLOSED_SHAPES, TRUCK, WORLD, doorPoint, placeToWorld } from "@/lib/town";
+import type { TownBubble, TownCompanion, TownGrave, TownHappening, TownHome, TownLayout, TownPeopleView, TownPerson, TownPlace, TownView } from "@/lib/town";
 import { MIN, simNow } from "../clock";
+import { companionFor, kinOf, withParent } from "../kin/kin";
 import { oneLine } from "../util/text";
 import { getSettings } from "../settings";
 import { happeningsAt } from "./happenings";
@@ -21,11 +22,13 @@ export const BUBBLE_WINDOW_MS = 20 * MIN;
 /** A spot to stand at a place: in front of a building's door, or somewhere on an open space (a park, the pier, the beach). */
 function spotAt(p: TownPlace, who: string): { x: number; z: number } {
   const r = seeded(`spot:${who}:${p.id}`);
-  const open = p.shape === "park" || p.shape === "field" || p.shape === "market" || p.shape === "beach" || p.shape === "pier";
+  const open = p.shape === "park" || p.shape === "field" || p.shape === "market" || p.shape === "beach" || p.shape === "pier" || p.shape === "yard";
   if (open) {
     const a = (r() - 0.5) * (p.w - 2);
     const b = (r() - 0.5) * (p.d - 2);
-    return { x: p.x + Math.cos(p.rot) * a + Math.sin(p.rot) * b, z: p.z - Math.sin(p.rot) * a + Math.cos(p.rot) * b };
+    const z = p.z - Math.sin(p.rot) * a + Math.cos(p.rot) * b;
+    // the beach straddles the shoreline: people stand on the sand, not in the water
+    return { x: p.x + Math.cos(p.rot) * a + Math.sin(p.rot) * b, z: p.shape === "beach" ? Math.min(z, WORLD.shore - 0.8) : z };
   }
   const fx = Math.sin(p.rot);
   const fz = Math.cos(p.rot);
@@ -77,7 +80,13 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
 
   const districts = new Map(layout.districts.map((d) => [d.id, d]));
   const people: TownPerson[] = [];
+  const graves: TownGrave[] = [];
+  const companions: TownCompanion[] = [];
+  const dead = chars.filter((c) => c.diedSim && c.diedSim <= now).sort((a, b) => (a.diedSim ?? 0) - (b.diedSim ?? 0));
+  dead.forEach((c, i) => graves.push({ key: `grave_${c.id}`, name: c.name, username: c.username, slot: i, year: new Date(c.diedSim!).getUTCFullYear() }));
   for (const c of chars) {
+    // the dead are not walking about: they are in the cemetery
+    if (c.diedSim && c.diedSim <= now) continue;
     // somebody the town has no plot left for is not drawn (the plan has room for far more people than the world allows)
     const home = homes.get(c.username);
     if (!home) continue;
@@ -106,7 +115,7 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
       occupation: c.occupation,
       seed: c.avatarSeed || c.id,
       district: district.id,
-      look: bodyLook(c.avatarSeed || c.id, c.age),
+      look: bodyLook(c.avatarSeed || c.id, c.age, c.identity.pronouns),
       doing,
       at,
       label,
@@ -118,6 +127,8 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
       facing: round((place ?? home).rot),
       lift: cooking ? TRUCK.floor : 0,
     });
+    // children go along when the parent is out in the open (a shop or a hall is somewhere to leave a pram, not to draw it)
+    if (doing === "out" && !indoors) for (const k of withParent(kinOf(db, c.id), now)) companions.push(companionFor(k, c, now));
   }
   const happenings: TownHappening[] = getSettings(db)["town.happenings"]
     ? happeningsAt(now).flatMap((h) => {
@@ -125,7 +136,7 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
         return p ? [{ place: h.place, placeName: p.name, text: h.text }] : [];
       })
     : [];
-  return { layout, view: { now, rev: layout.rev, people, happenings } };
+  return { layout, view: { now, rev: layout.rev, people, companions, graves, happenings } };
 }
 
 export function townPeople(db: DB, now = simNow(db)): TownPeopleView {

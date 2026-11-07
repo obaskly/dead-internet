@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { TownHome, TownLayout, TownPerson } from "@/lib/town";
+import type { BodyLook, TownCompanion, TownHome, TownLayout, TownPerson } from "@/lib/town";
 import { Batch, colour } from "./batch";
 import type { Surface } from "./ground";
 import { solid } from "./materials";
@@ -7,7 +7,7 @@ import { Router, type Pt } from "./walk";
 
 /**
  * The residents. Every body is made of a few boxes, and every box of every body is drawn by ONE instanced mesh per part (legs, arms, hands,
- * torso, head, three hair styles): eight draw calls for the whole population, however many there are. A body is only rewritten into the
+ * torso, head, the hair styles, clothes and extras): a few draw calls for the whole population, however many there are. A body is only rewritten into the
  * buffers when something about it changed, so people standing still cost nothing per frame.
  *
  * Where they are comes from the server (`set`): a spot at a place, or hidden (asleep, away). Getting there is done here: along the
@@ -54,6 +54,15 @@ const GEO = {
       }
       b.box(0, 2.2, 0.285, 0.2, 0.035, 0.03, gray(0.5));
     }),
+  // a woman's shape: wider hips, a waist, narrower shoulders, a little chest (arms hang from x +-0.5 instead of +-0.54)
+  torsoF: () =>
+    part((b) => {
+      b.box(0, 1.05, 0, 0.8, 0.34, 0.46, WHITE, { bottom: true });
+      b.box(0, 1.05, 0, 0.82, 0.1, 0.48, gray(0.55));
+      b.box(0, 1.39, 0, 0.62, 0.26, 0.4, WHITE);
+      b.box(0, 1.65, 0, 0.74, 0.4, 0.44, WHITE);
+      b.box(0, 1.72, 0.25, 0.5, 0.2, 0.1, WHITE);
+    }),
   hairShort: () =>
     part((b) => {
       b.box(0, 2.62, -0.01, 0.64, 0.2, 0.62, WHITE);
@@ -65,6 +74,50 @@ const GEO = {
       b.box(0, 1.925, -0.3, 0.64, 0.75, 0.16, WHITE);
     }),
   hairBun: () => part((b) => b.box(0, 2.8, -0.12, 0.28, 0.24, 0.26, WHITE)),
+  // the cap of hair, the back, and a tail tied high at the back of the head
+  hairPony: () =>
+    part((b) => {
+      b.box(0, 2.62, -0.01, 0.64, 0.2, 0.62, WHITE);
+      b.box(0, 2.31, -0.3, 0.64, 0.38, 0.14, WHITE);
+      b.box(0, 2.5, -0.42, 0.16, 0.2, 0.18, WHITE);
+      b.box(0, 1.9, -0.52, 0.18, 0.62, 0.15, WHITE);
+    }),
+  // chin length, with a fringe and the sides down over the ears
+  hairBob: () =>
+    part((b) => {
+      b.box(0, 2.62, -0.01, 0.64, 0.2, 0.62, WHITE);
+      b.box(0, 2.1, -0.3, 0.64, 0.6, 0.14, WHITE);
+      for (const s of [-1, 1]) b.box(s * 0.315, 2.1, 0, 0.08, 0.55, 0.5, WHITE);
+      b.box(0, 2.5, 0.3, 0.6, 0.14, 0.06, WHITE);
+    }),
+  // a skirt or dress below the waist (a long coat is this, stretched)
+  skirt: () => part((b) => b.frustum(0, 0.62, 0, 0.56, 0.34, 0.5, 0.43, 0.27, WHITE)),
+  // the top of a pair of shorts, one per leg, hung from the hip
+  shorts: () => part((b) => b.box(0, -0.55, 0, 0.35, 0.5, 0.35, WHITE, { bottom: true })),
+  beard: () =>
+    part((b) => {
+      b.box(0, 2.09, 0.03, 0.6, 0.22, 0.52, WHITE);
+      b.box(0, 2.3, 0.0, 0.6, 0.1, 0.56, WHITE);
+    }),
+  glasses: () =>
+    part((b) => {
+      const k = gray(0.08);
+      for (const s of [-1, 1]) {
+        const x = s * 0.13;
+        b.box(x, 2.53, 0.3, 0.2, 0.03, 0.03, k);
+        b.box(x, 2.36, 0.3, 0.2, 0.03, 0.03, k);
+        b.box(x - 0.1, 2.36, 0.3, 0.03, 0.2, 0.03, k);
+        b.box(x + 0.1, 2.36, 0.3, 0.03, 0.2, 0.03, k);
+        b.box(s * 0.3, 2.44, 0.0, 0.03, 0.03, 0.56, k);
+      }
+      b.box(0, 2.45, 0.3, 0.06, 0.03, 0.03, k);
+    }),
+  // a flat cap: a low crown and a short peak
+  capHat: () =>
+    part((b) => {
+      b.box(0, 2.72, -0.02, 0.7, 0.14, 0.66, WHITE);
+      b.box(0, 2.68, 0.36, 0.5, 0.04, 0.2, gray(0.7));
+    }),
   // an open umbrella, drawn with the hand at the origin: a pole up from it and a shallow canopy over the head (the body's x is the hand's, so the canopy sits at -0.6)
   umbrella: () =>
     part((b) => {
@@ -82,9 +135,17 @@ const PARTS: Record<PartName, [number, boolean]> = {
   hands: [2, false],
   torso: [1, true],
   head: [1, true],
+  torsoF: [1, true],
   hairShort: [1, false],
   hairLong: [1, false],
   hairBun: [1, false],
+  hairPony: [1, false],
+  hairBob: [1, false],
+  skirt: [1, false],
+  shorts: [2, false],
+  beard: [1, false],
+  glasses: [1, false],
+  capHat: [1, false],
   umbrella: [1, false],
 };
 
@@ -126,6 +187,14 @@ interface Body {
   open: boolean;
   idleAt: number;
   dirty: boolean;
+  /** what the look was when it was last painted */
+  lookKey: string;
+  /** 0 arms by the sides .. 1 both arms out holding a baby */
+  holds: number;
+  /** is there a baby in their arms */
+  carrying: boolean;
+  /** a child or baby that follows a resident (not a resident itself) */
+  kid: { spec: TownCompanion; side: number } | null;
 }
 
 const wrap = (a: number) => ((((a + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
@@ -149,7 +218,18 @@ export function umbrellaColour(username: string): string {
   return UMBRELLA_COLOURS[(h >>> 0) % UMBRELLA_COLOURS.length];
 }
 
-const OPEN = new Set(["pier", "field", "market", "beach", "park"]);
+const OPEN = new Set(["pier", "field", "market", "beach", "park", "yard"]);
+
+/** Where the neck turns: the head (and everything on it) grows about this height. */
+const NECK = 2.07;
+
+/** Is this body drawn with a woman's shape (never a child or a baby: they are straight up and down)? */
+export function womanShaped(L: BodyLook): boolean {
+  if (L.stage === "baby" || L.stage === "child") return false;
+  return L.gender === "f" || (L.gender === "n" && L.outfit === 1);
+}
+
+const lookKeyOf = (L: BodyLook) => `${L.skin}${L.hair}${L.hairStyle}${L.top}${L.bottom}${L.gender}${L.stage}${L.outfit}${+L.beard}${+L.glasses}${+L.cap}`;
 
 export interface Lights {
   /** owners of homes where someone is up and about */
@@ -161,6 +241,9 @@ export interface Lights {
 export class People {
   readonly group = new THREE.Group();
   private bodies = new Map<string, Body>();
+  /** the little ones that follow a resident: their own bodies, never picked, named or lit */
+  private kids = new Map<string, Body>();
+  private specs = new Map<string, TownCompanion>();
   private homes = new Map<string, TownHome>();
   private shapes = new Map<string, string>();
   private meshes = {} as Record<PartName, THREE.InstancedMesh>;
@@ -184,6 +267,9 @@ export class People {
   private s = new THREE.Vector3();
   private up = new THREE.Vector3(0, 1, 0);
   private zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  private headM = new THREE.Matrix4();
+  private headRoot = new THREE.Matrix4();
+  private extra = new THREE.Matrix4();
 
   constructor(
     layout: TownLayout,
@@ -217,7 +303,7 @@ export class People {
       this.meshes[k] = m;
       this.group.add(m);
     }
-    for (const b of this.bodies.values()) {
+    for (const b of [...this.bodies.values(), ...this.kids.values()]) {
       this.paint(b);
       b.dirty = true;
     }
@@ -236,17 +322,30 @@ export class People {
     const bottom = colour(L.bottom);
     const skin = colour(L.skin);
     const hair = colour(L.hair);
-    m.legs.setColorAt(s * 2, bottom);
-    m.legs.setColorAt(s * 2 + 1, bottom);
+    // bare legs under a skirt or shorts
+    const legs = L.outfit === 1 || L.outfit === 3 ? skin : bottom;
+    b.lookKey = lookKeyOf(L);
+    m.legs.setColorAt(s * 2, legs);
+    m.legs.setColorAt(s * 2 + 1, legs);
     m.arms.setColorAt(s * 2, top);
     m.arms.setColorAt(s * 2 + 1, top);
     m.hands.setColorAt(s * 2, skin);
     m.hands.setColorAt(s * 2 + 1, skin);
     m.torso.setColorAt(s, top);
+    m.torsoF.setColorAt(s, top);
     m.head.setColorAt(s, skin);
-    m.hairShort.setColorAt(s, hair);
+    // a buzz cut shows the scalp through it
+    m.hairShort.setColorAt(s, L.hairStyle === 7 ? hair.clone().lerp(skin, 0.4) : hair);
     m.hairLong.setColorAt(s, hair);
     m.hairBun.setColorAt(s, hair);
+    m.hairPony.setColorAt(s, hair);
+    m.hairBob.setColorAt(s, hair);
+    m.skirt.setColorAt(s, top);
+    m.shorts.setColorAt(s * 2, bottom);
+    m.shorts.setColorAt(s * 2 + 1, bottom);
+    m.beard.setColorAt(s, hair);
+    m.glasses.setColorAt(s, colour(WHITE));
+    m.capHat.setColorAt(s, bottom);
     m.umbrella.setColorAt(s, colour(umbrellaColour(b.username)));
     for (const k of Object.keys(m) as PartName[]) if (m[k].instanceColor) m[k].instanceColor!.needsUpdate = true;
   }
@@ -270,6 +369,13 @@ export class People {
   }
 
   private spawn(p: TownPerson): Body {
+    const b = this.make(p);
+    this.bodies.set(p.username, b);
+    this.paint(b);
+    return b;
+  }
+
+  private make(p: TownPerson): Body {
     let slot = this.free.pop();
     if (slot === undefined) {
       slot = this.high;
@@ -308,9 +414,11 @@ export class People {
       open: false,
       idleAt: 0,
       dirty: true,
+      lookKey: "",
+      holds: 0,
+      carrying: false,
+      kid: null,
     };
-    this.bodies.set(p.username, b);
-    this.paint(b);
     return b;
   }
 
@@ -362,6 +470,7 @@ export class People {
       let b = this.bodies.get(p.username);
       if (!b) b = this.spawn(p);
       b.p = p;
+      if (lookKeyOf(p.look) !== b.lookKey) this.paint(b);
       b.phone = !!p.bubble && !!p.bubble.postId && p.bubble.ago <= 4;
       b.open = OPEN.has(this.shapes.get(p.at) ?? "");
       // the door they are behind: the one of the house or building they are in (away: their own front door)
@@ -562,6 +671,11 @@ export class People {
     if (face) this.faceT = t;
     let any = this.dirtyAll;
     this.dirtyAll = false;
+    for (const b of this.bodies.values()) b.carrying = false;
+    for (const sp of this.specs.values()) if (sp.carried) {
+      const pb = this.bodies.get(sp.parent);
+      if (pb) pb.carrying = true;
+    }
     for (const b of this.bodies.values()) {
       if (!b.visible) continue;
       let changed = b.dirty;
@@ -635,6 +749,16 @@ export class People {
         changed = true;
       }
 
+      // arms out for a baby
+      const holdTo = b.carrying ? 1 : 0;
+      if (Math.abs(holdTo - b.holds) > 0.004) {
+        b.holds += (holdTo - b.holds) * Math.min(1, dt * 6);
+        changed = true;
+      } else if (b.holds !== holdTo) {
+        b.holds = holdTo;
+        changed = true;
+      }
+
       if (!moving && b.fade === 1 && !b.leaving) {
         if (face) this.faceNeighbour(b);
         if (b.want !== null) {
@@ -653,7 +777,124 @@ export class People {
         any = true;
       }
     }
+    if (this.stepKids(dt)) any = true;
     if (any) for (const k of Object.keys(this.meshes) as PartName[]) this.meshes[k].instanceMatrix.needsUpdate = true;
+  }
+
+  // ------------------------------------------------------------------ the little ones
+
+  /**
+   * Children and babies who are with a resident. A child walks beside them and a baby is carried in their arms. They exist only while
+   * the parent is out in the street: when the parent goes indoors, or is asleep or away, so do they.
+   */
+  setCompanions(list: TownCompanion[]) {
+    const keep = new Set(list.map((c) => c.key));
+    for (const [key, k] of this.kids) {
+      if (keep.has(key)) continue;
+      this.release(k);
+      this.kids.delete(key);
+    }
+    this.specs.clear();
+    for (const c of list) this.specs.set(c.key, c);
+  }
+
+  /** How many little ones are in the street right now, and how many of them are carried (for the tests). */
+  companionStats(): { listed: number; shown: number; carried: number } {
+    let shown = 0;
+    let carried = 0;
+    for (const k of this.kids.values()) {
+      if (!k.visible) continue;
+      shown++;
+      if (k.kid?.spec.carried) carried++;
+    }
+    return { listed: this.specs.size, shown, carried };
+  }
+
+  /** Where a companion is, if shown (for flying a camera to it). */
+  companionAt(key: string, out: THREE.Vector3): boolean {
+    const k = this.kids.get(key);
+    if (!k || !k.visible) return false;
+    out.set(k.x, k.y, k.z);
+    return true;
+  }
+
+  private stepKids(dt: number): boolean {
+    let any = false;
+    for (const [key, spec] of this.specs) {
+      const par = this.bodies.get(spec.parent);
+      let k = this.kids.get(key);
+      if (!par || !par.visible || par.fade <= 0) {
+        if (k && k.visible) {
+          this.hide(k);
+          any = true;
+        }
+        continue;
+      }
+      if (!k) {
+        k = this.make({ ...par.p, username: key, name: spec.name, look: spec.look, bubble: null, indoors: false, lift: 0 });
+        k.carries = false;
+        k.kid = { spec, side: (k.slot + key.length) % 2 ? 1 : -1 };
+        this.kids.set(key, k);
+        this.paint(k);
+      } else if (lookKeyOf(spec.look) !== k.lookKey) {
+        k.p = { ...k.p, look: spec.look };
+        this.paint(k);
+      }
+      k.kid!.spec = spec;
+      k.p = { ...k.p, at: par.p.at, look: spec.look };
+      const ph = par.heading;
+      const fx = Math.sin(ph);
+      const fz = Math.cos(ph);
+      let tx: number;
+      let tz: number;
+      if (spec.carried) {
+        // held out in front, at the height of the parent's hands
+        const reach = 0.5 * par.p.look.build;
+        tx = par.x + fx * reach;
+        tz = par.z + fz * reach;
+        k.y = par.y + 1.65 * SCALE * par.p.look.height - 0.26;
+        k.heading = ph;
+        k.swing = 0;
+        k.walking = false;
+        k.visible = true;
+        k.x = tx;
+        k.z = tz;
+      } else {
+        const side = k.kid!.side;
+        tx = par.x + Math.cos(ph) * side * 0.95 - fx * 0.35;
+        tz = par.z - Math.sin(ph) * side * 0.95 - fz * 0.35;
+        const dx = tx - k.x;
+        const dz = tz - k.z;
+        const d = Math.hypot(dx, dz);
+        if (!k.visible || this.still || d > 9) {
+          k.x = tx;
+          k.z = tz;
+          k.heading = ph;
+          k.swing = 0;
+        } else {
+          const parSpeed = par.path.length ? WALK * par.p.look.pace * (par.slow ? 0.35 : 1) * (par.fade < 1 ? 0.6 : 1) : 0;
+          const sp = parSpeed * 1.08 + Math.min(d, 4) * 1.6;
+          const stride = Math.min(d, sp * dt);
+          const moving = d > 0.12 || parSpeed > 0;
+          if (d > 1e-4) {
+            k.x += (dx / d) * stride;
+            k.z += (dz / d) * stride;
+          }
+          const faceTo = moving && d > 0.35 ? Math.atan2(dx, dz) : ph;
+          k.heading += wrap(faceTo - k.heading) * Math.min(1, dt * 8);
+          k.swing += ((moving ? 1 : 0) - k.swing) * Math.min(1, dt * 8);
+          if (moving) k.phase += dt * 9 * Math.max(0.8, k.p.look.pace);
+          k.walking = moving && k.swing > 0.5;
+        }
+        k.y = this.surface(k.x, k.z);
+        k.visible = true;
+      }
+      k.fade = par.fade;
+      k.fadeDir = 0;
+      this.write(k);
+      any = true;
+    }
+    return any;
   }
 
   /** Stand facing whoever is next to you at the same place. */
@@ -696,18 +937,49 @@ export class People {
     this.q.setFromAxisAngle(this.up, b.heading);
     this.root.compose(this.v.set(b.x, b.y + bob, b.z), this.q, this.s.set(sc * L.build, sc * L.height, sc * L.build));
     const s = b.slot;
-    m.torso.setMatrixAt(s, this.root);
-    m.head.setMatrixAt(s, this.root);
+    const fem = womanShaped(L);
+    (fem ? m.torsoF : m.torso).setMatrixAt(s, this.root);
+    (fem ? m.torso : m.torsoF).setMatrixAt(s, this.zero);
+    m.head.setMatrixAt(s, this.headMatrix(L));
+
+    // everything on the head grows with it, about the neck
+    const hr = this.headRoot;
     const style = L.hairStyle;
-    m.hairShort.setMatrixAt(s, style === 0 || style === 2 ? this.root : this.zero);
-    m.hairLong.setMatrixAt(s, style === 1 ? this.root : this.zero);
-    m.hairBun.setMatrixAt(s, style === 2 ? this.root : this.zero);
+    m.hairShort.setMatrixAt(s, style === 0 || style === 2 || style === 6 ? hr : style === 7 ? this.buzz(hr) : this.zero);
+    m.hairLong.setMatrixAt(s, style === 1 ? hr : this.zero);
+    m.hairPony.setMatrixAt(s, style === 4 ? hr : this.zero);
+    m.hairBob.setMatrixAt(s, style === 5 ? hr : this.zero);
+    if (style === 2) m.hairBun.setMatrixAt(s, hr);
+    else if (style === 6) {
+      // a high puff: the bun, doubled, sitting on the crown
+      this.local.makeScale(2, 2, 2).setPosition(0, 2.78 * (1 - 2), -0.1 * (1 - 2));
+      this.extra.multiplyMatrices(hr, this.local);
+      m.hairBun.setMatrixAt(s, this.extra);
+    } else m.hairBun.setMatrixAt(s, this.zero);
+    m.beard.setMatrixAt(s, L.beard ? hr : this.zero);
+    m.glasses.setMatrixAt(s, L.glasses ? hr : this.zero);
+    m.capHat.setMatrixAt(s, L.cap ? hr : this.zero);
+
+    // clothes below the waist
+    m.skirt.setMatrixAt(s, L.outfit === 1 ? this.root : L.outfit === 2 ? this.coat() : this.zero);
 
     const a = Math.sin(b.phase) * 0.7 * b.swing;
     this.limb(m.legs, s * 2, 0.2, 1.05, a);
     this.limb(m.legs, s * 2 + 1, -0.2, 1.05, -a);
-    this.limb(m.arms, s * 2, 0.54, 1.98, -a * 0.8, m.hands);
-    this.limb(m.arms, s * 2 + 1, -0.54, 1.98, a * 0.8 * (1 - b.armUp) - 1.6 * b.armUp, m.hands);
+    if (L.outfit === 3) {
+      this.limb(m.shorts, s * 2, 0.2, 1.05, a);
+      this.limb(m.shorts, s * 2 + 1, -0.2, 1.05, -a);
+    } else {
+      m.shorts.setMatrixAt(s * 2, this.zero);
+      m.shorts.setMatrixAt(s * 2 + 1, this.zero);
+    }
+    const ax = fem ? 0.5 : 0.54;
+    const hold = smooth(b.holds);
+    // arms: swing, or the phone, or out in front holding a baby
+    const armR = -a * 0.8 * (1 - hold) - 1.25 * hold;
+    const armL = (a * 0.8 * (1 - b.armUp) - 1.6 * b.armUp) * (1 - hold) - 1.25 * hold;
+    this.limb(m.arms, s * 2, ax, 1.98, armR, m.hands);
+    this.limb(m.arms, s * 2 + 1, -ax, 1.98, armL, m.hands);
 
     // the umbrella opens out of the hand
     if (b.brolly > 0.01) {
@@ -716,6 +988,26 @@ export class People {
       this.out.multiplyMatrices(this.root, this.local);
       m.umbrella.setMatrixAt(s, this.out);
     } else m.umbrella.setMatrixAt(s, this.zero);
+  }
+
+  /** The head's matrix: the body's, grown about the neck by `headScale` (also left in `headRoot` for the hair, beard, glasses and cap). */
+  private headMatrix(L: BodyLook): THREE.Matrix4 {
+    const hs = L.headScale || 1;
+    if (hs === 1) return this.headRoot.copy(this.root);
+    this.headM.makeScale(hs, hs, hs).setPosition(0, NECK * (1 - hs), 0);
+    return this.headRoot.multiplyMatrices(this.root, this.headM);
+  }
+
+  /** A close crop: the cap of hair flattened to a thin layer on the scalp. */
+  private buzz(hr: THREE.Matrix4): THREE.Matrix4 {
+    this.local.makeScale(0.98, 0.45, 0.98).setPosition(0, 2.62 * (1 - 0.45), 0);
+    return this.extra.multiplyMatrices(hr, this.local);
+  }
+
+  /** A long coat: the skirt stretched down from the waist and out a little. */
+  private coat(): THREE.Matrix4 {
+    this.local.makeScale(1.06, 1.5, 1.25).setPosition(0, 1.12 * (1 - 1.5), 0);
+    return this.out.multiplyMatrices(this.root, this.local);
   }
 
   private limb(mesh: THREE.InstancedMesh, i: number, x: number, y: number, angle: number, twin?: THREE.InstancedMesh) {
@@ -733,5 +1025,7 @@ export class People {
     }
     this.mat.dispose();
     this.bodies.clear();
+    this.kids.clear();
+    this.specs.clear();
   }
 }

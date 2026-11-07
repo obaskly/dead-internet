@@ -36,6 +36,7 @@ const WORK_RULES: [RegExp, string][] = [
   [/council|policy|city hall|mayor|planning/i, "hall"],
   [/librar/i, "library"],
   [/student|undergraduate|\bphd\b|university|professor|lecturer|astrophysic|researcher/i, "uni"],
+  [/vesper savings|credit analyst|bank teller|\bbank(er)?\b/i, "bank"],
   [/kestrel|analytics|software|engineer|analyst|developer/i, "kestrel"],
   [/teacher|coach|school/i, "school"],
   [/barber/i, "fade"],

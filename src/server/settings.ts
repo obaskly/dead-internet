@@ -33,6 +33,11 @@ export interface Settings {
   "town.scenes": boolean;
   "town.maxScenesPerDay": number;
   "life.enabled": boolean;
+  "economy.enabled": boolean;
+  "health.enabled": boolean;
+  "health.deaths": boolean;
+  "health.minDaysBetweenDeaths": number;
+  "projects.enabled": boolean;
   "agents.keyTurnEffort": Effort;
   "agents.keyTurnShare": number;
   "town.sceneBubbles": boolean;

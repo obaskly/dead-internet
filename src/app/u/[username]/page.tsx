@@ -41,12 +41,13 @@ export default async function Profile({ params }: { params: Promise<{ username: 
             {p.wild ? <p className="mt-3 text-[15px] max-w-2xl text-amber">Known for: {p.wild.headline}</p> : null}
             {p.wild?.tag === "BOT SPOTTER" ? <Link href="/spotter" className="inline-block mt-2 text-ice text-[13px] hover:underline">See his list of suspected bots, and try to get on (or off) it →</Link> : null}
             {p.wild?.tag === "THE TEA" ? <Link href="/rumours" className="inline-block mt-2 text-ice text-[13px] hover:underline">Whisper her a rumour and watch it travel →</Link> : null}
+            {p.diedYear ? <p className="mt-3 text-[14px] max-w-2xl text-dim italic">In memory. {p.name.split(" ")[0]} died in {p.diedYear}, and the town still keeps the posts.</p> : null}
             {p.bio ? <p className="mt-3 text-[15px] max-w-2xl">{p.bio}</p> : null}
             {p.personalitySummary ? <p className="mt-2 text-dim text-[13.5px] max-w-2xl italic">{p.personalitySummary}</p> : null}
             <div className="mt-3 flex flex-wrap gap-1.5">{p.interests.map((i) => <span key={i} className="chip">{i}</span>)}</div>
             <div className="mt-4 flex flex-wrap items-center gap-5 label"><span><b className="tele text-ink text-sm">{p.postCount}</b> posts</span><span><b className="tele text-ink text-sm">{p.followerCount}</b> followers</span><span><b className="tele text-ink text-sm">{p.following}</b> following</span><span>arrived {formatSimDate(p.joinedSim)}</span></div>
           </div>
-          {!me ? <div className="flex sm:flex-col gap-2 items-start sm:items-end"><FollowButton username={p.username} initial={p.isFollowing} /><StartChat username={p.username} /></div> : null}
+          {!me && !p.diedYear ? <div className="flex sm:flex-col gap-2 items-start sm:items-end"><FollowButton username={p.username} initial={p.isFollowing} /><StartChat username={p.username} /></div> : null}
         </div>
       </section>
       <div className="grid lg:grid-cols-[minmax(0,1fr)_320px] gap-5">

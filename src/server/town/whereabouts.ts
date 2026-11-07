@@ -8,6 +8,7 @@ import { seeded, workplaceFor } from "./layout";
 import { layoutFor, loadHomeRows } from "./homes";
 import { clearErrandMemo, errandNow, type ErrandDef } from "./errands";
 import { loadStints, stintAt, type Stint } from "./stints";
+import { loadGatherings, type GatheringStint } from "./gatherings";
 
 /**
  * ONE answer to "where is this person right now?". The 3D map, the "where you are" line in a resident's prompt, the
@@ -34,12 +35,12 @@ export const LEISURE: Leisure[] = [
 ];
 
 /** Places a stranger can walk into and be served: a worker there is somebody you can run into. */
-export const PUBLIC_VENUES = new Set(["grindhouse", "bakery", "tacos", "anchor", "fade", "market", "library", "vets", "museum", "hotel", "playhouse"]);
+export const PUBLIC_VENUES = new Set(["grindhouse", "bakery", "tacos", "anchor", "fade", "market", "library", "vets", "museum", "hotel", "playhouse", "bank"]);
 
 export const ADULT_ONLY = new Set(["anchor"]);
 
 /** The places a resident would name when they say where they are going. Only ordinary ones. */
-export const DIRECTORY = ["grindhouse", "bakery", "tacos", "anchor", "market", "park", "library", "pier", "beach", "pitch", "fade", "hotel", "museum", "playhouse", "vets"];
+export const DIRECTORY = ["grindhouse", "bakery", "tacos", "anchor", "market", "park", "library", "pier", "beach", "pitch", "fade", "hotel", "museum", "playhouse", "vets", "bank", "chapel", "cemetery"];
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // weekly rituals: the town's habits. Whole groups of people turn up in the same place at the same time, week after week.
@@ -113,6 +114,10 @@ export interface TownContext {
   plans: Map<string, Stint[]>;
   /** whether errands are switched on */
   errands: boolean;
+  /** char id -> the funeral, wedding or reception they are due at around now (read afresh on every call) */
+  gatherings: Map<string, GatheringStint>;
+  /** residents laid up with the flu: they stay in (read afresh on every call) */
+  sick: Set<string>;
   regulars: Map<string, string[]>;
 }
 
@@ -136,7 +141,10 @@ export function townContext(db: DB, atSim?: number): TownContext {
   const settings = getSettings(db);
   const plans = settings["town.plans"] ? loadStints(db, atSim ?? simNow(db), settings["town.flakeChance"]) : new Map<string, Stint[]>();
   const errands = settings["town.errands"];
-  if (memo && memo.sig === sig && t - memo.at < 60_000) return { ...memo.ctx, hiatus, plans, errands };
+  const at = atSim ?? simNow(db);
+  const gatherings = loadGatherings(db, at);
+  const sick = new Set((db.prepare(`SELECT DISTINCT char_id FROM ailments WHERE status = 'ongoing' AND kind IN ('flu') AND start_sim <= ? AND end_sim > ?`).all(at, at) as { char_id: string }[]).map((r) => r.char_id));
+  if (memo && memo.sig === sig && t - memo.at < 60_000) return { ...memo.ctx, hiatus, plans, errands, gatherings, sick };
   const chars = listAiCharacters(db, { includeDormant: true });
   const layout = layoutFor(chars, loadHomeRows(db));
   const ctx: TownContext = {
@@ -149,6 +157,8 @@ export function townContext(db: DB, atSim?: number): TownContext {
     hiatus,
     plans,
     errands,
+    gatherings,
+    sick,
     regulars: new Map(),
   };
   ctxMemo.set(db, { sig, at: t, ctx });
@@ -254,6 +264,8 @@ export interface Where {
   plan?: { id: string; withId: string; lateMs: number } | null;
   /** the errand they are out on, if that is why they are here */
   errand?: ErrandDef | null;
+  /** the funeral, wedding or reception they are at, if that is why they are here */
+  gathering?: GatheringStint | null;
 }
 
 export function workPlaceOf(c: Character, ctx: TownContext): TownPlace | null {
@@ -265,8 +277,13 @@ export function workPlaceOf(c: Character, ctx: TownContext): TownPlace | null {
 export function whereIs(c: Character, now: number, ctx: TownContext): Where {
   const home = ctx.homes.get(c.username);
   if (!home) return { doing: "home", at: "home", ritual: null };
+  if (c.diedSim && c.diedSim <= now) return { doing: "away", at: "home", ritual: null };
   if ((ctx.hiatus.get(c.id) ?? 0) > now) return { doing: "away", at: "home", ritual: null };
   if (availabilityAt(c, now) === "asleep") return { doing: "asleep", at: "home", ritual: null };
+  // a funeral or a wedding they were asked to: they are there, whatever else the day held
+  const gathering = ctx.gatherings.get(c.id);
+  if (gathering && ctx.places.has(gathering.place)) return { doing: "out", at: gathering.place, ritual: null, gathering };
+  if (ctx.sick.has(c.id)) return { doing: "home", at: "home", ritual: null };
   const work = workPlaceOf(c, ctx);
   if (work && shiftNow(c, now)) return { doing: "working", at: work.id, ritual: null };
 

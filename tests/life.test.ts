@@ -44,7 +44,7 @@ describe("migration 012", () => {
   it("creates an append-only-style life_log with one row per resident and key", () => {
     const db = blankDb();
     expect(count(db, `SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'life_log'`)).toBe(1);
-    expect(MIGRATIONS.at(-1)!.id).toBe("012_life");
+    expect(MIGRATIONS.map((m) => m.id)).toContain("012_life");
     const c = alive(db)[0];
     const ins = () => db.prepare(`INSERT OR IGNORE INTO life_log (char_id, key, kind, sim_time, created_real) VALUES (?,?,?,?,?)`).run(c.id, "k", "event", 1, 1).changes;
     expect(ins()).toBe(1);
