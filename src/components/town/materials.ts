@@ -234,22 +234,21 @@ export function sea(shore: number): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     fog: true,
-    uniforms: THREE.UniformsUtils.merge([
-      THREE.UniformsLib.fog,
-      {
-        uTime: U.time,
-        uNight: U.night,
-        uGloom: U.gloom,
-        uWind: U.wind,
-        uSunDir: U.sunDir,
-        uSunCol: U.sunCol,
-        uHorizon: U.horizon,
-        uZenith: U.zenith,
-        uShore: { value: shore },
-        uShallow: { value: lin("#4fb3b4") },
-        uDeep: { value: lin("#0f4a6e") },
-      },
-    ]),
+    uniforms: {
+      // merge() would CLONE the shared clock and wind uniforms, freezing the water: keep the shared objects and only copy the fog
+      ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+      uTime: U.time,
+      uNight: U.night,
+      uGloom: U.gloom,
+      uWind: U.wind,
+      uSunDir: U.sunDir,
+      uSunCol: U.sunCol,
+      uHorizon: U.horizon,
+      uZenith: U.zenith,
+      uShore: { value: shore },
+      uShallow: { value: lin("#4fb3b4") },
+      uDeep: { value: lin("#0f4a6e") },
+    },
     vertexShader: /* glsl */ `
       #include <fog_pars_vertex>
       varying vec3 vW;
@@ -275,6 +274,18 @@ export function sea(shore: number): THREE.ShaderMaterial {
         h += vnoise(p * 1.30 + vec2(-t * 0.30, t * 0.22)) * 0.16;
         return h;
       }
+      // rolling swell: a few long waves that travel in towards the beach (towards -z), with their slope worked out exactly.
+      // returns (height, d/dx, d/dz)
+      vec3 swellWave(vec2 p, float t, vec2 dir, float len, float amp, float lean) {
+        float k = 6.2831853 / len;
+        float w = sqrt(9.8 * k);
+        vec2 d = normalize(dir);
+        float ph = dot(d, p) * k - w * t;
+        // a steeper front than back: the crest leans over a little
+        float s = sin(ph + lean * sin(ph));
+        float c = cos(ph + lean * sin(ph)) * (1.0 + lean * cos(ph));
+        return vec3(s * amp, c * amp * k * d.x, c * amp * k * d.y);
+      }
       void main() {
         vec2 p = vW.xz;
         float t = uTime;
@@ -284,14 +295,23 @@ export function sea(shore: number): THREE.ShaderMaterial {
         float hz = height(p + vec2(0.0, e), t);
         // the wind roughens it: the same ripples, tilted harder
         float chop = 1.3 * (0.6 + uWind * 0.8);
-        vec3 n = normalize(vec3(-(hx - h0) * chop, e, -(hz - h0) * chop));
         vec3 V = normalize(cameraPosition - vW);
+        float dist = length(cameraPosition - vW);
+        float near = 1.0 - smoothstep(90.0, 420.0, dist);
+        float rough = 0.7 + uWind * 1.1;
+        vec3 sw = swellWave(p, t, vec2(0.18, -1.0), 26.0, 0.62, 0.35) * 1.0;
+        sw += swellWave(p, t, vec2(-0.35, -1.0), 13.0, 0.30, 0.3);
+        sw += swellWave(p, t, vec2(0.55, -0.8), 7.0, 0.14, 0.0) * mix(0.4, 1.0, near);
+        sw += swellWave(p, t, vec2(-0.7, -0.6), 3.6, 0.05 * rough, 0.0) * near;
+        vec3 n = normalize(vec3(-(hx - h0) * chop - sw.y * rough, 1.0, -(hz - h0) * chop - sw.z * rough));
+        float swellH = sw.x;
         float depth = clamp((vW.z - uShore) / 46.0, 0.0, 1.0);
         vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 1.0, pow(depth, 0.6)));
         float lightK = mix(1.0, 0.18, uNight);
         body *= lightK;
         // under cloud the water loses its colour and goes slate
         body = mix(body, vec3(dot(body, vec3(0.34, 0.45, 0.21))) * vec3(0.82, 0.94, 1.0) * 0.8, uGloom * 0.75);
+        body *= 0.82 + 0.34 * clamp(swellH * 0.7 + 0.5, 0.0, 1.0);
         float fres = pow(1.0 - max(dot(n, V), 0.0), 3.5);
         vec3 sky = mix(uHorizon, uZenith, 0.35);
         vec3 col = mix(body, sky, clamp(fres * 0.85 + 0.08, 0.0, 1.0));
@@ -301,9 +321,13 @@ export function sea(shore: number): THREE.ShaderMaterial {
         // sparkle on the crests
         float sp = smoothstep(0.93, 1.0, vnoise(p * 2.2 + vec2(t * 0.8, -t * 0.5))) * (1.0 - uNight * 0.7);
         col += uSunCol * sp * 0.18 * (1.0 - uGloom * 0.9);
+        // whitecaps: the tops of the biggest swells break into streaky foam, more in wind
+        float crest = smoothstep(0.55, 1.05, swellH + vnoise(p * 0.9 + vec2(t * 0.5, t * 0.3)) * 0.45);
+        crest *= (0.15 + uWind * 0.85) * smoothstep(0.1, 0.4, depth) * (1.0 - uGloom * 0.3);
+        col = mix(col, vec3(0.9, 0.95, 0.97) * mix(1.0, 0.3, uNight), clamp(crest, 0.0, 1.0) * 0.7);
         // foam where the water meets the sand: a band that breathes in and out
         float edge = vW.z - uShore;
-        float breathe = 0.5 + 0.5 * sin(t * 0.7 + p.x * 0.09 + vnoise(p * 0.3) * 3.0);
+        float breathe = 0.5 + 0.5 * sin(t * 1.1 + p.x * 0.09 + vnoise(p * 0.3) * 3.0);
         float lap = 1.4 + breathe * 2.2;
         float foam = smoothstep(lap, lap - 1.1, edge) * smoothstep(-0.5, 0.2, edge);
         foam *= 0.55 + 0.45 * vnoise(p * 2.7 + t * 0.4);

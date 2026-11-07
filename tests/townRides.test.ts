@@ -273,7 +273,7 @@ describe("headlights", () => {
 });
 
 describe("the lamp by the old door", () => {
-  it("is part of the walls: a bulb and two washes of light that come on with the town's lamps", async () => {
+  it("is part of the walls: a bulb and three washes of light (warm on the ground and wall, a cold one under the door) that come on with the town's lamps", async () => {
     const { buildWalls } = await import("@/components/town/walls");
     const { U } = await import("@/components/town/materials");
     const w = buildWalls();
@@ -281,7 +281,7 @@ describe("the lamp by the old door", () => {
       const m = (o as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
       return !!m && "uniforms" in m && (m.uniforms as Record<string, unknown>).uNight === U.lamp;
     });
-    expect(lit.length).toBe(2);
+    expect(lit.length).toBe(3);
     // the washes sit at the door, at the end of the main avenue
     for (const o of lit) expect(Math.abs(o.position.x - -8)).toBeLessThan(6);
     w.dispose();

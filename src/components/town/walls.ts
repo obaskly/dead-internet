@@ -8,17 +8,18 @@ import type { GlowRec } from "./facade";
 /**
  * The three walls: west, east and north, far taller than anything in the town, running on out into the sea at the sides. Nobody has
  * climbed them or seen what is behind them, so the tops are lost in mist. They are plain geometry (one mesh) with the stone drawn by a
- * shader from the position on the wall, so a hundred-metre face costs no texture. One thing breaks them: an old doorway in the north wall,
- * at the end of the main avenue, filled in with brick.
+ * shader from the position on the wall, so a hundred-metre face costs no texture. One thing breaks them: an old double door in the north
+ * wall, at the end of the main avenue: planked, strapped with iron, chained and padlocked, long shut.
  */
 
 const WHITE = "#ffffff";
 const STONE = "#8d8878";
 const STONE_DARK = "#6e6a5e";
 const STONE_LIGHT = "#a29c89";
-const BRICK_A = "#8a4838";
-const BRICK_B = "#a9604a";
-const MORTAR = "#4a4038";
+const RECESS = "#120f0c";
+const RUST = "#5a3724";
+const LOCK = "#3a3a3e";
+const WOOD = ["#4a3b2d", "#55432f", "#3e3228", "#5a4a38", "#463829", "#503f31"];
 const IRON = "#2b2b2f";
 
 /** The wall's stone: panels, seams, courses at the foot, stains running down, damp and moss, and a mist that takes the top. */
@@ -128,7 +129,10 @@ function shell(): Batch {
     b.slab(E - out, z - rib / 2, E, z + rib / 2, y0, h, WHITE);
   }
   // a battered plinth and one string course, all the way along
-  b.slab(W, N, E, N + 1.4, y0, 4 - y0, WHITE);
+  // (the plinth stops short of the doorway, or it would bury the steps and the foot of the door)
+  const gap = DOOR.hw + DOOR.rim + 0.4;
+  b.slab(W, N, WORLD.doorX - gap, N + 1.4, y0, 4 - y0, WHITE);
+  b.slab(WORLD.doorX + gap, N, E, N + 1.4, y0, 4 - y0, WHITE);
   b.slab(W, N, W + 1.4, END, y0, 4 - y0, WHITE);
   b.slab(E - 1.4, N, E, END, y0, 4 - y0, WHITE);
   b.slab(W, N, E, N + 0.8, 12, 0.9, WHITE);
@@ -141,8 +145,8 @@ function shell(): Batch {
 /** The street lamp by the old door, in the door's own frame (x along the wall, z out towards the town). */
 const LAMP = { lx: -7.4, lz: 4.4, h: 5.4 } as const;
 
-/** A soft warm wash: on the ground in front of the door and up the wall round it, only at night. */
-function wash(alpha: number): THREE.ShaderMaterial {
+/** A soft wash of light: on the ground in front of the door and up the wall round it, only at night. `breath` makes it swell and fade very slowly. */
+function wash(alpha: number, rgb: [number, number, number] = [1.0, 0.74, 0.42], breath = 0): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -151,18 +155,33 @@ function wash(alpha: number): THREE.ShaderMaterial {
     polygonOffsetFactor: -6,
     polygonOffsetUnits: -6,
     side: THREE.DoubleSide,
-    uniforms: { uNight: U.lamp, uAlpha: { value: alpha } },
+    uniforms: { uNight: U.lamp, uAlpha: { value: alpha }, uTime: U.time, uBreath: { value: breath }, uRgb: { value: new THREE.Vector3(...rgb) } },
     vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
     fragmentShader: `
-      varying vec2 vUv; uniform float uNight; uniform float uAlpha;
+      varying vec2 vUv; uniform float uNight; uniform float uAlpha; uniform float uTime; uniform float uBreath; uniform vec3 uRgb;
       void main(){
         float r = length(vUv - 0.5) * 2.0;
-        float a = pow(clamp(1.0 - r, 0.0, 1.0), 1.7) * uAlpha * smoothstep(0.1, 0.7, uNight);
+        float swell = 1.0 - uBreath * (0.5 + 0.5 * sin(uTime * 0.7));
+        float a = pow(clamp(1.0 - r, 0.0, 1.0), 1.7) * uAlpha * swell * smoothstep(0.1, 0.7, uNight);
         if (a < 0.004) discard;
-        gl_FragColor = vec4(vec3(1.0, 0.74, 0.42) * a, 1.0);
+        gl_FragColor = vec4(uRgb * a, 1.0);
       }`,
   });
 }
+
+/** A ring standing in the x-y plane (short straight pieces round a circle), `d` deep, starting at depth z. */
+function ring(b: Batch, cx: number, cy: number, z: number, R: number, w: number, d: number, col: Col, seg = 12) {
+  for (let i = 0; i < seg; i++) {
+    const a0 = (Math.PI * 2 * i) / seg;
+    const a1 = (Math.PI * 2 * (i + 1)) / seg;
+    const ri = R - w / 2;
+    const ro = R + w / 2;
+    prism(b, [[cx + Math.cos(a0) * ri, cy + Math.sin(a0) * ri], [cx + Math.cos(a0) * ro, cy + Math.sin(a0) * ro], [cx + Math.cos(a1) * ro, cy + Math.sin(a1) * ro], [cx + Math.cos(a1) * ri, cy + Math.sin(a1) * ri]], z, z + d, col);
+  }
+}
+
+/** The old double door in the north wall: a stone surround and arch round two heavy plank leaves, chained shut. */
+const DOOR = { hw: 3.4, spring: 7.2, rim: 1.3, sill: 0.7 } as const;
 
 function doorway(): Batch {
   const b = new Batch();
@@ -170,9 +189,7 @@ function doorway(): Batch {
   b.aoHeight = 1.6;
   b.jitter = 0.03;
   const r = rng("the-old-door");
-  const hw = 3.4;
-  const spring = 7.2;
-  const rim = 1.3;
+  const { hw, spring, rim, sill } = DOOR;
   b.frame(WORLD.doorX, 0, WORLD.north, 0, () => {
     // steps up to a door that no longer opens
     b.box(0, 0, 0.9, 10.4, 0.6, 1.8, STONE_DARK);
@@ -195,34 +212,62 @@ function doorway(): Batch {
       ];
       prism(b, pts, 0, key ? 0.95 : 0.7, i % 2 ? STONE_LIGHT : STONE, STONE_DARK);
     }
+    // a mark cut into the keystone: a ring with a line through it
+    ring(b, 0, spring + hw + 1.0, 0.95, 0.3, 0.08, 0.03, STONE_DARK);
+    b.box(0, spring + hw + 0.62, 0.965, 0.07, 0.76, 0.03, STONE_DARK);
 
-    // what fills it: dark mortar, then rows of brick, laid short of the arch
+    // the dark opening behind the leaves, so every gap between planks is black
     const outline: [number, number][] = [[-hw, 0], [hw, 0], [hw, spring]];
     for (let i = 1; i < 16; i++) {
       const a = (Math.PI * i) / 16;
       outline.push([Math.cos(a) * hw, spring + Math.sin(a) * hw]);
     }
     outline.push([-hw, spring]);
-    prism(b, outline, 0.02, 0.2, MORTAR);
-    const rowH = 0.38;
-    const bw = 0.95;
-    for (let row = 0; row * rowH + 0.3 < spring + hw - 0.1; row++) {
-      const y = 0.06 + row * rowH;
-      const top = y + 0.3;
-      const half = top <= spring ? hw : Math.sqrt(Math.max(0, hw * hw - (top - spring) * (top - spring)));
-      if (half < 0.4) break;
-      const x0 = -half;
-      let x = x0 - (row % 2 ? bw / 2 : 0);
-      while (x < half - 0.05) {
-        const a = Math.max(x, x0);
-        const z = Math.min(x + bw - 0.08, half - 0.04);
-        if (z - a > 0.22) {
-          const c = r() < 0.12 ? BRICK_B : BRICK_A;
-          b.box((a + z) / 2, y, 0.2 + 0.07, z - a, 0.3, 0.14, c, { top: c });
-        }
-        x += bw;
+    prism(b, outline, 0.02, 0.16, RECESS);
+
+    // two leaves of upright planks, each a different weathered brown, a few rotted short of the arch; a dark seam where they meet
+    const pitch = (hw - 0.09) / 9;
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 9; i++) {
+        const xi = 0.07 + i * pitch;
+        const xe = xi + pitch;
+        const top = spring + Math.sqrt(Math.max(0, hw * hw - xe * xe)) - (r() < 0.2 ? 0.25 + r() * 0.55 : 0.04);
+        const col = WOOD[Math.floor(r() * WOOD.length)];
+        b.box(s * (xi + (pitch - 0.035) / 2), sill + 0.08, 0.27 + r() * 0.03, pitch - 0.035, top - sill - 0.08, 0.22, col);
       }
     }
+
+    // iron straps across both leaves, pointed at the middle, riveted
+    for (const y of [2.0, 4.6, 6.9, 9.0]) {
+      const lim = y + 0.3 > spring ? Math.sqrt(Math.max(0, hw * hw - (y + 0.3 - spring) ** 2)) - 0.12 : hw - 0.02;
+      const x0 = 0.85;
+      if (lim - x0 < 0.6) continue;
+      for (const s of [-1, 1]) {
+        b.box(s * ((x0 + lim) / 2), y, 0.42, lim - x0, 0.3, 0.07, IRON);
+        const tip: [number, number][] = [[s * x0, y], [s * x0, y + 0.3], [s * (x0 - 0.4), y + 0.15]];
+        prism(b, s > 0 ? tip : tip.slice().reverse(), 0.4, 0.47, IRON);
+        for (let x = x0 + 0.2; x < lim - 0.1; x += 0.46) b.box(s * x, y + 0.1, 0.48, 0.1, 0.1, 0.06, RUST);
+      }
+    }
+
+    // a plate across the seam with a keyhole, and a ring pull on each leaf
+    b.box(0, 3.85, 0.45, 0.9, 1.0, 0.07, IRON);
+    b.box(0, 4.15, 0.495, 0.09, 0.36, 0.03, "#040404");
+    for (const s of [-1, 1]) {
+      b.box(s * 1.35, 4.5, 0.45, 0.36, 0.36, 0.1, IRON);
+      ring(b, s * 1.35, 3.98, 0.46, 0.48, 0.11, 0.1, IRON);
+    }
+    // a chain between the two rings, sagging, and a rusted padlock hung from it
+    const links = 15;
+    for (let i = 0; i <= links; i++) {
+      const x = -1.35 + (2.7 * i) / links;
+      const y = 3.5 - 0.95 * (1 - (x / 1.35) ** 2);
+      b.box(x, y, 0.52, i % 2 ? 0.2 : 0.3, i % 2 ? 0.28 : 0.14, 0.09, RUST);
+    }
+    b.box(0, 1.85, 0.5, 0.56, 0.62, 0.2, LOCK);
+    ring(b, 0, 2.5, 0.52, 0.2, 0.07, 0.08, LOCK, 8);
+    b.box(0, 2.0, 0.605, 0.07, 0.2, 0.02, "#040404");
+
     // an iron lamp bracket beside the door, with no lamp on it
     const bx = hw + rim + 1.7;
     b.box(bx, 6.7, 0.5, 0.34, 0.34, 1.0, IRON);
@@ -234,7 +279,9 @@ function doorway(): Batch {
     b.cyl(LAMP.lx, 0, LAMP.lz, 0.24, 0.24, 0.4, 6, IRON);
     b.box(LAMP.lx + 0.9, LAMP.h - 0.05, LAMP.lz, 1.9, 0.1, 0.1, IRON);
     b.box(LAMP.lx + 1.7, LAMP.h - 0.2, LAMP.lz, 0.62, 0.14, 0.46, IRON);
-    // weeds in the angle of the steps
+    // ivy up one jamb and moss at the foot of the leaves, weeds in the angle of the steps
+    for (let i = 0; i < 8; i++) b.ball(-(hw + rim / 2) + (r() - 0.5) * 0.5, 1.2 + i * 0.85 + r() * 0.4, 0.78, 0.3 + r() * 0.15, 0.4, 0.14, i % 2 ? "#3f5a2c" : "#4f6f33", r() * 3);
+    for (let i = 0; i < 9; i++) b.ball((r() - 0.5) * 6.4, sill + 0.15, 0.45, 0.25 + r() * 0.2, 0.18, 0.12, i % 2 ? "#3f5a2c" : "#58803c", r() * 3);
     for (let i = 0; i < 9; i++) b.ball((r() - 0.5) * 9, 0.18, 1.3 + r() * 2.4, 0.3 + r() * 0.25, 0.22, 0.3, i % 3 ? "#58803c" : "#7a9a46", r() * 3);
   });
   return b;
@@ -262,8 +309,13 @@ export function buildWalls(): Walls {
   doorMesh.receiveShadow = true;
   group.add(doorMesh);
 
-  // the lamp's bulb, and the light it throws over the steps, the pavement and the brick
-  const bulbs: GlowRec[] = [{ x: WORLD.doorX + LAMP.lx + 1.7, y: LAMP.h - 0.36, z: WORLD.north + LAMP.lz, rot: 0, sx: 0.3, sy: 0.08, sz: 0.4, col: "#ffd9a0" }];
+  // the lamp's bulb, and the light it throws over the steps, the pavement and the door; and, only at night, a cold thread of light under
+  // the leaves and through the keyhole, as if something behind them were lit
+  const bulbs: GlowRec[] = [
+    { x: WORLD.doorX + LAMP.lx + 1.7, y: LAMP.h - 0.36, z: WORLD.north + LAMP.lz, rot: 0, sx: 0.3, sy: 0.08, sz: 0.4, col: "#ffd9a0" },
+    { x: WORLD.doorX, y: DOOR.sill + 0.04, z: WORLD.north + 0.3, rot: 0, sx: DOOR.hw * 2 - 0.2, sy: 0.08, sz: 0.3, col: "#134a44" },
+    { x: WORLD.doorX, y: 4.15, z: WORLD.north + 0.51, rot: 0, sx: 0.07, sy: 0.32, sz: 0.02, col: "#1d6a61" },
+  ];
   const glowMat = glow();
   const bulb = glowMesh(bulbs, glowMat);
   group.add(bulb);
@@ -273,12 +325,18 @@ export function buildWalls(): Walls {
   floor.renderOrder = 5;
   floor.frustumCulled = false;
   group.add(floor);
-  const wallMat = wash(0.5);
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(24, 15), wallMat);
-  face.position.set(WORLD.doorX - 1.6, 5.2, WORLD.north + 0.45);
+  const wallMat = wash(0.2);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(20, 13), wallMat);
+  face.position.set(WORLD.doorX - 1.6, 5.2, WORLD.north + 0.72);
   face.renderOrder = 5;
   face.frustumCulled = false;
   group.add(face);
+  const coldMat = wash(0.55, [0.35, 0.8, 0.75], 0.45);
+  const cold = new THREE.Mesh(new THREE.PlaneGeometry(8.5, 3.4).rotateX(-Math.PI / 2), coldMat);
+  cold.position.set(WORLD.doorX, DOOR.sill - 0.05, WORLD.north + 1.0);
+  cold.renderOrder = 6;
+  cold.frustumCulled = false;
+  group.add(cold);
 
   return {
     group,
@@ -290,6 +348,8 @@ export function buildWalls(): Walls {
       floorMat.dispose();
       face.geometry.dispose();
       wallMat.dispose();
+      cold.geometry.dispose();
+      coldMat.dispose();
       mesh.geometry.dispose();
       doorMesh.geometry.dispose();
       mat.dispose();
