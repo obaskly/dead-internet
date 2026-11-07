@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { PAVEMENT, WORLD, type TownLayout, type TownSquare } from "@/lib/town";
 import { Batch, rng } from "./batch";
 import { asphalt, grass, ground, pavement, sea, solid } from "./materials";
-import { along, polylineLength } from "./roads";
+import { along, crossingSpots, polylineLength } from "./roads";
 import type { StreetIndex } from "./roads";
 
 /**
@@ -146,6 +146,25 @@ export function buildGround(layout: TownLayout, streets: StreetIndex): Ground {
       const a: [number, number] = [p.x - p.dx * dashLen * 0.5, p.z - p.dz * dashLen * 0.5];
       const b: [number, number] = [p.x + p.dx * dashLen * 0.5, p.z + p.dz * dashLen * 0.5];
       paint.floor([a[0] - p.nx * hw, a[1] - p.nz * hw], [a[0] + p.nx * hw, a[1] + p.nz * hw], [b[0] + p.nx * hw, b[1] + p.nz * hw], [b[0] - p.nx * hw, b[1] - p.nz * hw], 0.085, "#d9d4b8");
+    }
+  }
+  // zebra crossings, a few metres before and after each junction: white bars lying along the street, side by side across it
+  for (const k of crossingSpots(layout, streets)) {
+    const bars = Math.floor((k.half * 2 - 1) / 1.0);
+    for (let j = 0; j < bars; j++) {
+      const off = (j - (bars - 1) / 2) * 1.0;
+      const cx = k.x + k.nx * off;
+      const cz = k.z + k.nz * off;
+      const hl = 1.5;
+      const hw = 0.28;
+      paint.floor(
+        [cx - k.dx * hl - k.nx * hw, cz - k.dz * hl - k.nz * hw],
+        [cx - k.dx * hl + k.nx * hw, cz - k.dz * hl + k.nz * hw],
+        [cx + k.dx * hl + k.nx * hw, cz + k.dz * hl + k.nz * hw],
+        [cx + k.dx * hl - k.nx * hw, cz + k.dz * hl - k.nz * hw],
+        0.085,
+        "#e6e2cf",
+      );
     }
   }
   const road = (b: Batch, mat: THREE.Material) => {

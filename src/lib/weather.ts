@@ -85,6 +85,21 @@ export function weatherFor(now: number): Weather {
   return { kind, cover, rain, mist, gloom, label };
 }
 
+/** The air temperature in degrees Celsius: cool all year, colder at night, colder still under a clear night sky, and drifting a few degrees from day to day. */
+export function temperatureFor(now: number): number {
+  const winter = winterness(now);
+  const d = new Date(now);
+  const hour = d.getUTCHours() + d.getUTCMinutes() / 60;
+  const seasonal = 20 - 18 * winter;
+  const daily = 4.5 * Math.cos(((hour - 15) / 24) * Math.PI * 2);
+  const w = weatherFor(now);
+  // a clear sky lets the heat out at night and lets the sun in by day
+  const clearness = 1 - w.cover;
+  const radiative = hour < 8 || hour >= 20 ? -3.5 * clearness : 2.0 * clearness;
+  const drift = (wave(now, 41 * HOUR, 77) - 0.5) * 8;
+  return Math.round((seasonal + daily + radiative + drift) * 10) / 10;
+}
+
 /** A fixed sky for looking at one kind of weather (tests and the `?weather=` view). */
 export function presetWeather(kind: WeatherKind): Weather {
   const set = (cover: number, rain: number, mist: number): Weather => {
@@ -96,6 +111,14 @@ export function presetWeather(kind: WeatherKind): Weather {
   if (kind === "overcast") return set(0.92, 0, 0);
   if (kind === "mist") return set(0.45, 0, 0.85);
   return set(0.95, 0.8, 0);
+}
+
+/**
+ * How much the town's lamps and lit windows are wanted, 0..1: all the way up at night, and part of the way up on a dark, wet day (under
+ * heavy cloud and rain people put the lights on at noon). A pure function of the two values the sky already computes.
+ */
+export function lampLevel(night: number, gloom: number): number {
+  return Math.max(night, 0.65 * smooth(gloom, 0.55, 0.95));
 }
 
 export function isWeatherKind(s: string | null): s is WeatherKind {

@@ -6,7 +6,7 @@ import { IRON, TIMBER, bench, makeCtx, type GlowRec } from "./facade";
 import { foliage, glow, solid, U } from "./materials";
 import { placeFurniture } from "./furniture";
 import { car } from "./open";
-import { along, lampSpots, polylineLength, type StreetIndex } from "./roads";
+import { along, crossingSpots, lampSpots, polylineLength, type StreetIndex } from "./roads";
 import type { Surface } from "./ground";
 
 /**
@@ -48,7 +48,7 @@ function lightPool(): THREE.ShaderMaterial {
     polygonOffset: true,
     polygonOffsetFactor: -6,
     polygonOffsetUnits: -6,
-    uniforms: { uNight: U.night },
+    uniforms: { uNight: U.lamp },
     vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }",
     fragmentShader: `
       varying vec2 vUv; uniform float uNight;
@@ -163,6 +163,21 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
     pools.push([hx, hz]);
   }
 
+  // a pair of bollards on each pavement at every zebra crossing, so a car does not mount the kerb there
+  for (const k of crossingSpots(layout, streets)) {
+    for (const side of [-1, 1]) {
+      for (const e of [-1, 1]) {
+        const off = k.half + PAVEMENT * 0.45;
+        const x = k.x + k.nx * off * side + k.dx * 1.6 * e;
+        const z = k.z + k.nz * off * side + k.dz * 1.6 * e;
+        if (streets.clearance(x, z, k.street) < 0.2) continue;
+        const y = surface(x, z);
+        b.cyl(x, y, z, 0.1, 0.09, 0.8, 6, IRON);
+        b.cyl(x, y + 0.8, z, 0.1, 0.1, 0.06, 6, "#c9c4b0");
+      }
+    }
+  }
+
   // benches round the squares, facing in
   for (const q of layout.squares) {
     const n = q.kind === "green" ? 6 : 5;
@@ -194,7 +209,7 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
       const rot = Math.atan2(p.dx * side, p.dz * side);
       // decided after every random draw, so the cars that remain are exactly where they always were
       if (room.nearLane?.(x, z, 2.7)) continue;
-      car(ctx, x, z, rot);
+      car(ctx, x, z, rot, undefined, false);
       parked.push([x, z]);
     }
   }

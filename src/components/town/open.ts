@@ -17,8 +17,11 @@ const pick = <T>(c: Ctx, a: T[]): T => a[Math.floor(c.r() * a.length)];
 
 const CAR_COLOURS = ["#b9382f", "#2f4f6f", "#d9d6cf", "#23232a", "#3f6b52", "#c9a24b", "#7d8590", "#8a4f2a"];
 
-/** A parked or driving car, front at +z, standing at (x, z) turned by rot. */
-export function car(c: Ctx, x: number, z: number, rot: number, col?: string) {
+/**
+ * A parked or driving car, front at +z, standing at (x, z) turned by rot. Only a car that is being driven has its lamps on (`lit`, the
+ * default); a parked one has dark lenses, so a street full of parked cars is not full of headlights all night.
+ */
+export function car(c: Ctx, x: number, z: number, rot: number, col?: string, lit = true) {
   const b = c.b;
   const body = col ?? pick(c, CAR_COLOURS);
   b.frame(x, 0, z, rot, () => {
@@ -26,13 +29,17 @@ export function car(c: Ctx, x: number, z: number, rot: number, col?: string) {
     b.box(0, 0.9, -0.2, 1.55, 0.58, 2.3, "#2b3340", { top: shade(body, 0.92) });
     b.box(0, 0.88, 1.35, 1.7, 0.1, 1.3, shade(body, 1.05));
     for (const sx of [-1, 1]) for (const sz of [-1.35, 1.4]) b.ball(sx * 0.9, 0.36, sz, 0.14, 0.38, 0.38, "#1d1d20");
-    for (const sx of [-1, 1]) glowAt(c, sx * 0.6, 0.62, 2.1, 0.3, 0.14, 0.06, "#fff3d0");
-    for (const sx of [-1, 1]) glowAt(c, sx * 0.62, 0.62, -2.1, 0.28, 0.12, 0.06, "#ff4a3a");
+    for (const sx of [-1, 1]) {
+      if (lit) glowAt(c, sx * 0.6, 0.62, 2.1, 0.3, 0.14, 0.06, "#fff3d0");
+      else b.box(sx * 0.6, 0.55, 2.08, 0.3, 0.14, 0.06, "#c9ccc6");
+      if (lit) glowAt(c, sx * 0.62, 0.62, -2.1, 0.28, 0.12, 0.06, "#ff4a3a");
+      else b.box(sx * 0.62, 0.55, -2.08, 0.28, 0.12, 0.06, "#6b2a26");
+    }
   });
 }
 
 /** A bus: long, yellow or red, with a row of windows (they light like any other). */
-export function bus(c: Ctx, x: number, z: number, rot: number, col = "#e3b341") {
+export function bus(c: Ctx, x: number, z: number, rot: number, col = "#e3b341", lit = true) {
   const b = c.b;
   b.frame(x, 0, z, rot, () => {
     b.box(0, 0.4, 0, 2.5, 2.7, 9.0, col);
@@ -43,9 +50,13 @@ export function bus(c: Ctx, x: number, z: number, rot: number, col = "#e3b341") 
       c.wins.push({ x: p[0], y: p[1], z: p[2], rot: b.heading() + (sx < 0 ? -Math.PI / 2 : Math.PI / 2), w: 1.0, h: 0.8, owner: c.owner, group: c.group, floor: 0, rand: c.r(), living: false });
     }
     b.box(0, 1.75, 4.52, 2.1, 1.0, 0.05, "#2b3340");
-    glowAt(c, 0, 3.1, 4.5, 1.4, 0.22, 0.05, "#ffd36e");
+    if (lit) glowAt(c, 0, 3.1, 4.5, 1.4, 0.22, 0.05, "#ffd36e");
+    else b.box(0, 3.1, 4.5, 1.4, 0.22, 0.05, "#7a6a3e");
     for (const sx of [-1, 1]) for (const sz of [-2.9, 3.0]) b.ball(sx * 1.2, 0.5, sz, 0.18, 0.5, 0.5, "#1d1d20");
-    for (const sx of [-1, 1]) glowAt(c, sx * 0.9, 0.9, 4.52, 0.3, 0.16, 0.06, "#fff3d0");
+    for (const sx of [-1, 1]) {
+      if (lit) glowAt(c, sx * 0.9, 0.9, 4.52, 0.3, 0.16, 0.06, "#fff3d0");
+      else b.box(sx * 0.9, 0.82, 4.5, 0.3, 0.16, 0.06, "#c9ccc6");
+    }
   });
 }
 

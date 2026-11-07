@@ -35,3 +35,5 @@ data/
 # local AI-session notes (not part of the product)
 CLAUDE.md
 AGENTS.md
+graphify-out/
+.serena/

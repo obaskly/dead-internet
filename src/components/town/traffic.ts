@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { Batch } from "./batch";
 import { glowMesh } from "./buildings";
 import { IRON, TIMBER, glowAt, makeCtx, type Ctx } from "./facade";
-import { glow, solid, windows } from "./materials";
+import { U, glow, solid, windows } from "./materials";
 import { bus, car } from "./open";
 import { SHELTER, type TrafficPlan } from "./route";
 
@@ -68,6 +68,30 @@ function shelter(c: Ctx, x: number, z: number, rot: number) {
   });
 }
 
+/** Two soft wedges of light on the road ahead of a vehicle; only there when it is dark or gloomy. Drawn in the vehicle's own frame (+z ahead). */
+function headlightMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -8,
+    polygonOffsetUnits: -8,
+    uniforms: { uLamp: U.lamp },
+    vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `
+      varying vec2 vUv; uniform float uLamp;
+      void main(){
+        float along = vUv.y;
+        float across = abs(vUv.x - 0.5) * 2.0;
+        float spread = mix(0.35, 1.0, along);
+        float a = (1.0 - along) * (1.0 - along) * clamp(1.0 - across / spread, 0.0, 1.0) * 0.5 * smoothstep(0.15, 0.7, uLamp);
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(vec3(1.0, 0.93, 0.74) * a, 1.0);
+      }`,
+  });
+}
+
 export function buildTraffic(plan: TrafficPlan): Traffic {
   const group = new THREE.Group();
   group.name = "traffic";
@@ -78,6 +102,8 @@ export function buildTraffic(plan: TrafficPlan): Traffic {
   const bodyMat = own(solid());
   const glowMat = own(glow());
   const paneMat = own(windows());
+  const beamMat = own(headlightMaterial());
+  const beamGeo = own(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5));
 
   // ---- the shelters: one merged mesh for all of them
   if (plan.stops.length) {
@@ -98,7 +124,7 @@ export function buildTraffic(plan: TrafficPlan): Traffic {
   }
 
   // ---- a vehicle: its own group, drawn at the origin so the group's position and turn are the vehicle's
-  function vehicle(draw: (c: Ctx) => void, name: string): THREE.Group {
+  function vehicle(draw: (c: Ctx) => void, name: string, beam: { z: number; len: number; wide: number }): THREE.Group {
     const b = new Batch();
     const c = makeCtx(b, name, "place", "#808080");
     draw(c);
@@ -139,12 +165,19 @@ export function buildTraffic(plan: TrafficPlan): Traffic {
       own(lights);
       g.add(lights);
     }
+    const lights = new THREE.Mesh(beamGeo, beamMat);
+    lights.position.set(0, 0.12, beam.z);
+    lights.scale.set(beam.wide, 1, beam.len);
+    lights.renderOrder = 6;
+    lights.frustumCulled = false;
+    lights.name = `${name}-beams`;
+    g.add(lights);
     group.add(g);
     return g;
   }
 
-  const buses = plan.buses.map((spec, i) => vehicle((c) => bus(c, 0, 0, 0, spec.colour), `bus-${i}`));
-  const cars = plan.cars.map((spec, i) => vehicle((c) => car(c, 0, 0, 0, spec.colour), `car-${i}`));
+  const buses = plan.buses.map((spec, i) => vehicle((c) => bus(c, 0, 0, 0, spec.colour), `bus-${i}`, { z: 4.6, len: 13, wide: 4.2 }));
+  const cars = plan.cars.map((spec, i) => vehicle((c) => car(c, 0, 0, 0, spec.colour), `car-${i}`, { z: 2.2, len: 9, wide: 3.2 }));
   const state: Vehicle[] = [...buses.map((): Vehicle => ({ kind: "bus", x: 0, z: 0, heading: 0, stopped: false })), ...cars.map((): Vehicle => ({ kind: "car", x: 0, z: 0, heading: 0, stopped: false }))];
 
   function step(nowMs: number) {

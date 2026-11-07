@@ -237,7 +237,7 @@ function ring(c: Ctx, w: number, d: number, y: number, h: number, col: string, i
 function ambulance(c: Ctx, x: number, z: number, rot: number) {
   const b = c.b;
   b.frame(x, 0, z, rot, () => {
-    car(c, 0, 0, 0, "#f2f2f2");
+    car(c, 0, 0, 0, "#f2f2f2", false);
     b.box(0, 0.9, -0.85, 1.7, 0.8, 1.9, "#f2f2f2");
     b.box(0, 0.62, 0, 1.84, 0.12, 4.0, "#c0392b");
     glowAt(c, 0, 1.78, -0.2, 0.9, 0.1, 0.22, "#ff4a4a");
@@ -247,7 +247,7 @@ function ambulance(c: Ctx, x: number, z: number, rot: number) {
 function policeCar(c: Ctx, x: number, z: number, rot: number) {
   const b = c.b;
   b.frame(x, 0, z, rot, () => {
-    car(c, 0, 0, 0, "#e9e9ec");
+    car(c, 0, 0, 0, "#e9e9ec", false);
     b.box(0, 0.62, 0, 1.84, 0.1, 4.0, "#2f4f8a");
     glowAt(c, 0, 1.52, -0.2, 0.9, 0.1, 0.2, "#4a7bff");
   });
@@ -778,7 +778,7 @@ function depot(c: Ctx, p: TownPlace) {
   }
   sign(c, 0, h - 1.4, d / 2, 5.0, 0.7, "#e3b341", "#16212a");
   // a bus parked beside the shed, and the fuel pump
-  bus(c, w / 2 + 2.2, 0.5, 0);
+  bus(c, w / 2 + 2.2, 0.5, 0, undefined, false);
   b.box(-w / 2 - 1.4, 0, d / 2 - 1.5, 0.5, 1.5, 0.4, "#c0392b");
   b.box(-w / 2 - 1.4, 1.1, d / 2 - 1.5, 0.4, 0.3, 0.42, "#2b2d31");
   b.box(-w / 2 - 1.4, 1.5, d / 2 - 1.5, 0.6, 0.08, 0.5, "#f4efe4");

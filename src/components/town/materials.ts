@@ -11,6 +11,8 @@ export const U = {
   time: { value: 0 },
   /** 0 by day, 1 at night */
   night: { value: 0 },
+  /** how much the lamps and lit windows are wanted: night, and a little of it under a dark wet sky (see `lampLevel`) */
+  lamp: { value: 0 },
   /** wind strength, 0..1 */
   wind: { value: 0.4 },
   /** how grey and dull the light is under cloud, rain and mist, 0..1 */
@@ -166,10 +168,10 @@ export function windows(): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.18, metalness: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   return patch(m, {
     key: "town-windows",
-    uniforms: { uTime: U.time, uNight: U.night, uDay: { value: lin("#6d8ea3") }, uDark: { value: lin("#1d2a36") } },
+    uniforms: { uTime: U.time, uNight: U.night, uLamp: U.lamp, uDay: { value: lin("#6d8ea3") }, uDark: { value: lin("#1d2a36") } },
     vertexHead: "attribute vec2 aWin; varying vec2 vWin;",
     vertex: "vWin = aWin;",
-    fragHead: "varying vec2 vWin; uniform float uTime; uniform float uNight; uniform vec3 uDay; uniform vec3 uDark;",
+    fragHead: "varying vec2 vWin; uniform float uTime; uniform float uNight; uniform float uLamp; uniform vec3 uDay; uniform vec3 uDark;",
     fragColor: `
       float lit = step(0.5, vWin.x) * step(vWin.x, 1.5);
       float tv = step(1.5, vWin.x) * step(vWin.x, 2.5);
@@ -186,7 +188,7 @@ export function windows(): THREE.MeshStandardMaterial {
       vec3 warm = mix(vec3(1.0, 0.66, 0.30), vec3(1.0, 0.82, 0.52), fract(sd * 7.0));
       float flick = 0.55 + 0.45 * sin(uTime * (6.0 + fract(sd * 13.0) * 5.0) + sd * 40.0) * sin(uTime * 2.3 + sd * 9.0);
       vec3 blue = vec3(0.35, 0.55, 1.0) * flick;
-      float glow = 0.12 + 1.9 * uNight;
+      float glow = 0.12 + 1.9 * uLamp;
       totalEmissiveRadiance += (warm * lit2 + blue * tv2) * glow;
     `,
   });
@@ -217,9 +219,9 @@ export function glow(): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.4, metalness: 0, emissive: "#ffffff", emissiveIntensity: 0 });
   return patch(m, {
     key: "town-glow",
-    uniforms: { uNight: U.night },
-    fragHead: "uniform float uNight;",
-    fragEmissive: "totalEmissiveRadiance = diffuseColor.rgb * (0.08 + 3.2 * uNight);",
+    uniforms: { uLamp: U.lamp },
+    fragHead: "uniform float uLamp;",
+    fragEmissive: "totalEmissiveRadiance = diffuseColor.rgb * (0.08 + 3.2 * uLamp);",
   });
 }
 

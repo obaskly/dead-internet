@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { WORLD, type TownLayout, type TownPerson } from "@/lib/town";
 import { CATS, type CatId, type CatInfo } from "@/lib/townCats";
-import { isWeatherKind, presetWeather, weatherFor, type Weather } from "@/lib/weather";
+import { isWeatherKind, lampLevel, presetWeather, weatherFor, type Weather } from "@/lib/weather";
 import { buildBuildings, type Buildings } from "./town/buildings";
 import { buildGround, type Ground } from "./town/ground";
 import { buildSmoke, type Smoke } from "./town/smoke";
@@ -324,7 +324,10 @@ export class TownScene {
     const wx = (this.wx = this.wxForced ?? weatherFor(at));
     const L = this.sky.update(at, wx);
     U.gloom.value = Math.max(wx.gloom, wx.mist * 0.6);
+    const lamp = lampLevel(L.night, Math.max(wx.gloom, wx.mist * 0.6));
+    U.lamp.value = lamp;
     this.smoke.tint(L.night);
+    this.people.setRain(wx.rain);
     this.fog.color.copy(L.horizon);
     this.sun.color.copy(L.sunColour);
     this.sun.intensity = L.sunIntensity;
@@ -332,12 +335,12 @@ export class TownScene {
     this.hemi.color.copy(L.hemiSky);
     this.hemi.groundColor.copy(L.hemiGround);
     this.hemi.intensity = L.hemiIntensity;
-    if (this.lightsDirty || Math.abs(L.night - this.lastNight) > 0.01 || Math.abs(wx.gloom - this.lastDamp) > 0.03) {
-      this.lastNight = L.night;
+    if (this.lightsDirty || Math.abs(lamp - this.lastNight) > 0.01 || Math.abs(wx.gloom - this.lastDamp) > 0.03) {
+      this.lastNight = lamp;
       this.lastDamp = wx.gloom;
       this.lightsDirty = false;
       const lit = this.people.lights();
-      this.buildings.setLights(L.night, lit.awake, lit.busy);
+      this.buildings.setLights(lamp, lit.awake, lit.busy);
       this.smoke.setActive(at, L.night, lit.awake, lit.busy, wx.gloom);
     }
   }

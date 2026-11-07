@@ -10,6 +10,7 @@ import { neighboursOf } from "./homes";
 import { seeded, workplaceFor } from "./layout";
 import { workmatesOf } from "./workmates";
 import { SHIFT, SIGHTS, VISIT, pick } from "./phrases";
+import { localsFor, localsLine } from "./locals";
 import { DIRECTORY, RITUALS, SLOT_MS, belongsTo, placeName, regularsOf, townContext, whereIs, type TownContext } from "./whereabouts";
 
 /**
@@ -65,6 +66,8 @@ export function townBlock(db: DB, c: Character): string {
 
   const around = DIRECTORY.map((id) => ctx.places.get(id)?.name).filter((n): n is string => !!n);
   lines.push(`Around town: ${around.join(", ")}.`);
+  const faces = localsFor(DIRECTORY, (id) => ctx.places.get(id)?.name);
+  if (faces) lines.push(faces);
   lines.push("You pass people you know in these places all the time. What is around you is background: you mention it only when it matters to you.");
   return lines.join("\n");
 }
@@ -118,6 +121,9 @@ export function whereYouAre(db: DB, c: Character, nowSim: number): string {
     const bits = [...names, ...(strangers ? [`${strangers === 1 ? "one person" : `${strangers} people`} you don't know by name`] : [])];
     if (bits.length) parts.push(`Also there: ${list(bits)}.`);
   }
+
+  const faces = place ? localsLine(w.at, nowSim) : "";
+  if (faces) parts.push(faces);
 
   const going = s["town.happenings"] && place ? happeningAtPlace(nowSim, w.at) : null;
   if (going) parts.push(`Going on here: ${going.text}.`);

@@ -29,7 +29,7 @@ export interface Buildings {
   chimneys: ChimneyRec[];
   /** triangles in the merged meshes (for the performance report) */
   triangles: number;
-  /** night 0..1; owners of homes where someone is up; how many people are in each place */
+  /** how much the lights are wanted 0..1 (night, or a dark wet day); owners of homes where someone is up; how many people are in each place */
   setLights(night: number, awake: ReadonlySet<string>, busy: ReadonlyMap<string, number>): void;
   dispose(): void;
 }

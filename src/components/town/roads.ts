@@ -108,3 +108,46 @@ export function lampSpots(layout: TownLayout, streets: StreetIndex): LampSpot[] 
   }
   return out;
 }
+
+/** A zebra crossing: where it lies across a street, and which way that street runs there. */
+export interface CrossingSpot {
+  x: number;
+  z: number;
+  /** direction of the street at the crossing */
+  dx: number;
+  dz: number;
+  nx: number;
+  nz: number;
+  /** half the width of the asphalt */
+  half: number;
+  street: string;
+}
+
+const CROSSING_KINDS = new Set(["avenue", "street", "promenade"]);
+
+/** Zebra crossings: a few metres before and after every junction on the streets that carry traffic. Pure: same layout, same crossings. */
+export function crossingSpots(layout: TownLayout, streets: StreetIndex): CrossingSpot[] {
+  const out: CrossingSpot[] = [];
+  for (const st of layout.streets) {
+    if (!CROSSING_KINDS.has(st.kind) || polylineLength(st.pts) < 40) continue;
+    const pts = along(st.pts, 1, 0);
+    const inside = pts.map((p) => streets.clearance(p.x, p.z, st.id) < 0 || streets.inSquare(p.x, p.z, 1));
+    const lead = 6 + st.width / 2;
+    const want = new Set<number>();
+    for (let i = 1; i < pts.length; i++) {
+      if (!inside[i - 1] && inside[i] && i - lead >= 0) want.add(Math.round(i - lead));
+      if (inside[i - 1] && !inside[i] && i + lead < pts.length) want.add(Math.round(i + lead));
+    }
+    for (const i of want) {
+      const p = pts[i];
+      if (inside[i] || streets.clearance(p.x, p.z, st.id) < 4 || streets.inSquare(p.x, p.z, 4)) continue;
+      // keep clear of the bends: the street must run straight over the whole crossing
+      const a = pts[Math.max(0, i - 3)];
+      const b = pts[Math.min(pts.length - 1, i + 3)];
+      if (Math.abs(a.dx * b.dz - a.dz * b.dx) > 0.05) continue;
+      if (out.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < 8)) continue;
+      out.push({ x: p.x, z: p.z, dx: p.dx, dz: p.dz, nx: p.nx, nz: p.nz, half: st.width / 2, street: st.id });
+    }
+  }
+  return out;
+}

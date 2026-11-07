@@ -10,6 +10,8 @@ import { arcsNow } from "./arcs";
 import { bodyFacts, lingeringFacts } from "./body";
 import { calendarFacts } from "./calendar";
 import { eventOnDay } from "./events";
+import { resolveHappeningMemories } from "./happenings";
+import { rainExposure, weatherFacts } from "./weather";
 import { hasBoss, hasParents, isAdult, isEmployed, parentWord, siblingWord } from "./profile";
 
 /**
@@ -114,6 +116,10 @@ function itemsFor(db: DB, c: Character, nowSim: number): LifeItem[] {
   for (const f of calendarFacts(c, nowSim)) {
     out.push({ key: f.key, kind: "calendar", startSim: startOfSimDay(nowSim), memory: f.memory, importance: f.key.startsWith("birthday:") ? 5 : 2.5, valence: (f.mood ?? 0) * 4, mood: f.mood, stress: f.stress });
   }
+  for (const f of [...weatherFacts(c, nowSim), rainExposure(db, c, nowSim)]) {
+    if (!f) continue;
+    out.push({ key: f.key, kind: "body", startSim: nowSim, memory: f.memory, importance: 2, valence: (f.mood ?? 0) * 4, mood: f.mood, energy: f.energy, stress: f.stress });
+  }
   const sw = skippedWork(db, c, today - 1);
   if (sw && sw.startSim <= nowSim) out.push(sw);
   return out;
@@ -176,6 +182,7 @@ export function resolveLife(db: DB, nowSim: number, nowReal: number): number {
       }
     }
   });
+  written += tx(db, () => resolveHappeningMemories(db, nowSim, nowReal));
   return written;
 }
 

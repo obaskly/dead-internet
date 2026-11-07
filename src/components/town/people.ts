@@ -65,6 +65,13 @@ const GEO = {
       b.box(0, 1.925, -0.3, 0.64, 0.75, 0.16, WHITE);
     }),
   hairBun: () => part((b) => b.box(0, 2.8, -0.12, 0.28, 0.24, 0.26, WHITE)),
+  // an open umbrella, drawn with the hand at the origin: a pole up from it and a shallow canopy over the head (the body's x is the hand's, so the canopy sits at -0.6)
+  umbrella: () =>
+    part((b) => {
+      b.box(0, 0, 0, 0.05, 1.95, 0.05, gray(0.25));
+      b.cyl(-0.6, 1.9, 0, 1.0, 0.05, 0.3, 10, WHITE);
+      b.ball(-0.6, 2.22, 0, 0.05, 0.05, 0.05, gray(0.25));
+    }),
 };
 
 type PartName = keyof typeof GEO;
@@ -78,6 +85,7 @@ const PARTS: Record<PartName, [number, boolean]> = {
   hairShort: [1, false],
   hairLong: [1, false],
   hairBun: [1, false],
+  umbrella: [1, false],
 };
 
 interface Body {
@@ -99,6 +107,10 @@ interface Body {
   swing: number;
   /** 0 arm down .. 1 phone in hand */
   armUp: number;
+  /** 0 umbrella down .. 1 open over their head */
+  brolly: number;
+  /** does this person own an umbrella (some people just get wet) */
+  carries: boolean;
   phone: boolean;
   walking: boolean;
   visible: boolean;
@@ -118,6 +130,24 @@ interface Body {
 
 const wrap = (a: number) => ((((a + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
 const smooth = (f: number) => f * f * (3 - 2 * f);
+
+/** Does this resident own an umbrella and use it? Most do; a few always just get wet. Stable per person. */
+export function carriesUmbrella(username: string): boolean {
+  let h = 17;
+  for (let i = 0; i < username.length; i++) h = (Math.imul(h, 33) + username.charCodeAt(i)) | 0;
+  return (h >>> 0) % 100 < 78;
+}
+
+/** Light rain is enough to put an umbrella up. */
+export const UMBRELLA_RAIN = 0.12;
+
+/** The umbrella's colour: a handful of ordinary ones, by person. */
+const UMBRELLA_COLOURS = ["#1f2a44", "#2b2b2b", "#7a1f2b", "#2d5a45", "#c8b23a", "#3a5f9a", "#6b3a7a", "#d8d3c4"];
+export function umbrellaColour(username: string): string {
+  let h = 5;
+  for (let i = 0; i < username.length; i++) h = (Math.imul(h, 31) + username.charCodeAt(i) * 7) | 0;
+  return UMBRELLA_COLOURS[(h >>> 0) % UMBRELLA_COLOURS.length];
+}
 
 const OPEN = new Set(["pier", "field", "market", "beach", "park"]);
 
@@ -142,6 +172,8 @@ export class People {
   private faceT = 0;
   private t = 0;
   private dirtyAll = false;
+  /** is it raining hard enough for umbrellas */
+  private wet = false;
 
   // scratch
   private root = new THREE.Matrix4();
@@ -215,6 +247,7 @@ export class People {
     m.hairShort.setColorAt(s, hair);
     m.hairLong.setColorAt(s, hair);
     m.hairBun.setColorAt(s, hair);
+    m.umbrella.setColorAt(s, colour(umbrellaColour(b.username)));
     for (const k of Object.keys(m) as PartName[]) if (m[k].instanceColor) m[k].instanceColor!.needsUpdate = true;
   }
 
@@ -261,6 +294,8 @@ export class People {
       phase: ((h >>> 3) % 100) / 16,
       swing: 0,
       armUp: 0,
+      brolly: 0,
+      carries: carriesUmbrella(p.username),
       phone: false,
       walking: false,
       visible: false,
@@ -400,6 +435,21 @@ export class People {
       else if (b.p.doing === "working" || b.p.doing === "out") busy.set(b.p.at, (busy.get(b.p.at) ?? 0) + 1);
     }
     return (this.lightState = { awake, busy });
+  }
+
+  /** How hard it is raining (0..1): above a drizzle, everybody who owns an umbrella puts it up (and takes it down when it stops). */
+  setRain(rain: number) {
+    const wet = rain >= UMBRELLA_RAIN;
+    if (wet === this.wet) return;
+    this.wet = wet;
+    for (const b of this.bodies.values()) b.dirty = true;
+  }
+
+  /** How many people have an umbrella up right now (for the tests). */
+  umbrellasUp(): number {
+    let n = 0;
+    for (const b of this.bodies.values()) if (b.visible && b.brolly > 0.5) n++;
+    return n;
   }
 
   // ------------------------------------------------------------------ queries
@@ -565,6 +615,16 @@ export class People {
         changed = true;
       }
 
+      // umbrella up in the rain, down when it stops (somebody in the street only)
+      const brollyTo = this.wet && b.carries ? 1 : 0;
+      if (Math.abs(brollyTo - b.brolly) > 0.004) {
+        b.brolly += (brollyTo - b.brolly) * Math.min(1, dt * 4);
+        changed = true;
+      } else if (b.brolly !== brollyTo) {
+        b.brolly = brollyTo;
+        changed = true;
+      }
+
       // phone
       const armTo = b.phone && !moving ? 1 : 0;
       if (Math.abs(armTo - b.armUp) > 0.004) {
@@ -648,6 +708,14 @@ export class People {
     this.limb(m.legs, s * 2 + 1, -0.2, 1.05, -a);
     this.limb(m.arms, s * 2, 0.54, 1.98, -a * 0.8, m.hands);
     this.limb(m.arms, s * 2 + 1, -0.54, 1.98, a * 0.8 * (1 - b.armUp) - 1.6 * b.armUp, m.hands);
+
+    // the umbrella opens out of the hand
+    if (b.brolly > 0.01) {
+      const o = smooth(b.brolly);
+      this.local.makeScale(o, o, o).setPosition(0.6, 1.0, 0);
+      this.out.multiplyMatrices(this.root, this.local);
+      m.umbrella.setMatrixAt(s, this.out);
+    } else m.umbrella.setMatrixAt(s, this.zero);
   }
 
   private limb(mesh: THREE.InstancedMesh, i: number, x: number, y: number, angle: number, twin?: THREE.InstancedMesh) {
