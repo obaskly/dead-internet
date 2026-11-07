@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { PAVEMENT, WORLD, type TownLayout, type TownSquare } from "@/lib/town";
 import { Batch, rng } from "./batch";
+import { SEA_PLANE_Y, bump, sandY, vnoise } from "./beach";
 import { asphalt, grass, ground, pavement, sea, solid } from "./materials";
 import { along, crossingSpots, polylineLength } from "./roads";
 import type { StreetIndex } from "./roads";
@@ -12,30 +13,8 @@ import type { StreetIndex } from "./roads";
 
 /** Height of the sea surface; the sand slopes down under it. */
 export const SEA_Y = -0.2;
+export { SEA_PLANE_Y };
 export const PIER_Y = 0.55;
-
-/** [z, height of the sand]. Land is flat up to the promenade, then the beach shelves away into the sea. */
-const SAND: [number, number][] = [
-  [58, 0],
-  [66, -0.04],
-  [74, -0.2],
-  [84, -0.95],
-  [100, -2.1],
-  [140, -3.6],
-  [400, -5],
-];
-
-function sandY(z: number): number {
-  if (z <= SAND[0][0]) return 0;
-  for (let i = 1; i < SAND.length; i++) {
-    if (z <= SAND[i][0]) {
-      const [z0, y0] = SAND[i - 1];
-      const [z1, y1] = SAND[i];
-      return y0 + ((y1 - y0) * (z - z0)) / (z1 - z0);
-    }
-  }
-  return SAND[SAND.length - 1][1];
-}
 
 export type Surface = (x: number, z: number) => number;
 
@@ -81,35 +60,50 @@ export function buildGround(layout: TownLayout, streets: StreetIndex): Ground {
   grassMesh.receiveShadow = true;
   group.add(grassMesh);
 
-  // --- the beach: a strip that shelves into the sea, darker where the water wets it ---
+  // --- the beach: a strip that shelves gently into the sea and is a little uneven along the shore, darker where the water wets it ---
   {
-    const xs = [WORLD.west - 2, WORLD.east + 2];
+    const x0 = WORLD.west - 2;
+    const x1 = WORLD.east + 2;
+    const nx = Math.ceil((x1 - x0) / 4);
+    const xs: number[] = [];
+    for (let i = 0; i <= nx; i++) xs.push(x0 + ((x1 - x0) * i) / nx);
+    const zs: number[] = [];
+    for (let z = 58; z <= 150; z += z < 76 ? 3 : z < 120 ? 1.5 : 10) zs.push(z);
+    zs.push(400);
     const pos: number[] = [];
     const col: number[] = [];
     const idx: number[] = [];
-    const zs: number[] = [];
-    for (let z = 58; z <= 150; z += z < 100 ? 2 : 10) zs.push(z);
-    zs.push(400);
-    const dry = new THREE.Color("#dccd9f");
-    const wet = new THREE.Color("#a99870");
-    const deep = new THREE.Color("#5f6b66");
+    const dry = new THREE.Color("#f0deaa");
+    const damp = new THREE.Color("#e2cd94");
+    const wet = new THREE.Color("#bba070");
+    const deep = new THREE.Color("#72796a");
+    const wrack = new THREE.Color("#6e6046");
     const c = new THREE.Color();
     for (const z of zs) {
       for (const x of xs) {
-        pos.push(x, sandY(z), z);
-        const w = THREE.MathUtils.smoothstep(z, 68, 76);
-        c.copy(dry).lerp(wet, w).lerp(deep, THREE.MathUtils.smoothstep(z, 82, 130));
+        pos.push(x, sandY(z) + bump(x, z), z);
+        // dry above the highest the tide reaches, wet sand between the tides, then the dark of the bed; mottled so it is not one flat colour
+        const mott = 0.97 + 0.08 * vnoise(x / 3.2, z / 2.4, 11) + 0.05 * vnoise(x / 0.9, z / 0.9, 12);
+        c.copy(dry).lerp(damp, THREE.MathUtils.smoothstep(z, 70, 80)).lerp(wet, THREE.MathUtils.smoothstep(z, 81, 90)).lerp(deep, THREE.MathUtils.smoothstep(z, 104, 142));
+        // the line of weed and shell the last high tide left, a little above where the water reaches now
+        const line = z + (vnoise(x / 9, 0.5, 13) - 0.5) * 3.4;
+        c.lerp(wrack, 0.32 * Math.max(0, 1 - Math.abs(line - 82.3) / 0.9) * (0.4 + 0.6 * vnoise(x / 2.2, 3.5, 14)));
+        c.multiplyScalar(mott);
         col.push(c.r, c.g, c.b);
       }
     }
-    for (let i = 0; i < zs.length - 1; i++) {
-      const a = i * 2;
-      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    const row = xs.length;
+    for (let j = 0; j < zs.length - 1; j++) {
+      for (let i = 0; i < row - 1; i++) {
+        const a = j * row + i;
+        idx.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
+      }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
+    g.computeVertexNormals();
     const m = new THREE.Mesh(g, ground("#ffffff", 1, 0.16));
     m.receiveShadow = true;
     group.add(m);
@@ -194,7 +188,7 @@ export function buildGround(layout: TownLayout, streets: StreetIndex): Ground {
   // --- the sea ---
   const seaMesh = new THREE.Mesh(new THREE.PlaneGeometry(3000, 1500, 1, 1), sea(layout.shore));
   seaMesh.rotation.x = -Math.PI / 2;
-  seaMesh.position.set(-20, SEA_Y, 62 + 750);
+  seaMesh.position.set(-20, SEA_PLANE_Y, 62 + 750);
   seaMesh.renderOrder = 5;
   group.add(seaMesh);
 

@@ -1,5 +1,12 @@
 import * as THREE from "three";
 import { WORLD } from "@/lib/town";
+import { BUMP_MAP, bumpTexture, sandGLSL } from "./beach";
+
+/** Waves that reach the beach: the distance between crests (metres), the time between them (seconds), the most a crest lifts the water, and how far above the water's edge the sand is still dark. */
+const WAVE_LEN = 11;
+const WAVE_PERIOD = 9;
+const RUNUP = 0.34;
+const WET = 0.1;
 
 /**
  * Materials. Almost everything is a MeshStandardMaterial that has been patched with a few lines of shader, so it keeps the scene's lighting,
@@ -229,7 +236,7 @@ export function glow(): THREE.MeshStandardMaterial {
  * The sea. A flat plane with moving ripples, bluer where it is deep, glints where the sun is, a bright edge where it meets the sand, and
  * a long fade into the horizon colour. Written by hand (no lighting model) so it can be cheap and look the way it should.
  */
-export function sea(shore: number): THREE.ShaderMaterial {
+export function sea(shore: number, bumpMap: THREE.Texture = bumpTexture()): THREE.ShaderMaterial {
   const m = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -248,6 +255,12 @@ export function sea(shore: number): THREE.ShaderMaterial {
       uShore: { value: shore },
       uShallow: { value: lin("#4fb3b4") },
       uDeep: { value: lin("#0f4a6e") },
+      /** the tide: the water's height in metres, before any wave */
+      uLevel: { value: -0.7 },
+      /** how much sea there is today (0 flat .. 1 big) and how much surf is on the beach this minute (0 lull .. 1 a set) */
+      uSea: { value: 0.5 },
+      uSurf: { value: 0.5 },
+      uBump: { value: bumpMap },
     },
     vertexShader: /* glsl */ `
       #include <fog_pars_vertex>
@@ -263,10 +276,28 @@ export function sea(shore: number): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       #include <common>
       #include <fog_pars_fragment>
-      uniform float uTime, uNight, uShore, uGloom, uWind;
+      uniform float uTime, uNight, uShore, uGloom, uWind, uLevel, uSea, uSurf;
       uniform vec3 uSunDir, uSunCol, uHorizon, uZenith, uShallow, uDeep;
+      uniform sampler2D uBump;
       varying vec3 vW;
       ${GLSL_NOISE}
+      ${sandGLSL()}
+      // the sand: the plain profile plus the unevenness the beach mesh was built from
+      float sandAt(vec2 p) {
+        vec2 uv = vec2((p.x - ${BUMP_MAP.x0.toFixed(1)}) / ${(BUMP_MAP.x1 - BUMP_MAP.x0).toFixed(1)}, (p.y - ${BUMP_MAP.z0.toFixed(1)}) / ${(BUMP_MAP.z1 - BUMP_MAP.z0).toFixed(1)});
+        float b = (texture2D(uBump, clamp(uv, 0.0, 1.0)).r - 0.5) * ${BUMP_MAP.range.toFixed(2)};
+        return sandProfile(p.y) + b;
+      }
+      // a wave reaching the shore: a sharp crest on a flat trough, one every WAVE_LEN metres, travelling in (towards -z).
+      // x is where along the shore, ph the wave's phase. The id of the wave gives each its own height.
+      float crestShape(float ph) { return pow(0.5 - 0.5 * cos(6.2831853 * ph), 4.0); }
+      float waveHeight(vec2 p, float t, out float crest) {
+        float ph = p.y / ${WAVE_LEN.toFixed(1)} + t / ${WAVE_PERIOD.toFixed(1)} + vnoise(vec2(p.x / 55.0, 1.7)) * 0.9;
+        float id = floor(ph);
+        float own = 0.55 + 0.45 * vnoise(vec2(id * 3.71, p.x / 28.0));
+        crest = crestShape(fract(ph));
+        return crest * own;
+      }
       float height(vec2 p, float t) {
         float h = 0.0;
         h += vnoise(p * 0.16 + vec2(t * 0.10, t * 0.05)) * 1.0;
@@ -287,26 +318,48 @@ export function sea(shore: number): THREE.ShaderMaterial {
         return vec3(s * amp, c * amp * k * d.x, c * amp * k * d.y);
       }
       void main() {
-        vec2 p = vW.xz;
         float t = uTime;
+        // where the view ray meets the real surface of the water (the plane is held a little above it)
+        vec3 V = normalize(cameraPosition - vW);
+        vec3 ray = -V;
+        float reach = (uLevel - cameraPosition.y) / min(ray.y, -0.02);
+        vec2 p = cameraPosition.xz + ray.xz * max(reach, 0.0);
+        float dist = length(cameraPosition - vW);
+
+        // --- the water's edge: tide, plus each wave running up the sand and draining back ---
+        float crest;
+        float wave = waveHeight(p, t, crest);
+        float sand = sandAt(p);
+        float restDepth = uLevel - sand;
+        // waves grow as the water shoals, and are only there when there is surf
+        float shoal = 1.0 - smoothstep(2.2, 6.0, restDepth);
+        float surf = clamp(uSurf, 0.0, 1.0);
+        float lift = ${RUNUP.toFixed(2)} * surf * shoal * wave - 0.04 * surf * shoal;
+        float depth = uLevel + lift - sand;
+        // a calm sea still laps a little at the edge
+        float lap = 0.5 + 0.5 * sin(t * 0.9 + p.x * 0.11 + vnoise(p * 0.2) * 4.0);
+        depth += (0.012 + 0.018 * lap) * (1.0 - surf * 0.5);
+
+        // --- the surface ---
         float e = 0.35;
         float h0 = height(p, t);
         float hx = height(p + vec2(e, 0.0), t);
         float hz = height(p + vec2(0.0, e), t);
-        // the wind roughens it: the same ripples, tilted harder
-        float chop = 1.3 * (0.6 + uWind * 0.8);
-        vec3 V = normalize(cameraPosition - vW);
-        float dist = length(cameraPosition - vW);
+        float seaState = clamp(0.25 + uSea * 0.75 + (uWind - 0.4) * 0.6, 0.0, 1.0);
+        float chop = 1.3 * (0.6 + uWind * 0.8) * (0.28 + 0.72 * seaState);
         float near = 1.0 - smoothstep(90.0, 420.0, dist);
-        float rough = 0.7 + uWind * 1.1;
-        vec3 sw = swellWave(p, t, vec2(0.18, -1.0), 26.0, 0.62, 0.35) * 1.0;
-        sw += swellWave(p, t, vec2(-0.35, -1.0), 13.0, 0.30, 0.3);
-        sw += swellWave(p, t, vec2(0.55, -0.8), 7.0, 0.14, 0.0) * mix(0.4, 1.0, near);
+        float rough = (0.7 + uWind * 1.1) * (0.2 + 0.8 * seaState);
+        // the long swell is as big as the sea is: a flat day has next to none
+        float big = 0.06 + 0.94 * uSea;
+        vec3 sw = swellWave(p, t, vec2(0.18, -1.0), 26.0, 0.62, 0.35) * big;
+        sw += swellWave(p, t, vec2(-0.35, -1.0), 13.0, 0.30, 0.3) * big;
+        sw += swellWave(p, t, vec2(0.55, -0.8), 7.0, 0.14, 0.0) * mix(0.4, 1.0, near) * (0.2 + 0.8 * seaState);
         sw += swellWave(p, t, vec2(-0.7, -0.6), 3.6, 0.05 * rough, 0.0) * near;
         vec3 n = normalize(vec3(-(hx - h0) * chop - sw.y * rough, 1.0, -(hz - h0) * chop - sw.z * rough));
         float swellH = sw.x;
-        float depth = clamp((vW.z - uShore) / 46.0, 0.0, 1.0);
-        vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 1.0, pow(depth, 0.6)));
+
+        float deepK = clamp(restDepth / 3.6, 0.0, 1.0);
+        vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 1.0, pow(deepK, 0.6)));
         float lightK = mix(1.0, 0.18, uNight);
         body *= lightK;
         // under cloud the water loses its colour and goes slate
@@ -321,20 +374,40 @@ export function sea(shore: number): THREE.ShaderMaterial {
         // sparkle on the crests
         float sp = smoothstep(0.93, 1.0, vnoise(p * 2.2 + vec2(t * 0.8, -t * 0.5))) * (1.0 - uNight * 0.7);
         col += uSunCol * sp * 0.18 * (1.0 - uGloom * 0.9);
-        // whitecaps: the tops of the biggest swells break into streaky foam, more in wind
-        float crest = smoothstep(0.55, 1.05, swellH + vnoise(p * 0.9 + vec2(t * 0.5, t * 0.3)) * 0.45);
-        crest *= (0.15 + uWind * 0.85) * smoothstep(0.1, 0.4, depth) * (1.0 - uGloom * 0.3);
-        col = mix(col, vec3(0.9, 0.95, 0.97) * mix(1.0, 0.3, uNight), clamp(crest, 0.0, 1.0) * 0.7);
-        // foam where the water meets the sand: a band that breathes in and out
-        float edge = vW.z - uShore;
-        float breathe = 0.5 + 0.5 * sin(t * 1.1 + p.x * 0.09 + vnoise(p * 0.3) * 3.0);
-        float lap = 1.4 + breathe * 2.2;
-        float foam = smoothstep(lap, lap - 1.1, edge) * smoothstep(-0.5, 0.2, edge);
-        foam *= 0.55 + 0.45 * vnoise(p * 2.7 + t * 0.4);
-        col = mix(col, vec3(0.92, 0.96, 0.97) * mix(1.0, 0.35, uNight), clamp(foam, 0.0, 1.0) * 0.85);
-        float alpha = mix(0.38, 0.96, smoothstep(0.0, 0.16, depth));
-        alpha = max(alpha, foam * 0.9);
-        alpha *= smoothstep(-1.0, 0.6, edge);
+
+        vec3 foamCol = vec3(0.92, 0.96, 0.97) * mix(1.0, 0.35, uNight) * mix(1.0, 0.8, uGloom);
+        float lace = 0.45 + 0.55 * vnoise(p * 2.7 + t * 0.35);
+        // whitecaps out at sea: the tops of the biggest swells break into streaky foam, only when it is rough
+        float cap = smoothstep(0.55, 1.05, swellH + vnoise(p * 0.9 + vec2(t * 0.5, t * 0.3)) * 0.45);
+        cap *= smoothstep(0.55, 1.0, seaState) * smoothstep(0.1, 0.4, restDepth) * (1.0 - uGloom * 0.3);
+        col = mix(col, foamCol, clamp(cap, 0.0, 1.0) * 0.6);
+        // the breakers: a line of white where each wave turns over, in the shallows
+        float breakZone = smoothstep(0.15, 0.5, restDepth) * (1.0 - smoothstep(1.2, 2.3, restDepth));
+        float broken = smoothstep(0.35, 0.9, crest) * breakZone * surf;
+        float behind;
+        {
+          float c2;
+          waveHeight(p + vec2(0.0, ${(WAVE_LEN * 0.2).toFixed(2)}), t, c2);
+          behind = smoothstep(0.2, 0.8, c2) * (1.0 - smoothstep(0.9, 2.6, restDepth)) * surf;
+        }
+        float patchy = 0.55 + 0.45 * vnoise(p * vec2(0.5, 1.2) + vec2(0.0, t * 0.2));
+        col = mix(col, foamCol, clamp((broken * 0.95 + behind * 0.5 * lace) * patchy, 0.0, 1.0));
+        // foam on the leading edge of the water as it runs up, and the lace it leaves
+        float edgeFoam = smoothstep(0.1, 0.0, depth) * (0.4 + 0.6 * surf) + smoothstep(0.35, 0.02, depth) * surf * 0.5 * lace;
+        col = mix(col, foamCol, clamp(edgeFoam * lace * 1.2, 0.0, 1.0) * 0.85);
+
+        float alpha = mix(0.34, 0.96, smoothstep(0.0, 1.1, depth));
+        alpha = max(alpha, clamp(broken + behind * 0.5, 0.0, 1.0) * 0.8);
+        alpha = max(alpha, edgeFoam * lace * 0.9);
+        alpha *= smoothstep(0.0, 0.035, depth);
+
+        // the sand the water has just left is dark and shiny for a while
+        float wetBand = ${WET.toFixed(2)} + 0.1 * surf;
+        float wet = smoothstep(-wetBand, 0.0, depth) * (1.0 - smoothstep(0.0, 0.02, depth));
+        vec3 wetCol = mix(vec3(0.36, 0.31, 0.22), sky * 0.5, 0.18) * mix(1.0, 0.25, uNight);
+        wetCol = mix(wetCol, vec3(dot(wetCol, vec3(0.33))) * 0.9, uGloom * 0.5);
+        col = mix(col, wetCol, wet);
+        alpha = max(alpha, wet * 0.55);
         gl_FragColor = vec4(col, alpha);
         #include <fog_fragment>
       }

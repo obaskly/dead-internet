@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { WORLD, type TownCompanion, type TownGrave, type TownLayout, type TownPerson } from "@/lib/town";
 import { CATS, type CatId, type CatInfo } from "@/lib/townCats";
+import { TIDE_HIGH, TIDE_LOW, surfFor, tideFor } from "@/lib/tide";
 import { isWeatherKind, lampLevel, presetWeather, weatherFor, type Weather } from "@/lib/weather";
 import { buildBuildings, type Buildings } from "./town/buildings";
 import { buildGround, type Ground } from "./town/ground";
@@ -84,6 +85,8 @@ export class TownScene {
   /** the sky over the town right now (from the date, unless the address asks for a particular one) */
   private wx: Weather = weatherFor(0);
   private wxForced: Weather | null = null;
+  /** a particular tide (0 low .. 1 high) and surf (0 flat .. 1 big) to look at, for the address bar and the tests */
+  private seaForced: { tide: number | null; surf: number | null; sea: number | null } = { tide: null, surf: null, sea: null };
   private lastDamp = -1;
   private props: Props;
   private sky = new Sky();
@@ -147,6 +150,12 @@ export class TownScene {
     this.tier = this.locked ? Number(q) : this.coarse ? 2 : 0;
     const wq = new URLSearchParams(location.search).get("weather");
     if (isWeatherKind(wq)) this.wxForced = presetWeather(wq);
+    const num = (k: string): number | null => {
+      const v = new URLSearchParams(location.search).get(k);
+      const n = v === null || v === "" ? NaN : Number(v);
+      return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : null;
+    };
+    this.seaForced = { tide: num("tide"), surf: num("surf"), sea: num("sea") };
 
     this.renderer = new THREE.WebGLRenderer({ antialias: !this.coarse, powerPreference: "high-performance" });
     this.renderer.shadowMap.enabled = TIERS[this.tier].shadow > 0;
@@ -338,6 +347,7 @@ export class TownScene {
     const wx = (this.wx = this.wxForced ?? weatherFor(at));
     const L = this.sky.update(at, wx);
     U.gloom.value = Math.max(wx.gloom, wx.mist * 0.6);
+    this.applySea(at);
     const lamp = lampLevel(L.night, Math.max(wx.gloom, wx.mist * 0.6));
     U.lamp.value = lamp;
     this.smoke.tint(L.night);
@@ -357,6 +367,25 @@ export class TownScene {
       this.buildings.setLights(lamp, lit.awake, lit.busy);
       this.smoke.setActive(at, L.night, lit.awake, lit.busy, wx.gloom);
     }
+  }
+
+  /** The water: how high the tide stands and how much surf is running, from the date unless the address asks for something particular. */
+  private applySea(at: number) {
+    const u = (this.ground.sea.material as THREE.ShaderMaterial).uniforms;
+    const f = this.seaForced;
+    const tide = tideFor(at);
+    const surf = surfFor(at);
+    u.uLevel.value = f.tide === null ? tide.level : TIDE_LOW + (TIDE_HIGH - TIDE_LOW) * f.tide;
+    u.uSea.value = f.sea ?? surf.sea;
+    u.uSurf.value = f.surf ?? (f.sea !== null ? f.sea * (0.1 + 0.9 * surf.set) : surf.now);
+  }
+
+  /** What the water is doing now, for the corner of the screen. */
+  seaNow(): { label: string; level: number; surf: number } {
+    const at = this.now + (performance.now() - this.nowAt);
+    const t = tideFor(at);
+    const u = (this.ground.sea.material as THREE.ShaderMaterial).uniforms;
+    return { label: t.label, level: u.uLevel.value, surf: u.uSurf.value };
   }
 
   /** Keep the sun's shadow box over what the camera is looking at: the closer in, the sharper. */

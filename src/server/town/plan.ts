@@ -99,7 +99,7 @@ export const STREETS: StreetDef[] = [
   { id: "pier-walk", name: "Pier Walk", kind: "path", width: 5, pts: [[14, 62], [14, SHORE]] },
   // Brightwater
   { id: "brightwater-drive", name: "Brightwater Drive", kind: "street", width: 5, pts: [[-130, 38], [-72, 38]], lots: "ab" },
-  { id: "beach-steps", name: "Beach Steps", kind: "path", width: 4, pts: [[-104, 62], [-104, SHORE - 3]] },
+  { id: "beach-steps", name: "Beach Steps", kind: "path", width: 4, pts: [[-104, 62], [-104, SHORE - 5]] },
   // Westfield: the new estate
   { id: "westfield-road", name: "Westfield Road", kind: "street", width: 5, pts: [[-128, -14], [-72, -14]], lots: "ab" },
   { id: "larch-close", name: "Larch Close", kind: "lane", width: 4, pts: [[-98, -42], [-98, -14]], lots: "ab" },
@@ -134,7 +134,7 @@ export interface PlaceDef {
 /** Order matters: places are put down first, in this order. Append new places at the END. */
 export const PLACE_DEFS: PlaceDef[] = [
   { id: "pier", name: "The Pier", district: "harbour", kind: "leisure", shape: "pier", w: 6, d: 26, h: 1, color: "#7a6448", fixed: { x: 14, z: SHORE + 13, rot: 0, via: "pier-walk" } },
-  { id: "beach", name: "Brightwater Beach", district: "brightwater", kind: "leisure", shape: "beach", w: 34, d: 9, h: 0.2, color: "#d8c79a", fixed: { x: -104, z: SHORE + 0.5, rot: 0, via: "beach-steps" } },
+  { id: "beach", name: "Brightwater Beach", district: "brightwater", kind: "leisure", shape: "beach", w: 72, d: 10, h: 0.2, color: "#d8c79a", fixed: { x: -104, z: SHORE - 2, rot: 0, via: "beach-steps" } },
   { id: "lumen", name: "Lumen Labs", district: "harbour", kind: "work", shape: "tower", w: 10, d: 9, h: 16, color: "#6ee7d8", anchor: { street: "promenade", at: [34, S], side: "b" } },
   { id: "port", name: "Port Authority", district: "harbour", kind: "work", shape: "block", w: 12, d: 9, h: 9, color: "#8aa1b1", anchor: { street: "promenade", at: [44, S], side: "b" } },
   { id: "hotel", name: "Harbourview Hotel", district: "harbour", kind: "work", shape: "tower", w: 11, d: 10, h: 20, color: "#d9c39a", anchor: { street: "vesper", at: [-8, 50], side: "b" } },

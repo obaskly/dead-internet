@@ -2,6 +2,7 @@ import { TRUCK, type TownPlace } from "@/lib/town";
 import type { Batch } from "./batch";
 import { shade } from "./batch";
 import { BRICK, IRON, STONE, TIMBER, awning, bench, cloth, flagpole, glowAt, lettering, neon, pickets, railing, type Ctx } from "./facade";
+import { sandY } from "./beach";
 import { PIER_Y } from "./ground";
 
 /**
@@ -199,71 +200,213 @@ const HUTS = ["#e8c6c0", "#a8d0d8", "#f0dca0", "#c0d8b0", "#d8b8d8"];
 
 function beach(c: Ctx, f: Batch, p: TownPlace) {
   const b = c.b;
-  const hw = p.w / 2;
-  const hd = p.d / 2;
-  // a row of beach huts along the landward edge, shut up for the season
-  for (let i = 0; i < 5; i++) {
-    const x = -hw + 4 + i * 6.3;
+  // everything below is in the place's own frame: x along the shore (the steps from the promenade are at 0), z toward the sea; the place
+  // covers x -36..36 and z -5..5, and the sand's height at a point is `sy(z)`
+  const z0 = p.z;
+  const sy = (z: number) => sandY(z0 + z);
+
+  // --- the back of the beach: beach huts in two rows with a gap at the steps, a kiosk, a fence against the dune at either end ---
+  const hut = (x: number, i: number) => {
     const col = HUTS[i % HUTS.length];
-    b.box(x, 0.35, -hd - 0.4, 2.1, 2.2, 1.9, col);
-    b.box(x, 0.15, -hd - 0.4, 2.3, 0.3, 2.1, "#8a7a62");
-    b.gable(x, 2.55, -hd - 0.4, 2.1, 1.9, 0.6, shade(col, 0.72), col, 0.2, 0.18);
-    b.box(x - 0.35, 0.35, -hd + 0.57, 0.7, 1.7, 0.06, shade(col, 0.6));
-    b.box(x + 0.5, 1.4, -hd + 0.58, 0.5, 0.5, 0.04, shade(col, 0.55));
-    b.ball(x - 0.12, 1.05, -hd + 0.62, 0.05, 0.05, 0.05, "#d9b45a");
-    b.box(x, 0.0, -hd + 1.05, 0.5, 0.06, 0.4, "#6b6254");
-    // a padlock on a hasp
-    b.box(x - 0.12, 0.95, -hd + 0.62, 0.1, 0.12, 0.05, IRON);
+    const z = -3.3;
+    b.box(x, 0.35, z, 2.1, 2.2, 1.9, col);
+    b.box(x, 0.15, z, 2.3, 0.3, 2.1, "#8a7a62");
+    b.gable(x, 2.55, z, 2.1, 1.9, 0.6, shade(col, 0.72), col, 0.2, 0.18);
+    b.box(x - 0.35, 0.35, z + 0.97, 0.7, 1.7, 0.06, shade(col, 0.6));
+    b.box(x + 0.5, 1.4, z + 0.98, 0.5, 0.5, 0.04, shade(col, 0.55));
+    b.ball(x - 0.12, 1.05, z + 1.02, 0.05, 0.05, 0.05, "#d9b45a");
+    b.box(x - 0.12, 0.95, z + 1.02, 0.1, 0.12, 0.05, IRON);
+    b.box(x, 0.0, z + 1.5, 0.9, 0.06, 0.5, "#6b6254");
+  };
+  let k = 0;
+  for (const x of [-34, -29, -24, -19, -14, -9, -5]) hut(x, k++);
+  for (const x of [14, 19, 24]) hut(x, k++);
+
+  // the kiosk: ice cream and cold drinks, a striped awning, a counter and a few tables
+  {
+    const x = 6;
+    const z = -3.3;
+    b.box(x, 0.0, z, 4.2, 2.6, 2.6, "#f1ecde");
+    b.box(x, 2.6, z, 4.6, 0.18, 3.0, "#2f7ea0");
+    b.box(x, 0.0, z + 1.32, 3.0, 1.0, 0.08, "#2f7ea0");
+    b.box(x, 1.1, z + 1.34, 3.0, 0.08, 0.5, "#c9c1ae");
+    b.box(x, 1.2, z + 1.34, 2.6, 1.0, 0.03, "#23323a");
+    awning(b, x, 2.45, z + 1.5, 4.2, 1.1, 0.5, "#e0566b", "#f4efe4", 8);
+    b.cyl(x + 1.7, 2.8, z + 1.0, 0.28, 0.0, 0.5, 8, "#f2c14e");
+    b.cyl(x - 1.7, 2.8, z + 1.0, 0.22, 0.0, 0.8, 8, "#f4efe4");
+    for (const [tx, tz, col] of [[x - 2.8, 0.1, "#e0566b"], [x + 3.2, 0.3, "#2f7ea0"]] as [number, number, string][]) {
+      b.cyl(tx, 0, tz, 0.05, 0.05, 0.75, 5, IRON);
+      b.cyl(tx, 0.75, tz, 0.5, 0.5, 0.05, 10, "#f4efe4");
+      b.cyl(tx, 1.25, tz, 1.15, 0.1, 0.3, 8, col);
+      b.cyl(tx, 0, tz, 0.03, 0.03, 1.55, 5, "#e8e4da");
+    }
+    // a bin and a foot shower by the steps
+    b.cyl(-2.4, 0, -3.3, 0.28, 0.26, 0.8, 8, "#3f5a4a");
+    b.cyl(2.6, 0, -3.6, 0.04, 0.04, 2.2, 5, "#9aa09c");
+    b.box(2.6, 2.1, -3.4, 0.05, 0.05, 0.4, "#9aa09c");
+    b.cyl(2.6, 0, -3.6, 0.3, 0.3, 0.06, 8, "#8a8a84");
   }
-  // umbrellas, towels and what people leave on a beach
-  for (let i = 0; i < 7; i++) {
-    const x = -hw + 3 + c.r() * (p.w - 7);
-    const z = -hd + 3 + c.r() * (p.d - 5);
+  pickets(b, -36.2, -32.6, -4.2, 0.9, "#a49880");
+  pickets(b, 28.2, 36.4, -4.2, 0.9, "#a49880");
+  // dune grass: tufts of thin blades in clumps at both ends and in front of the huts
+  for (let i = 0; i < 70; i++) {
+    const west = i % 2 === 0;
+    const x = west ? -40 + c.r() * 8 : 28 + c.r() * 10;
+    const z = -4.6 + c.r() * 3.2;
+    const n = 4 + Math.floor(c.r() * 4);
+    for (let j = 0; j < n; j++) {
+      const a = c.r() * 6.28;
+      b.frustum(x + Math.cos(a) * 0.15, 0, z + Math.sin(a) * 0.15, 0.03, 0.03, 0.5 + c.r() * 0.5, 0.0, 0.0, j % 2 ? "#8c9a5a" : "#a3a867");
+    }
+  }
+
+  // --- a volleyball court: marked out in rope, a net with posts and antennae ---
+  {
+    const cx = -19;
+    const cz = 1.5;
+    const hl = 7;
+    const hwid = 3.5;
+    const line = "#f4f0e2";
+    const strip = (x0: number, z0_: number, x1: number, z1_: number) =>
+      f.floor([x0, z0_], [x1, z0_], [x1, z1_], [x0, z1_], 0.045, line);
+    strip(cx - hl, cz - hwid, cx + hl, cz - hwid + 0.07);
+    strip(cx - hl, cz + hwid - 0.07, cx + hl, cz + hwid);
+    strip(cx - hl, cz - hwid, cx - hl + 0.07, cz + hwid);
+    strip(cx + hl - 0.07, cz - hwid, cx + hl, cz + hwid);
+    // the net: posts at the sides, a white tape on top and a mesh below
+    for (const sz of [-hwid - 0.7, hwid + 0.7]) {
+      b.cyl(cx, 0, cz + sz, 0.07, 0.07, 2.45, 6, "#8a8f94");
+      b.box(cx, 0, cz + sz, 0.45, 0.06, 0.45, "#6b6254");
+    }
+    b.box(cx, 2.1, cz, 0.05, 0.1, hwid * 2 + 1.4, "#f4efe4");
+    b.box(cx, 1.28, cz, 0.03, 0.03, hwid * 2 + 1.4, "#d8d4c8");
+    for (let i = 0; i <= 28; i++) b.box(cx, 1.3, cz - hwid - 0.7 + (i * (hwid * 2 + 1.4)) / 28, 0.025, 0.8, 0.03, "#d8d4c8");
+    for (const sz of [-hwid, hwid]) b.box(cx, 1.3, cz + sz, 0.03, 1.1, 0.03, "#c0392b");
+    // the ball somebody left by the line
+    b.ball(cx + 4.8, 0.13, cz - hwid - 0.6, 0.13, 0.13, 0.13, "#f2c14e");
+    // marks where people have been running
+    for (let i = 0; i < 40; i++) {
+      const fx = cx + (c.r() - 0.5) * hl * 2;
+      const fz = cz + (c.r() - 0.5) * hwid * 2;
+      f.floor([fx - 0.18, fz - 0.1], [fx + 0.18, fz - 0.1], [fx + 0.18, fz + 0.1], [fx - 0.18, fz + 0.1], 0.04, "#d1c394");
+    }
+  }
+
+  // --- the sunbathing area: sunbeds under umbrellas, towels laid straight on the sand, a cool box ---
+  const bed = (x: number, z: number, rot: number, col: string) => {
+    b.frame(x, 0, z, rot, () => {
+      for (const sx of [-0.28, 0.28]) for (const sz of [-0.8, 0.8]) b.box(sx, 0.0, sz, 0.05, 0.22, 0.05, "#e8e4da");
+      b.box(0, 0.22, 0.1, 0.68, 0.08, 1.35, col);
+      b.box(0, 0.22, -0.2, 0.68, 0.1, 0.02, "#f4efe4");
+      // the back, propped up: two sides of a slanted board
+      b.quad([-0.34, 0.28, -0.55], [0.34, 0.28, -0.55], [0.34, 0.8, -0.95], [-0.34, 0.8, -0.95], col);
+      b.quad([-0.34, 0.8, -0.95], [0.34, 0.8, -0.95], [0.34, 0.28, -0.55], [-0.34, 0.28, -0.55], shade(col, 0.6));
+    });
+  };
+  const umbrella = (x: number, z: number, col: string) => {
+    b.cyl(x, 0, z, 0.04, 0.03, 2.1, 5, "#e8e4da");
+    b.cyl(x, 1.8, z, 1.3, 0.12, 0.45, 8, col);
+    b.cyl(x, 1.8, z, 1.33, 1.3, 0.06, 8, "#f4efe4");
+    b.ball(x, 2.26, z, 0.07, 0.07, 0.07, "#f4efe4");
+  };
+  const towel = (x: number, z: number, rot: number, col: string, w = 0.8, l = 1.8) => {
+    const ca = Math.cos(rot);
+    const sa = Math.sin(rot);
+    const pt = (u: number, v: number): [number, number] => [x + u * ca + v * sa, z - u * sa + v * ca];
+    f.floor(pt(-w / 2, -l / 2), pt(w / 2, -l / 2), pt(w / 2, l / 2), pt(-w / 2, l / 2), 0.05, col);
+    f.floor(pt(-w / 2, -l / 2 + 0.1), pt(w / 2, -l / 2 + 0.1), pt(w / 2, -l / 2 + 0.22), pt(-w / 2, -l / 2 + 0.22), 0.055, "#f4efe4");
+  };
+  const camps: [number, number, number][] = [[-5, 2.6, 0], [1, 1.2, 1], [9.4, 2.4, 2], [17.5, 1.4, 3], [25, 2.8, 4], [30.2, 0.8, 5], [-9.5, 4, 1]];
+  camps.forEach(([x, z, i], n) => {
     const col = UMBRELLA[i % UMBRELLA.length];
-    b.cyl(x, 0, z, 0.04, 0.03, 2.0, 5, "#e8e4da");
-    b.cyl(x, 1.7, z, 1.25, 0.12, 0.45, 8, col);
-    b.cyl(x, 1.7, z, 1.28, 1.25, 0.06, 8, "#f4efe4");
-    b.ball(x, 2.16, z, 0.07, 0.07, 0.07, "#f4efe4");
-    const tw = 1.9;
-    const th = 0.85;
-    const a = c.r() * 0.8 - 0.4;
-    const tx = x + 0.4;
-    const tz = z + 1.5;
-    f.floor([tx - tw / 2, tz - th / 2 + a * 0.4], [tx + tw / 2, tz - th / 2 - a * 0.4], [tx + tw / 2, tz + th / 2 - a * 0.4], [tx - tw / 2, tz + th / 2 + a * 0.4], 0.07, col);
-    f.floor([tx - tw / 2 + 0.3, tz - th / 2 + a * 0.4], [tx - tw / 2 + 0.45, tz - th / 2 + a * 0.4], [tx - tw / 2 + 0.45, tz + th / 2 + a * 0.4], [tx - tw / 2 + 0.3, tz + th / 2 + a * 0.4], 0.075, "#f4efe4");
+    umbrella(x, z, col);
+    if (n % 2 === 0) {
+      bed(x - 0.9, z + 0.9, 0.12, col);
+      bed(x + 0.9, z + 0.9, -0.1, col);
+    } else {
+      towel(x - 0.5, z + 1.0, 1.45 + c.r() * 0.3, col);
+      towel(x + 0.7, z + 0.9, 1.7 - c.r() * 0.3, UMBRELLA[(i + 2) % UMBRELLA.length]);
+    }
+    // bag, flip-flops, a cool box, a bottle
+    b.box(x + 0.25, 0.0, z + 0.2, 0.38, 0.3, 0.26, "#3f6a8c");
+    f.floor([x - 1.4, z + 1.9], [x - 1.2, z + 1.9], [x - 1.2, z + 2.2], [x - 1.4, z + 2.2], 0.06, "#3f9aa0");
+  });
+  // towels on their own, people lying in the sun without a shade
+  const lone: [number, number, number][] = [[-12, 3.4, 0.2], [12.5, 3.7, 1.3], [21, 3.3, 0.6], [33.5, 2.6, 1.0], [-1, 4.2, 0.1], [4, 4, 1.5]];
+  lone.forEach(([x, z, r], n) => towel(x, z, r, UMBRELLA[(n + 3) % UMBRELLA.length], 0.8, 1.75));
+
+  // --- lifeguard tower and hut at the east end ---
+  {
+    const lx = 32.5;
+    const lz = 3.2;
+    for (const sx of [-0.7, 0.7]) for (const sz of [-0.6, 0.6]) b.box(lx + sx, 0, lz + sz, 0.12, 2.1, 0.12, "#e8e4da");
+    for (const sz of [-0.6, 0.6]) b.box(lx, 0.9, lz + sz, 1.6, 0.06, 0.06, "#c9c9c4");
+    b.box(lx, 1.85, lz, 1.7, 0.1, 1.5, "#c0392b");
+    b.box(lx, 1.95, lz - 0.7, 1.7, 0.95, 0.08, "#e8e4da");
+    for (const sx of [-0.78, 0.78]) b.box(lx + sx, 1.95, lz, 0.06, 0.8, 1.4, "#e8e4da");
+    for (let i = 0; i < 4; i++) b.box(lx, 0.25 + i * 0.45, lz + 1.0, 0.8, 0.05, 0.3, "#e8e4da");
+    b.frustum(lx, 3.0, lz, 1.05, 0.95, 0.35, 0.1, 0.1, "#c0392b");
+    b.box(lx, 2.2, lz - 0.7, 0.06, 0.8, 0.06, "#c9c9c4");
+    flagpole(b, lx + 1.0, 1.95, lz - 0.7, 1.7, "#c0392b");
+    // a rescue buoy and a board on the posts
+    b.ball(lx - 1.1, 1.2, lz + 0.7, 0.34, 0.34, 0.12, "#c0392b");
+    b.box(lx + 0.4, 0.2, lz + 1.9, 0.22, 0.06, 1.9, "#f2c14e");
   }
-  // lifeguard chair
-  const lx = hw - 5;
-  const lz = 0;
-  for (const sx of [-0.6, 0.6]) for (const sz of [-0.5, 0.5]) b.box(lx + sx, 0, lz + sz, 0.1, 2.0, 0.1, "#e8e4da");
-  b.box(lx, 1.8, lz, 1.5, 0.1, 1.3, "#c0392b");
-  b.box(lx, 1.9, lz - 0.6, 1.5, 0.9, 0.08, "#e8e4da");
-  for (let i = 0; i < 4; i++) b.box(lx, 0.25 + i * 0.45, lz + 0.8, 0.8, 0.05, 0.3, "#e8e4da");
-  b.frustum(lx, 3.0, lz, 1.0, 0.9, 0.35, 0.1, 0.1, "#c0392b");
-  b.box(lx, 2.2, lz - 0.55, 0.06, 0.8, 0.06, "#c9c9c4");
-  flagpole(b, lx + 0.9, 1.9, lz - 0.55, 1.6, "#c0392b");
-  // a volleyball net
-  const nx = -hw + 10;
-  for (const sx of [-2.2, 2.2]) b.box(nx + sx, 0, 0, 0.1, 2.4, 0.1, "#8a6a42");
-  b.box(nx, 2.1, 0, 4.4, 0.1, 0.05, "#f4efe4");
-  for (let i = 0; i < 17; i++) b.box(nx - 2.0 + i * 0.25, 1.3, 0, 0.03, 0.8, 0.03, "#d8d4c8");
-  b.box(nx, 1.28, 0, 4.4, 0.03, 0.03, "#d8d4c8");
-  // a sandcastle somebody built and the tide has not taken
-  const cx = -3;
-  const cz = hd - 1.5;
-  b.frustum(cx, 0, cz, 0.9, 0.9, 0.45, 0.7, 0.7, "#d8c28a");
-  for (const [dx, dz] of [[-0.7, -0.7], [0.7, -0.7], [-0.7, 0.7], [0.7, 0.7]]) {
-    b.frustum(cx + dx, 0, cz + dz, 0.26, 0.26, 0.85, 0.2, 0.2, "#d4bc80");
-    b.frustum(cx + dx, 0.85, cz + dz, 0.2, 0.2, 0.12, 0.0, 0.0, "#d4bc80");
+  // a lifeguard hut behind it, with a flag mast for the day's flag
+  {
+    const x = 29.4;
+    const z = -3.3;
+    b.box(x, 0, z, 2.6, 2.1, 2.2, "#f1ecde");
+    b.box(x, 2.1, z, 2.9, 0.16, 2.5, "#c0392b");
+    b.box(x - 0.5, 0, z + 1.12, 0.8, 1.7, 0.06, "#8a3a30");
+    b.box(x + 0.7, 1.1, z + 1.12, 0.7, 0.6, 0.05, "#23323a");
+    flagpole(b, x + 1.3, 2.2, z - 0.7, 2.2, "#3f9a6b");
   }
-  b.box(cx, 0.4, cz, 0.04, 0.6, 0.04, "#8a6a42");
-  cloth(b, cx + 0.02, 0.8, cz, 0.3, 0.2, "#e0566b");
-  // driftwood, a pail, a forgotten flip-flop
-  b.frame(hw - 9, 0, hd - 1.2, 0.5, () => b.box(0, 0.05, 0, 2.4, 0.22, 0.28, "#9a8a70"));
-  b.cyl(cx + 2.4, 0, cz + 0.2, 0.2, 0.16, 0.3, 8, "#e0566b");
-  f.floor([cx + 3.4, cz - 0.3], [cx + 3.7, cz - 0.3], [cx + 3.7, cz + 0.3], [cx + 3.4, cz + 0.3], 0.07, "#3f9aa0");
-  // a wooden stair from the promenade, with a handrail
-  for (let i = 0; i < 4; i++) b.box(-hw + 1.0, 0, -hd - 1.2 + i * 0.55, 1.8, 0.1 + 0.0 * i, 0.5, "#8a7a62");
+
+  // --- what the sea leaves: a ragged line of weed, shell and wood a little above the water, and the boulders at either end ---
+  const wrack = ["#4f4630", "#5d513a", "#6e6046", "#3f4a3a"];
+  for (let i = 0; i < 90; i++) {
+    const x = -38 + c.r() * 76;
+    const z = 6.2 + (c.r() - 0.5) * 2.4 + Math.sin(x * 0.19) * 0.9 + (c.r() - 0.5) * 0.8;
+    const w = 0.15 + c.r() * 0.45;
+    const l = 0.1 + c.r() * 0.3;
+    const y = sy(z) + 0.035;
+    f.floor([x - w, z - l], [x + w, z - l * 0.8], [x + w * 0.8, z + l], [x - w, z + l * 0.9], y, wrack[i % wrack.length]);
+  }
+  for (let i = 0; i < 60; i++) {
+    const x = -38 + c.r() * 76;
+    const z = 3 + c.r() * 5;
+    f.floor([x, z], [x + 0.06, z], [x + 0.06, z + 0.05], [x, z + 0.05], sy(z) + 0.05, i % 3 ? "#f2ece0" : "#e6c9c0");
+  }
+  for (const [x, z, r, l] of [[-24, 6.4, 0.2, 2.6], [-6, 7.1, 1.1, 1.8], [11, 6.7, 0.4, 3.0], [22.5, 7.0, 2.7, 2.0], [-33, 6.2, 0.5, 2.2]] as [number, number, number, number][]) {
+    b.frame(x, sy(z) - 0.02, z, r, () => {
+      b.box(0, 0.05, 0, l, 0.2, 0.26, "#9a8a70");
+      b.box(l * 0.18, 0.2, 0.08, l * 0.45, 0.1, 0.16, "#887a62");
+    });
+  }
+  // rocks in a heap at the west end where the beach meets the wall, and a rock-armoured groyne at the east end
+  const rock = (x: number, z: number, r: number, i: number) => {
+    const y = sy(z);
+    b.ball(x, y + r * 0.35, z, r * (1 + 0.2 * Math.sin(i * 2.3)), r * 0.75, r * (0.9 + 0.2 * Math.cos(i * 1.7)), i % 3 === 0 ? "#6f7270" : i % 3 === 1 ? "#80827c" : "#5e615f", i);
+  };
+  for (let i = 0; i < 26; i++) {
+    const x = -46 + c.r() * 10 + c.r() * 2;
+    const z = -4 + c.r() * 13;
+    rock(x, z, 0.5 + c.r() * 0.9, i);
+  }
+  for (let j = 0; j < 14; j++) {
+    const z = 4.6 + j * 1.6;
+    const sink = Math.max(0, (z - 14) * 0.05);
+    for (const dx of [-0.5, 0.5]) rock(38.4 + dx + (c.r() - 0.5) * 0.4, z + (c.r() - 0.5) * 0.4, 0.55 + c.r() * 0.35 - sink, j * 2 + (dx > 0 ? 1 : 0));
+    rock(38.4, z, 0.7 + c.r() * 0.3 - sink * 0.5, j + 40);
+  }
+  // the timber top of the groyne, stepping down as the sand falls
+  for (let j = 0; j < 12; j++) {
+    const z = 4.6 + j * 1.6;
+    const y = sy(z);
+    b.box(38.4, y + 0.1, z, 0.5, 0.8, 1.2, "#6a5a42");
+    b.box(38.4, y + 0.9, z, 0.8, 0.07, 1.3, "#8a7a62");
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -28,8 +28,8 @@ function spotAt(p: TownPlace, who: string): { x: number; z: number } {
     const a = (r() - 0.5) * (p.w - 2);
     const b = (r() - 0.5) * (p.d - 2);
     const z = p.z - Math.sin(p.rot) * a + Math.cos(p.rot) * b;
-    // the beach straddles the shoreline: people stand on the sand, not in the water
-    return { x: p.x + Math.cos(p.rot) * a + Math.sin(p.rot) * b, z: p.shape === "beach" ? Math.min(z, WORLD.shore - 0.8) : z };
+    // the beach is dry sand to the seaward edge of the place: people stand on it, never in the swash
+    return { x: p.x + Math.cos(p.rot) * a + Math.sin(p.rot) * b, z: p.shape === "beach" ? Math.min(z, WORLD.shore + 2.8) : z };
   }
   const fx = Math.sin(p.rot);
   const fz = Math.cos(p.rot);
