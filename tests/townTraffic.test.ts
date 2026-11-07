@@ -344,11 +344,9 @@ describe("the traffic plan", () => {
     expect(worst).toBeGreaterThan(20);
   });
 
-  it("spaces the cars evenly and gives them one speed, so none ever catches another", () => {
-    expect(p.cars.length).toBe(3);
-    expect(new Set(p.cars.map((c) => c.speed)).size).toBe(1);
-    const gaps = p.cars.map((c, i) => (p.cars[(i + 1) % p.cars.length].phase - c.phase + p.car.length) % p.car.length);
-    for (const g of gaps) expect(g).toBeGreaterThan(p.car.length / 3 - 1e-6);
+  it("plans no ambient cars: a car on the road is somebody's, drawn by the rides", () => {
+    expect("cars" in p).toBe(false);
+    expect(p.car.length).toBeGreaterThan(100);
   });
 
   it("can tell when a point is near a lane", () => {

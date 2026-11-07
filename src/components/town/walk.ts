@@ -49,8 +49,14 @@ export class Router {
     return (this.width.get(a * this.n + b) ?? 7) / 2 + PAVEMENT * 0.5;
   }
 
-  /** Walking points for a path of nodes, kept to the right-hand side of the road. */
-  private pavement(ns: number[]): Pt[] {
+  /** How far from the middle of a road a vehicle drives: a quarter of its width, which is the middle of the right-hand lane. */
+  private laneOffset(a: number, b: number): number {
+    return Math.max(1.2, (this.width.get(a * this.n + b) ?? 7) / 4);
+  }
+
+  /** Walking points for a path of nodes, kept to the right-hand side of the road (or, for a vehicle, to the middle of its lane). */
+  private pavement(ns: number[], lane = false): Pt[] {
+    const half = (a: number, b: number): number => (lane ? this.laneOffset(a, b) : this.half(a, b));
     const nodes = this.layout.nodes;
     const out: Pt[] = [];
     for (let i = 0; i < ns.length; i++) {
@@ -61,7 +67,7 @@ export class Router {
         const [ax, az] = nodes[ns[i === 0 ? 0 : i - 1]];
         const [bx, bz] = nodes[ns[i === 0 ? 1 : i]];
         const d = unit(bx - ax, bz - az);
-        const o = this.half(ns[i === 0 ? 0 : i - 1], ns[i === 0 ? 1 : i]);
+        const o = half(ns[i === 0 ? 0 : i - 1], ns[i === 0 ? 1 : i]);
         ox = -d.z * o;
         oz = d.x * o;
       } else {
@@ -69,8 +75,8 @@ export class Router {
         const [bx, bz] = nodes[ns[i + 1]];
         const d1 = unit(px - ax, pz - az);
         const d2 = unit(bx - px, bz - pz);
-        const o1 = this.half(ns[i - 1], ns[i]);
-        const o2 = this.half(ns[i], ns[i + 1]);
+        const o1 = half(ns[i - 1], ns[i]);
+        const o2 = half(ns[i], ns[i + 1]);
         const n1 = { x: -d1.z, z: d1.x };
         const n2 = { x: -d2.z, z: d2.x };
         // where the two offset lines meet; capped so a sharp corner can't throw the walker far out
@@ -105,6 +111,23 @@ export class Router {
   }
 
   /**
+   * The way a vehicle takes between two road nodes: the middle of its right-hand lane, junction by junction, with the corners rounded off.
+   * Empty when the two are the same node. Does not include where it starts or stops: the caller adds those.
+   */
+  laneRoute(fromNode: number, toNode: number): Pt[] {
+    if (fromNode === toNode) return [];
+    const ns = findPath(this.graph, fromNode, toNode);
+    if (ns.length < 2) return [];
+    const pts = this.pavement(ns, true);
+    const out: Pt[] = [];
+    for (const p of pts) {
+      const last = out[out.length - 1];
+      if (!last || Math.hypot(p.x - last.x, p.z - last.z) > 0.35) out.push(p);
+    }
+    return rounded(out);
+  }
+
+  /**
    * The way from a spot to another. `fromNode` is the road node in front of where they are, if known (the door they just came out of);
    * `toNode` the one in front of where they are going. Always ends exactly at `to`.
    */
@@ -133,4 +156,33 @@ export class Router {
     out.push(to);
     return out;
   }
+}
+
+/** Cut the corners of a path twice (Chaikin), keeping both ends, so a vehicle turns through a junction instead of pivoting on it. */
+export function rounded(pts: Pt[]): Pt[] {
+  let cur = pts;
+  for (let round = 0; round < 2; round++) {
+    if (cur.length < 3) return cur;
+    const next: Pt[] = [cur[0]];
+    for (let i = 0; i < cur.length - 1; i++) {
+      const a = cur[i];
+      const b = cur[i + 1];
+      if (i > 0) next.push({ x: a.x * 0.75 + b.x * 0.25, z: a.z * 0.75 + b.z * 0.25 });
+      if (i < cur.length - 2) next.push({ x: a.x * 0.25 + b.x * 0.75, z: a.z * 0.25 + b.z * 0.75 });
+    }
+    next.push(cur[cur.length - 1]);
+    cur = next;
+  }
+  return cur;
+}
+
+/** The length of a path that starts at `from`. */
+export function pathLength(from: Pt, path: Pt[]): number {
+  let len = 0;
+  let a = from;
+  for (const p of path) {
+    len += Math.hypot(p.x - a.x, p.z - a.z);
+    a = p;
+  }
+  return len;
 }

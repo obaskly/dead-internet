@@ -8,6 +8,7 @@ import { seeded, workplaceFor } from "./layout";
 import { layoutFor, loadHomeRows } from "./homes";
 import { clearErrandMemo, errandNow, type ErrandDef } from "./errands";
 import { loadStints, stintAt, type Stint } from "./stints";
+import { ROAM_MS, rideOf } from "./vehicles";
 import { loadGatherings, type GatheringStint } from "./gatherings";
 
 /**
@@ -266,6 +267,8 @@ export interface Where {
   errand?: ErrandDef | null;
   /** the funeral, wedding or reception they are at, if that is why they are here */
   gathering?: GatheringStint | null;
+  /** out for a spin on their own vehicle with nowhere to be (the first stretch of a leisure outing, daytime and evening only) */
+  roam?: boolean;
 }
 
 export function workPlaceOf(c: Character, ctx: TownContext): TownPlace | null {
@@ -313,7 +316,12 @@ export function whereIs(c: Character, now: number, ctx: TownContext): Where {
   if (lunch || r() < pOut) {
     const from = lunch && work ? work : home;
     const pick = chooseLeisure(c, now, ctx, from, r);
-    if (pick !== "home") return { doing: "out", at: pick, ritual: null };
+    if (pick !== "home") {
+      // someone with a vehicle sometimes takes the long way: the first half hour of the outing is a drive with no destination
+      const sinceStart = (now + phase) % SLOT_MS;
+      const roam = !lunch && h >= 8 && h < 21.5 && sinceStart < ROAM_MS && rideOf(c) !== "none" && seeded(`roam:${c.id}:${slot}`)() < 0.22;
+      return roam ? { doing: "out", at: pick, ritual: null, roam: true } : { doing: "out", at: pick, ritual: null };
+    }
   }
   return { doing: "home", at: "home", ritual: null };
 }

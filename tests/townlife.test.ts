@@ -121,7 +121,8 @@ describe("whereabouts: one truth", () => {
       expect(p.doing).toBe(w.doing);
       expect(p.at).toBe(w.at);
       // and the line in the resident's own turn names the same place
-      if (w.doing === "out" || w.doing === "working") expect(whereYouAre(db, c, at)).toContain(placeName(ctx, w.at));
+      if (w.roam) expect(whereYouAre(db, c, at)).toContain("nowhere in particular");
+      else if (w.doing === "out" || w.doing === "working") expect(whereYouAre(db, c, at)).toContain(placeName(ctx, w.at));
       if (w.doing === "asleep" || w.doing === "away") expect(whereYouAre(db, c, at)).toBe("");
     }
   });

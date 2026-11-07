@@ -18,6 +18,7 @@ import { buildProps, type Props } from "./town/props";
 import { buildRain, type Rain } from "./town/rain";
 import { StreetIndex } from "./town/roads";
 import { planTraffic } from "./town/route";
+import { Rides } from "./town/rides";
 import { Sky, SUN_TARGET } from "./town/sky";
 import { buildTraffic, type Traffic } from "./town/traffic";
 import { Router } from "./town/walk";
@@ -88,6 +89,7 @@ export class TownScene {
   private sky = new Sky();
   private router: Router;
   private people: People;
+  private rides: Rides;
   private graves: Graves;
   private cats: Cats;
   private ring: THREE.Mesh;
@@ -199,12 +201,15 @@ export class TownScene {
     this.ferry = buildFerry({ reduced: this.reduced });
     this.router = new Router(layout);
     this.people = new People(layout, this.ground.surface, this.router, this.reduced);
+    // the residents' own cars, motorbikes and bicycles: only the ones whose owner is out in them
+    this.rides = new Rides(this.router, plan.car, this.reduced ? 0 : 1);
+    this.people.setRides(this.reduced ? null : this.rides);
     this.graves = new Graves(layout, this.ground.surface);
     this.cats = new Cats(layout, this.ground.surface, this.router, this.reduced);
     // the strays shelter from the same sky the town is showing (a forced one included)
     this.cats.rainy = (ms) => (this.wxForced ?? weatherFor(ms)).rain > 0.12;
     this.walls = buildWalls();
-    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.traffic.group, this.birds.group, this.ferry.group, this.people.group, this.graves.group, this.cats.group, this.rain.mesh);
+    this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.traffic.group, this.birds.group, this.ferry.group, this.people.group, this.rides.group, this.graves.group, this.cats.group, this.rain.mesh);
 
     // the ring under whoever is selected
     const ringGeo = new THREE.RingGeometry(0.85, 1.12, 40).rotateX(-Math.PI / 2);
@@ -423,7 +428,7 @@ export class TownScene {
 
   stats() {
     const i = this.renderer.info;
-    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit(), vehicles: this.traffic.vehicles(), trafficTriangles: this.traffic.triangles, birds: this.birds.counts, birdTriangles: this.birds.triangles, ferryTriangles: this.ferry.triangles, catTriangles: this.cats.triangles, companions: this.people.companionStats(), graves: this.graves.count(), weather: this.wx.kind, raining: this.wx.rain >= 0.01, veil: this.rain.mesh.visible };
+    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit(), vehicles: this.traffic.vehicles(), trafficTriangles: this.traffic.triangles, rides: this.rides.stats(), birds: this.birds.counts, birdTriangles: this.birds.triangles, ferryTriangles: this.ferry.triangles, catTriangles: this.cats.triangles, companions: this.people.companionStats(), graves: this.graves.count(), weather: this.wx.kind, raining: this.wx.rain >= 0.01, veil: this.rain.mesh.visible };
   }
 
   // ---------- interaction ----------
@@ -633,6 +638,7 @@ export class TownScene {
     this.cats.step(dt, sec, this.now + (t - this.nowAt));
     this.smoke.step(dt);
     if (!this.reduced) this.traffic.step(this.now + (t - this.nowAt));
+    this.rides.step(dt, this.now + (t - this.nowAt));
     if (this.lightsDirty) this.applyClock(true);
     this.updateRing(sec);
     this.renderer.render(this.scene, this.camera);
@@ -769,6 +775,7 @@ export class TownScene {
     el.removeEventListener("webglcontextlost", this.onLost);
     this.controls.dispose();
     this.people.dispose();
+    this.rides.dispose();
     this.graves.dispose();
     this.cats.dispose();
     this.buildings.dispose();

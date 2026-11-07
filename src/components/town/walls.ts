@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { WORLD } from "@/lib/town";
 import { Batch, rng, type Col } from "./batch";
-import { GLSL_NOISE, patch, solid, U } from "./materials";
+import { GLSL_NOISE, glow, patch, solid, U } from "./materials";
+import { glowMesh } from "./buildings";
+import type { GlowRec } from "./facade";
 
 /**
  * The three walls: west, east and north, far taller than anything in the town, running on out into the sea at the sides. Nobody has
@@ -136,6 +138,32 @@ function shell(): Batch {
 }
 
 /** The old doorway in the north wall: a stone surround and arch, filled in with brick, hinges still on the wall beside it. */
+/** The street lamp by the old door, in the door's own frame (x along the wall, z out towards the town). */
+const LAMP = { lx: -7.4, lz: 4.4, h: 5.4 } as const;
+
+/** A soft warm wash: on the ground in front of the door and up the wall round it, only at night. */
+function wash(alpha: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -6,
+    polygonOffsetUnits: -6,
+    side: THREE.DoubleSide,
+    uniforms: { uNight: U.lamp, uAlpha: { value: alpha } },
+    vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `
+      varying vec2 vUv; uniform float uNight; uniform float uAlpha;
+      void main(){
+        float r = length(vUv - 0.5) * 2.0;
+        float a = pow(clamp(1.0 - r, 0.0, 1.0), 1.7) * uAlpha * smoothstep(0.1, 0.7, uNight);
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(vec3(1.0, 0.74, 0.42) * a, 1.0);
+      }`,
+  });
+}
+
 function doorway(): Batch {
   const b = new Batch();
   b.ao = 0.12;
@@ -201,6 +229,11 @@ function doorway(): Batch {
     b.box(bx, 6.7, 1.1, 0.3, 0.3, 0.3, IRON);
     b.box(bx, 5.7, 1.1, 0.14, 1.0, 0.14, IRON);
     b.box(bx, 6.1, 0.3, 0.7, 1.2, 0.2, IRON);
+    // a street lamp on the corner by the pavement, its arm over the steps: it comes on at dusk so the old door can be seen at night
+    b.cyl(LAMP.lx, 0, LAMP.lz, 0.13, 0.09, LAMP.h, 6, IRON);
+    b.cyl(LAMP.lx, 0, LAMP.lz, 0.24, 0.24, 0.4, 6, IRON);
+    b.box(LAMP.lx + 0.9, LAMP.h - 0.05, LAMP.lz, 1.9, 0.1, 0.1, IRON);
+    b.box(LAMP.lx + 1.7, LAMP.h - 0.2, LAMP.lz, 0.62, 0.14, 0.46, IRON);
     // weeds in the angle of the steps
     for (let i = 0; i < 9; i++) b.ball((r() - 0.5) * 9, 0.18, 1.3 + r() * 2.4, 0.3 + r() * 0.25, 0.22, 0.3, i % 3 ? "#58803c" : "#7a9a46", r() * 3);
   });
@@ -229,10 +262,34 @@ export function buildWalls(): Walls {
   doorMesh.receiveShadow = true;
   group.add(doorMesh);
 
+  // the lamp's bulb, and the light it throws over the steps, the pavement and the brick
+  const bulbs: GlowRec[] = [{ x: WORLD.doorX + LAMP.lx + 1.7, y: LAMP.h - 0.36, z: WORLD.north + LAMP.lz, rot: 0, sx: 0.3, sy: 0.08, sz: 0.4, col: "#ffd9a0" }];
+  const glowMat = glow();
+  const bulb = glowMesh(bulbs, glowMat);
+  group.add(bulb);
+  const floorMat = wash(0.62);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(26, 20).rotateX(-Math.PI / 2), floorMat);
+  floor.position.set(WORLD.doorX - 2.4, 0.12, WORLD.north + 8);
+  floor.renderOrder = 5;
+  floor.frustumCulled = false;
+  group.add(floor);
+  const wallMat = wash(0.5);
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(24, 15), wallMat);
+  face.position.set(WORLD.doorX - 1.6, 5.2, WORLD.north + 0.45);
+  face.renderOrder = 5;
+  face.frustumCulled = false;
+  group.add(face);
+
   return {
     group,
     triangles: stone.triangles + door.triangles,
     dispose() {
+      bulb.geometry.dispose();
+      glowMat.dispose();
+      floor.geometry.dispose();
+      floorMat.dispose();
+      face.geometry.dispose();
+      wallMat.dispose();
       mesh.geometry.dispose();
       doorMesh.geometry.dispose();
       mat.dispose();

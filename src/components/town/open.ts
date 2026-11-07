@@ -38,6 +38,53 @@ export function car(c: Ctx, x: number, z: number, rot: number, col?: string, lit
   });
 }
 
+/**
+ * A motorbike, front at +z, with a rider sitting on it (a jacket colour and a helmet). Only a bike that is being ridden has its lamp on.
+ * About 2.1 long, so it reads as a motorbike next to the 4.2 of a car.
+ */
+export function moto(c: Ctx, x: number, z: number, rot: number, col: string, lit = true, jacket = "#3a3f4a") {
+  const b = c.b;
+  b.frame(x, 0, z, rot, () => {
+    for (const sz of [-0.75, 0.8]) b.ball(0, 0.33, sz, 0.1, 0.33, 0.33, "#1d1d20");
+    b.box(0, 0.38, 0, 0.26, 0.28, 1.2, "#2b2d33");
+    b.box(0, 0.64, 0.1, 0.3, 0.3, 0.75, col);
+    b.box(0, 0.62, -0.5, 0.32, 0.1, 0.5, "#232427");
+    b.box(0, 0.78, 0.82, 0.74, 0.07, 0.07, "#2b2d33");
+    b.box(0, 0.45, 0.82, 0.08, 0.5, 0.08, "#9a9ea6");
+    if (lit) glowAt(c, 0, 0.74, 0.97, 0.2, 0.18, 0.06, "#fff3d0");
+    else b.box(0, 0.74, 0.96, 0.2, 0.18, 0.05, "#c9ccc6");
+    if (lit) glowAt(c, 0, 0.66, -0.88, 0.16, 0.1, 0.05, "#ff4a3a");
+    else b.box(0, 0.66, -0.87, 0.16, 0.1, 0.04, "#6b2a26");
+    // the rider: leaning a little forward, a helmet on
+    b.box(0, 0.62, -0.28, 0.36, 0.2, 0.4, "#2b3340");
+    b.box(0, 0.8, -0.15, 0.42, 0.62, 0.3, jacket);
+    b.box(-0.27, 0.9, 0.3, 0.12, 0.12, 0.7, jacket);
+    b.box(0.27, 0.9, 0.3, 0.12, 0.12, 0.7, jacket);
+    b.ball(0, 1.62, 0.02, 0.16, 0.17, 0.18, "#d8d4c8");
+  });
+}
+
+/** A bicycle with a rider on it, front at +z. A small front lamp that is only lit while it is ridden in the dark. */
+export function bike(c: Ctx, x: number, z: number, rot: number, col: string, lit = true, jacket = "#4a5a6a") {
+  const b = c.b;
+  b.frame(x, 0, z, rot, () => {
+    for (const sz of [-0.62, 0.62]) b.ball(0, 0.34, sz, 0.035, 0.34, 0.34, "#1d1d20");
+    b.box(0, 0.5, -0.05, 0.05, 0.05, 1.0, col);
+    b.box(0, 0.5, 0.0, 0.05, 0.4, 0.05, col);
+    b.box(0, 0.88, 0.5, 0.5, 0.04, 0.04, "#2b2d33");
+    b.box(0, 0.55, 0.5, 0.04, 0.5, 0.04, "#9a9ea6");
+    if (lit) glowAt(c, 0, 0.82, 0.62, 0.1, 0.08, 0.04, "#fff3d0");
+    else b.box(0, 0.82, 0.62, 0.1, 0.08, 0.04, "#c9ccc6");
+    if (lit) glowAt(c, 0, 0.5, -0.7, 0.07, 0.06, 0.03, "#ff4a3a");
+    // the rider, sitting upright
+    b.box(0, 0.84, -0.22, 0.34, 0.14, 0.3, "#2b3340");
+    b.box(0, 0.95, -0.1, 0.38, 0.6, 0.26, jacket);
+    b.box(-0.24, 1.2, 0.2, 0.1, 0.1, 0.62, jacket);
+    b.box(0.24, 1.2, 0.2, 0.1, 0.1, 0.62, jacket);
+    b.ball(0, 1.68, -0.05, 0.15, 0.16, 0.17, "#caa68c");
+  });
+}
+
 /** A bus: long, yellow or red, with a row of windows (they light like any other). */
 export function bus(c: Ctx, x: number, z: number, rot: number, col = "#e3b341", lit = true) {
   const b = c.b;

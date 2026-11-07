@@ -2,23 +2,34 @@ import * as THREE from "three";
 import { Batch } from "./batch";
 import { glowMesh } from "./buildings";
 import { IRON, TIMBER, glowAt, makeCtx, type Ctx } from "./facade";
-import { U, glow, solid, windows } from "./materials";
-import { bus, car } from "./open";
+import { glow, solid } from "./materials";
+import { bus } from "./open";
+import { twinBeams, vehicleKit } from "./vehicle";
 import { SHELTER, type TrafficPlan } from "./route";
 
 /**
- * The traffic: two buses on the ring road that pull up at each stop, wait and pull away, three cars going round the block of the long avenues,
- * and a shelter at every bus stop. Nothing here is remembered: where a vehicle is comes from the clock alone (the timetable in route.ts), so
+ * The traffic: two buses on the ring road that pull up at each stop, wait and pull away (only in the hours the service runs), and a shelter at
+ * every bus stop. The cars are not here: a car, motorbike or bicycle on the road is a resident's own (rides.ts). Nothing here is remembered: where a vehicle is comes from the clock alone (the timetable in route.ts), so
  * every visitor sees the same bus in the same place, and a page opened an hour later finds the bus where it should be.
  */
 
 export interface Vehicle {
-  kind: "bus" | "car";
+  kind: "bus";
   x: number;
   z: number;
   heading: number;
   /** a bus standing at a stop */
   stopped: boolean;
+  /** is the service running (the buses stay in the depot at night) */
+  running: boolean;
+}
+
+/** The hours (UTC, the town's clock) the buses run: first bus 05:30, last 23:30. */
+export const SERVICE = { from: 5.5, to: 23.5 } as const;
+export function serviceRunning(nowMs: number): boolean {
+  const d = new Date(nowMs);
+  const h = d.getUTCHours() + d.getUTCMinutes() / 60;
+  return h >= SERVICE.from && h < SERVICE.to;
 }
 
 export interface Traffic {
@@ -68,30 +79,6 @@ function shelter(c: Ctx, x: number, z: number, rot: number) {
   });
 }
 
-/** Two soft wedges of light on the road ahead of a vehicle; only there when it is dark or gloomy. Drawn in the vehicle's own frame (+z ahead). */
-function headlightMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    polygonOffset: true,
-    polygonOffsetFactor: -8,
-    polygonOffsetUnits: -8,
-    uniforms: { uLamp: U.lamp },
-    vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-    fragmentShader: `
-      varying vec2 vUv; uniform float uLamp;
-      void main(){
-        float along = vUv.y;
-        float across = abs(vUv.x - 0.5) * 2.0;
-        float spread = mix(0.35, 1.0, along);
-        float a = (1.0 - along) * (1.0 - along) * clamp(1.0 - across / spread, 0.0, 1.0) * 0.5 * smoothstep(0.15, 0.7, uLamp);
-        if (a < 0.004) discard;
-        gl_FragColor = vec4(vec3(1.0, 0.93, 0.74) * a, 1.0);
-      }`,
-  });
-}
-
 export function buildTraffic(plan: TrafficPlan): Traffic {
   const group = new THREE.Group();
   group.name = "traffic";
@@ -101,9 +88,6 @@ export function buildTraffic(plan: TrafficPlan): Traffic {
 
   const bodyMat = own(solid());
   const glowMat = own(glow());
-  const paneMat = own(windows());
-  const beamMat = own(headlightMaterial());
-  const beamGeo = own(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5));
 
   // ---- the shelters: one merged mesh for all of them
   if (plan.stops.length) {
@@ -123,66 +107,21 @@ export function buildTraffic(plan: TrafficPlan): Traffic {
     group.add(lights);
   }
 
-  // ---- a vehicle: its own group, drawn at the origin so the group's position and turn are the vehicle's
-  function vehicle(draw: (c: Ctx) => void, name: string, beam: { z: number; len: number; wide: number }): THREE.Group {
-    const b = new Batch();
-    const c = makeCtx(b, name, "place", "#808080");
-    draw(c);
-    const g = new THREE.Group();
-    g.name = name;
-    const geo = own(b.geometry());
-    triangles += b.triangles;
-    const body = new THREE.Mesh(geo, bodyMat);
-    body.castShadow = true;
-    body.receiveShadow = true;
-    g.add(body);
-    if (c.wins.length) {
-      const paneGeo = own(new THREE.PlaneGeometry(1, 1));
-      const state = new Float32Array(c.wins.length * 2);
-      const mtx = new THREE.Matrix4();
-      const q = new THREE.Quaternion();
-      const up = new THREE.Vector3(0, 1, 0);
-      const pos = new THREE.Vector3();
-      const sc = new THREE.Vector3();
-      const panes = new THREE.InstancedMesh(paneGeo, paneMat, c.wins.length);
-      c.wins.forEach((w, i) => {
-        q.setFromAxisAngle(up, w.rot);
-        mtx.compose(pos.set(w.x, w.y, w.z), q, sc.set(w.w, w.h, 1));
-        panes.setMatrixAt(i, mtx);
-        // a bus is always lit inside
-        state[i * 2] = 1;
-        state[i * 2 + 1] = w.rand;
-      });
-      paneGeo.setAttribute("aWin", new THREE.InstancedBufferAttribute(state, 2));
-      panes.instanceMatrix.needsUpdate = true;
-      panes.computeBoundingSphere();
-      g.add(panes);
-      own(panes);
-    }
-    if (c.glows.length) {
-      const lights = glowMesh(c.glows, glowMat);
-      own(lights.geometry);
-      own(lights);
-      g.add(lights);
-    }
-    const lights = new THREE.Mesh(beamGeo, beamMat);
-    lights.position.set(0, 0.12, beam.z);
-    lights.scale.set(beam.wide, 1, beam.len);
-    lights.renderOrder = 6;
-    lights.frustumCulled = false;
-    lights.name = `${name}-beams`;
-    g.add(lights);
+  // ---- the buses: each its own group, drawn at the origin so the group's position and turn are the bus's
+  const kit = vehicleKit();
+  own(kit);
+  const buses = plan.buses.map((spec, i) => {
+    const g = kit.make((c, lit) => bus(c, 0, 0, 0, spec.colour, lit), `bus-${i}`, twinBeams(0.9, 4.6, 13, 2.4, 0.05));
     group.add(g);
     return g;
-  }
-
-  const buses = plan.buses.map((spec, i) => vehicle((c) => bus(c, 0, 0, 0, spec.colour), `bus-${i}`, { z: 4.6, len: 13, wide: 4.2 }));
-  const cars = plan.cars.map((spec, i) => vehicle((c) => car(c, 0, 0, 0, spec.colour), `car-${i}`, { z: 2.2, len: 9, wide: 3.2 }));
-  const state: Vehicle[] = [...buses.map((): Vehicle => ({ kind: "bus", x: 0, z: 0, heading: 0, stopped: false })), ...cars.map((): Vehicle => ({ kind: "car", x: 0, z: 0, heading: 0, stopped: false }))];
+  });
+  const state: Vehicle[] = buses.map((): Vehicle => ({ kind: "bus", x: 0, z: 0, heading: 0, stopped: false, running: true }));
 
   function step(nowMs: number) {
     const t = nowMs / 1000;
+    const running = serviceRunning(nowMs);
     buses.forEach((g, i) => {
+      g.visible = running;
       const m = plan.schedule.at(t + plan.buses[i].offset);
       const p = plan.bus.at(m.s);
       g.position.set(p.x, 0, p.z);
@@ -192,15 +131,7 @@ export function buildTraffic(plan: TrafficPlan): Traffic {
       v.z = p.z;
       v.heading = p.heading;
       v.stopped = m.stopped;
-    });
-    cars.forEach((g, i) => {
-      const p = plan.car.at(plan.cars[i].phase + plan.cars[i].speed * t);
-      g.position.set(p.x, 0, p.z);
-      g.rotation.y = p.heading;
-      const v = state[buses.length + i];
-      v.x = p.x;
-      v.z = p.z;
-      v.heading = p.heading;
+      v.running = running;
     });
   }
 
@@ -208,7 +139,9 @@ export function buildTraffic(plan: TrafficPlan): Traffic {
     group,
     step,
     vehicles: () => state.map((v) => ({ ...v })),
-    triangles,
+    get triangles() {
+      return triangles + kit.triangles();
+    },
     dispose() {
       for (const d of disposables) d.dispose();
     },

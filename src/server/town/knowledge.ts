@@ -10,6 +10,7 @@ import { neighboursOf } from "./homes";
 import { seeded, workplaceFor } from "./layout";
 import { workmatesOf } from "./workmates";
 import { SHIFT, SIGHTS, VISIT, pick } from "./phrases";
+import { rideLine, rideOf, roamLine } from "./vehicles";
 import { localsFor, localsLine } from "./locals";
 import { DIRECTORY, RITUALS, SLOT_MS, belongsTo, placeName, regularsOf, townContext, whereIs, type TownContext } from "./whereabouts";
 
@@ -50,6 +51,7 @@ export function townBlock(db: DB, c: Character): string {
   const lines: string[] = [`YOUR TOWN: Port Vesper. You live at ${home.address}${inDistrict}.`];
   const nb = neighboursLine(ctx, c);
   if (nb) lines.push(nb);
+  lines.push(rideLine(rideOf(c)));
 
   const workId = workplaceFor(c.occupation);
   const work = workId ? ctx.places.get(workId) : null;
@@ -111,12 +113,14 @@ export function whereYouAre(db: DB, c: Character, nowSim: number): string {
     parts.push(mate ? `You are out at ${place} to meet ${firstName(mate.name)} (@${mate.username}), as you arranged.` : `You are out at ${place} to meet someone, as you arranged.`);
   } else if (w.errand) {
     parts.push(`You are out at ${place}, ${w.errand.label}.`);
+  } else if (w.roam) {
+    parts.push(roamLine(rideOf(c)));
   } else {
     parts.push(`You are out at ${place}, ${pick(r, VISIT[w.at] ?? ["passing through"])}.`);
     if (w.ritual) parts.push(`It is ${w.ritual.name}.`);
   }
 
-  if (place) {
+  if (place && !w.roam) {
     const known = knownIds(db, c.id);
     const here = ctx.chars.filter((o) => o.id !== c.id && !o.isDormant && whereIs(o, nowSim, ctx).at === w.at);
     const names = here.filter((o) => known.has(o.id)).slice(0, 4).map((o) => firstName(o.name));
@@ -125,10 +129,10 @@ export function whereYouAre(db: DB, c: Character, nowSim: number): string {
     if (bits.length) parts.push(`Also there: ${list(bits)}.`);
   }
 
-  const faces = place && !w.gathering ? localsLine(w.at, nowSim) : "";
+  const faces = place && !w.gathering && !w.roam ? localsLine(w.at, nowSim) : "";
   if (faces) parts.push(faces);
 
-  const going = s["town.happenings"] && place ? happeningAtPlace(nowSim, w.at) : null;
+  const going = s["town.happenings"] && place && !w.roam ? happeningAtPlace(nowSim, w.at) : null;
   if (going) parts.push(`Going on here: ${going.text}.`);
 
   for (const e of recentEncounters(db, c.id, nowSim, 3 * HOUR, 2)) {

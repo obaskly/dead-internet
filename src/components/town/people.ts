@@ -3,7 +3,9 @@ import type { BodyLook, TownCompanion, TownHome, TownLayout, TownPerson } from "
 import { Batch, colour } from "./batch";
 import type { Surface } from "./ground";
 import { solid } from "./materials";
-import { Router, type Pt } from "./walk";
+import type { Rides } from "./rides";
+import { MIN_TRIP } from "./rides";
+import { Router, pathLength, type Pt } from "./walk";
 
 /**
  * The residents. Every body is made of a few boxes, and every box of every body is drawn by ONE instanced mesh per part (legs, arms, hands,
@@ -195,6 +197,10 @@ interface Body {
   carrying: boolean;
   /** a child or baby that follows a resident (not a resident itself) */
   kid: { spec: TownCompanion; side: number } | null;
+  /** away in their own vehicle on a trip: not drawn on foot until it parks */
+  driving: boolean;
+  /** out for a spin in their vehicle (it is on the ring road): not drawn on foot */
+  roaming: boolean;
 }
 
 const wrap = (a: number) => ((((a + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
@@ -257,6 +263,8 @@ export class People {
   private dirtyAll = false;
   /** is it raining hard enough for umbrellas */
   private wet = false;
+  /** the road vehicles of the residents who own one (set by the scene) */
+  private rides: Rides | null = null;
 
   // scratch
   private root = new THREE.Matrix4();
@@ -351,12 +359,63 @@ export class People {
   }
 
   private release(b: Body) {
+    this.rides?.dismiss(b.username);
     for (const k of Object.keys(PARTS) as PartName[]) {
       const per = PARTS[k][0];
       for (let i = 0; i < per; i++) this.meshes[k].setMatrixAt(b.slot * per + i, this.zero);
     }
     this.free.push(b.slot);
     this.dirtyAll = true;
+  }
+
+  /** Where the residents' own cars, motorbikes and bicycles are kept; without it everybody walks. */
+  setRides(r: Rides | null) {
+    this.rides = r;
+  }
+
+  /** Their vehicle has pulled in: they get out of it where it stopped and walk the rest of the way. */
+  private arrive(b: Body, at: Pt & { heading: number }) {
+    if (!b.driving) return;
+    b.driving = false;
+    if (!this.bodies.has(b.username)) return;
+    this.place(b, at.x, at.z);
+    b.heading = at.heading;
+    this.show(b, false);
+    b.slow = false;
+    const to = b.target;
+    b.path = to ? this.router.route({ x: b.x, z: b.z }, null, to, b.p.node) : [];
+    b.dirty = true;
+  }
+
+  /** The trip is over or called off while they were still in the vehicle: they step out where it is. */
+  private endDrive(b: Body) {
+    const at = this.rides?.where(b.username) ?? null;
+    this.rides?.dismiss(b.username);
+    b.driving = false;
+    if (at) {
+      this.place(b, at.x, at.z);
+      this.show(b, true);
+    }
+  }
+
+  /** Would this person take their vehicle for a walk this far (they own one, there is room, and most of the time they do)? */
+  private takesRide(b: Body, from: Pt, route: Pt[], key: string): boolean {
+    const ride = b.p.ride;
+    if (!this.rides || this.still || !ride || ride === "none") return false;
+    if (pathLength(from, route) < MIN_TRIP) return false;
+    let h = 7;
+    for (const ch of `${b.username}:${key}`) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return (h % 100) / 100 < 0.8;
+  }
+
+  /** Set off in the vehicle from a spot on foot (or from where it is parked). False when it can't be done: they walk. */
+  private startDrive(b: Body, from: Pt, fromNode: number | null, route: Pt[]): boolean {
+    const ride = b.p.ride;
+    if (!this.rides || !ride || ride === "none" || !this.takesRide(b, from, route, `${Math.round(b.p.x)},${Math.round(b.p.z)}`)) return false;
+    const ok = this.rides.trip(b.username, ride, from, fromNode, b.p.node, (at) => this.arrive(b, at));
+    if (!ok) return false;
+    b.driving = true;
+    return true;
   }
 
   // ------------------------------------------------------------------ the server's word
@@ -418,6 +477,8 @@ export class People {
       holds: 0,
       carrying: false,
       kid: null,
+      driving: false,
+      roaming: false,
     };
     return b;
   }
@@ -482,6 +543,42 @@ export class People {
       if (p.lift > 0) b.floor = { x: p.x, z: p.z, lift: p.lift };
       const doorMoved = !!was && !!b.door && Math.hypot(was.x - b.door.x, was.z - b.door.z) > 0.2;
       const here = !p.indoors && p.doing !== "away";
+
+      // out for a spin: the vehicle is on the ring road and they are in it
+      const spin = !!this.rides && !this.still && !!p.roam && !!p.ride && p.ride !== "none" && here;
+      if (spin && this.rides) {
+        if (b.driving) this.endDrive(b);
+        if (this.rides.cruise(p.username, p.ride as "car" | "moto" | "bike")) {
+          if (b.visible) this.hide(b);
+          b.roaming = true;
+          b.target = null;
+          b.dirty = true;
+          continue;
+        }
+      }
+      if (b.roaming) {
+        // the spin is over: the vehicle goes and they come out of their door like anyone else
+        b.roaming = false;
+        this.rides?.dismiss(p.username);
+      }
+
+      // on a trip in the vehicle: leave them be unless the plan changed
+      if (b.driving) {
+        const same = here && !!b.target && Math.hypot(b.target.x - p.x, b.target.z - p.z) <= 0.4;
+        if (same) {
+          b.dirty = true;
+          continue;
+        }
+        if (here) this.endDrive(b);
+        else {
+          // they went indoors (or away) while driving: the vehicle is put away
+          this.rides?.dismiss(p.username);
+          b.driving = false;
+        }
+      }
+      // anyone who is indoors or away has put their vehicle away
+      if (!here && !b.driving && this.rides?.where(p.username)) this.rides.dismiss(p.username);
+
       if (here) {
         const moved = !b.target || Math.hypot(b.target.x - p.x, b.target.z - p.z) > 0.4;
         b.target = { x: p.x, z: p.z };
@@ -494,15 +591,28 @@ export class People {
             // out of the door of wherever they were
             this.place(b, d.x, d.z);
             b.heading = d.heading;
-            this.show(b, false);
-            b.path = this.router.route(d, d.node, b.target, p.node);
+            const way = this.router.route(d, d.node, b.target, p.node);
+            if (this.startDrive(b, d, d.node, way)) {
+              // they get into their vehicle at the door: nothing to draw until it pulls in
+              b.visible = false;
+              b.path = [];
+            } else {
+              this.show(b, false);
+              b.path = way;
+            }
           }
           b.leaving = false;
         } else if (moved || b.leaving) {
           if (snap) {
             this.place(b, p.x, p.z);
             b.path = [];
-          } else b.path = this.router.route({ x: b.x, z: b.z }, null, b.target, p.node);
+          } else {
+            const from = { x: b.x, z: b.z };
+            const way = this.router.route(from, null, b.target, p.node);
+            // a long way: take the car, motorbike or bicycle if they have one (it may be parked right where they stand)
+            if (!b.leaving && this.startDrive(b, from, null, way)) this.hide(b);
+            else b.path = way;
+          }
           b.slow = false;
           if (b.leaving) {
             b.leaving = false;
@@ -574,12 +684,18 @@ export class People {
   }
 
   walking(username: string): boolean {
-    return !!this.bodies.get(username)?.walking;
+    const b = this.bodies.get(username);
+    return !!b?.walking || !!b?.driving || !!b?.roaming;
   }
 
   /** The point they stand at, on the ground. */
   position(username: string, out: THREE.Vector3): boolean {
     const b = this.bodies.get(username);
+    const v = b && (b.driving || b.roaming) ? this.rides?.where(username) : null;
+    if (v) {
+      out.set(v.x, this.surface(v.x, v.z), v.z);
+      return true;
+    }
     if (!b || !b.visible) return false;
     out.set(b.x, b.y, b.z);
     return true;
@@ -596,6 +712,11 @@ export class People {
   head(username: string, out: THREE.Vector3, lift = 0.35): boolean {
     const b = this.bodies.get(username);
     if (!b) return false;
+    const v = b.driving || b.roaming ? this.rides?.where(username) : null;
+    if (v) {
+      out.set(v.x, this.surface(v.x, v.z) + 1.9 + lift, v.z);
+      return true;
+    }
     if (!b.visible) {
       if (!b.p.indoors || !b.door) return false;
       out.set(b.door.x, this.surface(b.door.x, b.door.z) + 3.2 + lift, b.door.z);
@@ -609,6 +730,8 @@ export class People {
   focus(username: string): Pt | null {
     const b = this.bodies.get(username);
     if (!b) return null;
+    const v = b.driving || b.roaming ? this.rides?.where(username) : null;
+    if (v) return { x: v.x, z: v.z };
     if (b.visible) return { x: b.x, z: b.z };
     if (b.target) return b.target;
     if (b.door) return { x: b.door.x, z: b.door.z };

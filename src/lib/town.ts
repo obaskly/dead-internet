@@ -198,7 +198,14 @@ export interface TownPerson {
   facing: number;
   /** how far above the ground they stand: 0 in the street, the floor height of a food truck for whoever is cooking in it */
   lift: number;
+  /** how they get about: their own car, motorbike or bicycle, or nothing (the bus) */
+  ride?: Ride;
+  /** out for a spin with no destination, right now (a vehicle owner, in the open hours of the day) */
+  roam?: boolean;
 }
+
+/** What a resident gets about on. `none` = the bus and their own feet. */
+export type Ride = "car" | "moto" | "bike" | "none";
 
 /**
  * The food truck's kitchen, in the truck's own frame (x across, z towards the street): the serving hatch is at `hatchX`, the cook

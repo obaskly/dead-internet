@@ -301,7 +301,7 @@ describe("where everybody is", () => {
 
   it("gives each person exactly the public fields", () => {
     const [p] = townPeople(getDb()).people;
-    expect(Object.keys(p).sort()).toEqual(["at", "bubble", "district", "doing", "facing", "indoors", "label", "lift", "look", "name", "node", "occupation", "seed", "username", "x", "z"]);
+    expect(Object.keys(p).sort()).toEqual(["at", "bubble", "district", "doing", "facing", "indoors", "label", "lift", "look", "name", "node", "occupation", "ride", "seed", "username", "x", "z"]);
   });
 
   it("shows a public post over a head, but never one from an anonymous community", () => {

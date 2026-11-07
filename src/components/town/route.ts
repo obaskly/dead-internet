@@ -210,12 +210,12 @@ export interface BusStop {
 
 export interface TrafficPlan {
   bus: Loop;
+  /** the lane a car cruises when its owner is out for a drive with nowhere to go (nobody drives it otherwise) */
   car: Loop;
   stops: BusStop[];
   /** the timetable for one bus (the second runs half a cycle behind) */
   schedule: Schedule;
-  /** how many cars drive the car loop, and how far round each starts */
-  cars: { phase: number; speed: number; colour: string }[];
+  /** the buses' paint */
   buses: { offset: number; colour: string }[];
   /** the shelters' posts: something else standing here should keep clear */
   posts: Pt[];
@@ -276,7 +276,6 @@ export function ringCorners(layout: TownLayout, inset: number): Pt[] {
 }
 
 const BUS_COLOURS = ["#e3b341", "#c9573f"];
-const CAR_COLOURS = ["#5b7fa6", "#a8483a", "#d8d2c2"];
 
 export function planTraffic(layout: TownLayout, streets: StreetIndex): TrafficPlan {
   // buses go clockwise on the inner lane; cars go the other way on the outer lane, a fixed 4 m away all the way round (a corner arc that is
@@ -340,7 +339,6 @@ export function planTraffic(layout: TownLayout, streets: StreetIndex): TrafficPl
     stops,
     schedule,
     buses: [0, 0.5].map((f, i) => ({ offset: f * schedule.cycle, colour: BUS_COLOURS[i % BUS_COLOURS.length] })),
-    cars: [0, 1, 2].map((i) => ({ phase: (car.length * i) / 3, speed: 7.5, colour: CAR_COLOURS[i % CAR_COLOURS.length] })),
     posts,
     nearLane(x, z, margin) {
       const m2 = margin * margin;

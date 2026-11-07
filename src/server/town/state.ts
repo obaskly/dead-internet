@@ -9,6 +9,7 @@ import { happeningsAt } from "./happenings";
 import { seeded } from "./layout";
 import { bodyLook } from "./look";
 import { sceneBubbles } from "./scenes";
+import { rideOf } from "./vehicles";
 import { townContext, whereIs } from "./whereabouts";
 
 /**
@@ -91,7 +92,7 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
     const home = homes.get(c.username);
     if (!home) continue;
     const district = districts.get(home.district)!;
-    const { doing, at } = whereIs(c, now, ctx);
+    const { doing, at, roam } = whereIs(c, now, ctx);
     // a few words overheard at a table: only while they are still at that place, and a post (which can be opened) wins
     const heard = overheard.get(c.id);
     const chat: TownBubble | null = heard && doing === "out" && at === heard.place ? { postId: null, text: heard.text, ago: heard.ago, replyTo: null } : null;
@@ -126,6 +127,8 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
       indoors,
       facing: round((place ?? home).rot),
       lift: cooking ? TRUCK.floor : 0,
+      ride: rideOf(c),
+      ...(roam ? { roam: true } : {}),
     });
     // children go along when the parent is out in the open (a shop or a hall is somewhere to leave a pram, not to draw it)
     if (doing === "out" && !indoors) for (const k of withParent(kinOf(db, c.id), now)) companions.push(companionFor(k, c, now));
