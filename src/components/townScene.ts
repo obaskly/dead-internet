@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { WORLD, type TownCompanion, type TownGrave, type TownLayout, type TownPerson } from "@/lib/town";
+import { ENCLOSED_SHAPES, WORLD, type TownCompanion, type TownGrave, type TownLayout, type TownPerson } from "@/lib/town";
 import { CATS, type CatId, type CatInfo } from "@/lib/townCats";
 import { TIDE_HIGH, TIDE_LOW, surfFor, tideFor } from "@/lib/tide";
-import { isWeatherKind, lampLevel, presetWeather, weatherFor, type Weather } from "@/lib/weather";
+import { isWeatherKind, lampLevel, presetWeather, weatherFor, wetnessFor, type Weather } from "@/lib/weather";
+import { boxesAround, labelFade, placeReach, roomiestAzimuth, shortenBoom, type Footprint } from "@/lib/townCamera";
 import { buildBuildings, type Buildings } from "./town/buildings";
 import { buildGround, type Ground } from "./town/ground";
 import { buildSmoke, type Smoke } from "./town/smoke";
@@ -21,7 +22,8 @@ import { StreetIndex } from "./town/roads";
 import { planTraffic } from "./town/route";
 import { Rides } from "./town/rides";
 import { Sky, SUN_TARGET } from "./town/sky";
-import { buildTraffic, type Traffic } from "./town/traffic";
+import { TownSound, type SoundFeed, type SoundState } from "./town/sound";
+import { buildTraffic, type BusNear, type Traffic } from "./town/traffic";
 import { Router } from "./town/walk";
 
 /**
@@ -35,12 +37,21 @@ export type Pick = { type: "person"; username: string } | { type: "cat"; id: Cat
 export interface SceneEvents {
   onPick: (p: Pick) => void;
   onHover: (p: Pick) => void;
+  /** walking with a resident has started (their username) or ended (null) */
+  onWalk?: (username: string | null) => void;
+  /** the sound went off, is waiting for the first tap, or came on */
+  onSound?: (state: SoundState) => void;
 }
 
 /** What the camera may look at: the town, with a little room (and a stretch of the sea in front). */
 const BOUNDS = { x0: -135, x1: 98, z0: -104, z1: 120 };
 /** Where the camera itself may be: inside the three walls and under their tops, out over the water as far as the open end. */
 const EYE = { x0: WORLD.west + 4, x1: WORLD.east - 4, z0: WORLD.north + 4, z1: 360, y1: 150 };
+
+/** The ordinary camera: how low it may go, how close it may come, and the lowest the eye may sit. */
+const LOOK = { polar: 1.45, minDist: 8, catMinDist: 4, eyeY: 2.0 };
+/** Walking with a resident: the chase camera's limits and where it starts (all in metres, the town's units). */
+const WALKCAM = { polar: 1.52, minDist: 2.5, maxDist: 30, near: 0.2, head: 1.5, back: 6.5, rise: 1.2, eyeAbove: 1.0, minBoom: 0.8, driftAfterMs: 1500 };
 
 /** Picture quality, best first. A slow machine steps down by itself and never back up. */
 const TIERS = [
@@ -57,12 +68,25 @@ interface Tag {
   /** shown only when the camera is closer than `near` (0 = no limit) and farther than `far` (0 = no limit) */
   near: number;
   far: number;
+  /** over how many units of distance the label fades in and out at its near/far edge (0 = it just switches) */
+  band: number;
   owner?: string;
   on: boolean;
   tx: string;
-  /** half the label's width in pixels, measured once the first time it is on screen (phone view only) */
+  /** the opacity last written to the page */
+  op: number;
+  /** half the label's width and its height in pixels, measured the first time it is on screen (and again after a resize) */
   half?: number;
+  tall?: number;
+  /** a place name: these are thinned out (the nearest win) so that a street-level view is not papered with far-off names */
+  place?: boolean;
+  /** how far the label is from the eye, and how visible it should be, worked out each frame for place names */
+  eye?: number;
+  fade?: number;
 }
+
+/** the room the clock box takes in the top left corner of the picture, in pixels: no place name goes under it */
+const CORNER = { w: 236, h: 68 };
 
 const easeInOut = (k: number) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
 
@@ -109,7 +133,40 @@ export class TownScene {
   private hovered: Pick = null;
   private follow: string | null = null;
   private followCat: CatId | null = null;
+  /** walking with a resident: the chase camera's own state (null = the ordinary camera) */
+  private walk: {
+    user: string;
+    /** where the visitor wants the eye, round the head: angle (0 looks along +z), distance and angle from straight up */
+    az: number;
+    r: number;
+    phi: number;
+    /** what was written to the camera last frame, to tell the visitor's own dragging and zooming from ours */
+    wrote: { az: number; r: number; phi: number } | null;
+    /** the horizontal boom as last drawn (it shrinks at once near a building and grows back slowly) */
+    h: number;
+    dragAt: number;
+    /** the ordinary limits, put back exactly when the walk ends */
+    saved: { polar: number; min: number; max: number; pan: boolean };
+  } | null = null;
+  private dragging = false;
+  /** the footprints of every home and place, and the few of them near the walker this frame */
+  private boxes: Footprint[];
+  private nearBoxes: Footprint[] = [];
   private flight: { from: THREE.Vector3; to: THREE.Vector3; camFrom: THREE.Vector3; camTo: THREE.Vector3; t0: number } | null = null;
+
+  /** the town's sound (off until the visitor asks; `window.__town.sound.levels()` shows what it is doing under `?stats`) */
+  readonly sound: TownSound;
+  private night = 0;
+  private busNear: BusNear = { x: 0, z: 0, dist: Infinity, moving: false };
+  private soundIn: SoundFeed = {
+    input: { earX: 0, earZ: 0, camHeight: 30, zoomOut: 0.5, night: 0, hour: 12, wind: 0.3, rain: 0, surf: 0, crowd: 0, pubFolk: 0, busDist: Infinity, busMoving: false, walking: false },
+    fx: 0,
+    fz: 1,
+    busX: 0,
+    busZ: 0,
+    stride: -1,
+    wet: false,
+  };
 
   private now: number;
   private nowAt = performance.now();
@@ -137,12 +194,21 @@ export class TownScene {
   private compact = false;
   /** screen positions (x, y pairs) of the speech bubbles already up this frame */
   private up: number[] = [];
+  /** place names that may show this frame (nearest first), and the screen boxes of the ones that do */
+  private nearPlaces: Tag[] = [];
+  private placedBoxes: number[] = [];
   private seen: IntersectionObserver | null = null;
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
 
   constructor(private host: HTMLElement, private overlayRoot: HTMLElement, private layout: TownLayout, people: TownPerson[], now: number, private ev: SceneEvents) {
     this.now = now;
+    this.sound = new TownSound(
+      () => this.soundFeed(),
+      () => this.now + (performance.now() - this.nowAt),
+      (st) => this.ev.onSound?.(st),
+      typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches,
+    );
     this.reduced = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.coarse = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
     const q = new URLSearchParams(location.search).get("q");
@@ -166,20 +232,30 @@ export class TownScene {
     el.style.touchAction = "none";
     host.appendChild(el);
 
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.5, 1800);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.3, 1800);
     this.camera.position.set(30, 125, 160);
     this.controls = new OrbitControls(this.camera, el);
     this.controls.target.set(-22, 0, -4);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.maxPolarAngle = 1.32;
-    this.controls.minDistance = 14;
+    this.controls.maxPolarAngle = LOOK.polar;
+    this.controls.minDistance = LOOK.minDist;
     this.controls.maxDistance = 280;
     this.controls.screenSpacePanning = false;
     this.controls.addEventListener("start", () => {
+      this.dragging = true;
+      // a drag while walking only turns the view: the chase goes on
+      if (this.walk) {
+        this.walk.dragAt = performance.now();
+        return;
+      }
       this.follow = null;
       this.followCat = null;
       this.flight = null;
+    });
+    this.controls.addEventListener("end", () => {
+      this.dragging = false;
+      if (this.walk) this.walk.dragAt = performance.now();
     });
 
     this.scene.fog = this.fog;
@@ -199,6 +275,9 @@ export class TownScene {
     const streets = new StreetIndex(layout);
     this.ground = buildGround(layout, streets);
     this.buildings = buildBuildings(layout);
+    // only what a camera cannot pass through: homes and the enclosed places (an open place such as the park or the pier is no obstacle)
+    const solid = new Set(layout.places.filter((p) => ENCLOSED_SHAPES.includes(p.shape)).map((p) => p.id));
+    this.boxes = this.buildings.picks.filter((b) => b.kind === "home" || solid.has(b.id));
     this.smoke = buildSmoke(this.buildings.chimneys);
     this.rain = buildRain();
     // the buses and cars first: the parked cars and the street furniture keep out of their way
@@ -231,13 +310,14 @@ export class TownScene {
     // --- labels ---
     this.nameTag = this.addTag("div", "town-tag", "", new THREE.Vector3(), 0, 0);
     this.nameTag.el.style.display = "none";
-    for (const d of layout.districts) this.addTag("div", "town-district", d.name, new THREE.Vector3(d.x, 6, d.z), 0, 95);
+    // district names fade in as the camera pulls back; place names and sleepers' marks fade out as it comes in
+    for (const d of layout.districts) this.addTag("div", "town-district", d.name, new THREE.Vector3(d.x, 6, d.z), 0, 80, 40);
     for (const p of layout.places) {
       const top = this.ground.surface(p.x, p.z) + (p.shape === "hall" ? p.h + 3.2 : Math.max(p.h, 1.5) + 1.8);
-      this.addTag("div", "town-place", p.name, new THREE.Vector3(p.x, top, p.z), 85, 0);
+      this.addTag("div", "town-place", p.name, new THREE.Vector3(p.x, top, p.z), 85, 0, 35).place = true;
     }
     for (const h of layout.homes) {
-      const z = this.addTag("div", "town-zzz", "z z", new THREE.Vector3(h.x, this.ground.surface(h.x, h.z) + h.floors * 2.9 + 3.4, h.z), 70, 0);
+      const z = this.addTag("div", "town-zzz", "z z", new THREE.Vector3(h.x, this.ground.surface(h.x, h.z) + h.floors * 2.9 + 3.4, h.z), 70, 0, 30);
       z.owner = h.owner;
     }
 
@@ -268,19 +348,20 @@ export class TownScene {
     el.addEventListener("pointerleave", this.onLeave);
     el.addEventListener("webglcontextlost", this.onLost);
     document.addEventListener("visibilitychange", this.onVisible);
+    document.addEventListener("keydown", this.onKey);
     if (new URLSearchParams(location.search).has("stats")) (window as unknown as { __town?: TownScene }).__town = this;
     this.start();
   }
 
   // ---------- labels ----------
 
-  private addTag(tagName: string, cls: string, text: string, at: THREE.Vector3, near: number, far: number): Tag {
+  private addTag(tagName: string, cls: string, text: string, at: THREE.Vector3, near: number, far: number, band = 0): Tag {
     const el = document.createElement(tagName);
     el.className = cls;
     el.textContent = text;
     el.style.display = "none";
     this.overlayRoot.appendChild(el);
-    const t: Tag = { el, at, near, far, on: false, tx: "" };
+    const t: Tag = { el, at, near, far, band, on: false, tx: "", op: -1 };
     this.tags.push(t);
     return t;
   }
@@ -299,7 +380,7 @@ export class TownScene {
       el.className = "town-bubble";
       el.style.display = "none";
       this.overlayRoot.appendChild(el);
-      t = { el, at: new THREE.Vector3(), near: 0, far: 0, on: false, tx: "" };
+      t = { el, at: new THREE.Vector3(), near: 0, far: 0, band: 0, on: false, tx: "", op: -1 };
       this.bubbles.set(p.username, t);
     }
     const a = t.el as HTMLAnchorElement;
@@ -346,7 +427,10 @@ export class TownScene {
     const at = this.now + (t - this.nowAt);
     const wx = (this.wx = this.wxForced ?? weatherFor(at));
     const L = this.sky.update(at, wx);
+    this.night = L.night;
     U.gloom.value = Math.max(wx.gloom, wx.mist * 0.6);
+    U.rain.value = wx.rain;
+    U.wet.value = this.wxForced ? Math.min(1, wx.rain * 2.5) : wetnessFor(at);
     this.applySea(at);
     const lamp = lampLevel(L.night, Math.max(wx.gloom, wx.mist * 0.6));
     U.lamp.value = lamp;
@@ -367,6 +451,44 @@ export class TownScene {
       this.buildings.setLights(lamp, lit.awake, lit.busy);
       this.smoke.setActive(at, L.night, lit.awake, lit.busy, wx.gloom);
     }
+  }
+
+  /** What the listener hears from where the camera is: asked a few times a second by the sound, never by the picture. */
+  private soundFeed(): SoundFeed {
+    const f = this.soundIn;
+    const i = f.input;
+    const c = this.controls.target;
+    const cp = this.camera.position;
+    const dist = cp.distanceTo(c);
+    const zoomOut = THREE.MathUtils.clamp((dist - 20) / 260, 0, 1);
+    // zoomed in, the ear is at what the camera looks at; zoomed out it drifts back toward the camera
+    const k = this.walk ? 0 : 0.6 * zoomOut;
+    i.earX = c.x + (cp.x - c.x) * k;
+    i.earZ = c.z + (cp.z - c.z) * k;
+    i.camHeight = Math.max(0, cp.y - this.ground.surface(cp.x, cp.z));
+    i.zoomOut = zoomOut;
+    i.night = this.night;
+    const at = this.now + (performance.now() - this.nowAt);
+    const d = new Date(at);
+    i.hour = d.getUTCHours() + d.getUTCMinutes() / 60;
+    i.wind = THREE.MathUtils.clamp((U.wind.value - 0.2) / 0.9, 0, 1);
+    i.rain = this.wx.rain;
+    i.surf = this.seaNow().surf;
+    i.crowd = this.people.crowdNear(i.earX, i.earZ, 40);
+    i.pubFolk = this.people.countAt("anchor");
+    const bus = this.traffic.nearestBus(i.earX, i.earZ, this.busNear);
+    i.busDist = bus ? this.busNear.dist : Infinity;
+    i.busMoving = bus && this.busNear.moving;
+    i.walking = this.walk !== null;
+    f.busX = this.busNear.x;
+    f.busZ = this.busNear.z;
+    const fx = c.x - cp.x;
+    const fz = c.z - cp.z;
+    f.fx = Math.abs(fx) + Math.abs(fz) < 1e-6 ? 0 : fx;
+    f.fz = Math.abs(fx) + Math.abs(fz) < 1e-6 ? 1 : fz;
+    f.stride = this.walk ? this.people.stride(this.walk.user) : -1;
+    f.wet = this.wx.rain > 0.1;
+    return f;
   }
 
   /** The water: how high the tide stands and how much surf is running, from the date unless the address asks for something particular. */
@@ -506,13 +628,25 @@ export class TownScene {
   private onLost = (e: Event) => e.preventDefault();
   private onVisible = () => (document.hidden ? this.stop() : this.start());
 
+  /** Escape ends a walk (and says so, so the page does not also close something else with the same key). */
+  private onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || !this.walk) return;
+    e.preventDefault();
+    this.endWalk(true);
+  };
+
   /** Highlight and (optionally) fly to something. */
   select(p: Pick, fly = true) {
+    // choosing someone else (or closing the card) ends a walk; choosing the walker again changes nothing
+    if (this.walk) {
+      if (p?.type === "person" && p.username === this.walk.user) return;
+      this.endWalk(false);
+    }
     this.selected = p;
     this.follow = p?.type === "person" ? p.username : null;
     this.followCat = p?.type === "cat" ? p.id : null;
     // a cat is small: let the camera come in close for one, and back out for anything else
-    if (p) this.controls.minDistance = p.type === "cat" ? 4 : 14;
+    if (p) this.controls.minDistance = p.type === "cat" ? LOOK.catMinDist : LOOK.minDist;
     if (!p || !fly) return;
     const at = this.positionOf(p);
     if (!at) return;
@@ -544,6 +678,170 @@ export class TownScene {
       if (pl) offset = front(pl.rot, Math.min(80, Math.max(40, Math.max(pl.w, pl.d) * 1.5 + 20)), 30);
     }
     this.flyTo(new THREE.Vector3(at.x, 0, at.z), offset);
+  }
+
+  // ---------- walking with a resident ----------
+
+  /** Is this resident out on foot right now, so the camera could walk with them? */
+  canWalk(username: string): boolean {
+    return this.people.onFoot(username);
+  }
+
+  /** Who the camera is walking with, if anyone. */
+  walkingWith(): string | null {
+    return this.walk?.user ?? null;
+  }
+
+  /**
+   * Walk with a resident (a chase camera just behind and above them), or stop with null. Returns whether the walk is on. The walk ends
+   * by itself when they go indoors, to sleep or away.
+   */
+  walkWith(username: string | null): boolean {
+    if (username === null) {
+      if (this.walk) this.endWalk(true);
+      return false;
+    }
+    if (this.walk?.user === username) return true;
+    if (!this.people.onFoot(username) || !this.people.position(username, this.tmp)) return false;
+    if (this.walk) this.endWalk(false);
+    const heading = this.people.heading(username) ?? 0;
+    this.selected = { type: "person", username };
+    this.follow = username;
+    this.followCat = null;
+    const c = this.controls;
+    this.walk = {
+      user: username,
+      az: heading + Math.PI,
+      r: Math.hypot(WALKCAM.back, WALKCAM.rise),
+      phi: Math.atan2(WALKCAM.back, WALKCAM.rise),
+      wrote: null,
+      h: WALKCAM.back,
+      dragAt: -1e9,
+      saved: { polar: c.maxPolarAngle, min: c.minDistance, max: c.maxDistance, pan: c.enablePan },
+    };
+    c.maxPolarAngle = WALKCAM.polar;
+    c.minDistance = WALKCAM.minDist;
+    c.maxDistance = WALKCAM.maxDist;
+    c.enablePan = false;
+    // swing in from wherever the camera was; the loop keeps the far end of the flight on the walker as they move
+    this.flight = { from: c.target.clone(), to: c.target.clone(), camFrom: this.camera.position.clone(), camTo: this.camera.position.clone(), t0: performance.now() };
+    this.chaseEnds(this.flight, 0);
+    if (this.reduced) this.flight.t0 -= 1e6;
+    this.ev.onWalk?.(username);
+    return true;
+  }
+
+  /** Where the target and the eye should be for the chase right now (the walker's head, and a boom behind them). */
+  private chaseEnds(f: NonNullable<TownScene["flight"]>, dt: number) {
+    const w = this.walk;
+    if (!w || !this.people.position(w.user, this.tmp2)) return;
+    const tg = f.to.set(this.tmp2.x, this.tmp2.y + WALKCAM.head, this.tmp2.z);
+    const h = WALKCAM.back;
+    const near = boxesAround(this.nearBoxes, this.boxes, tg.x, tg.y, tg.z, h + 2);
+    const pick = roomiestAzimuth(near, tg.x, tg.z, w.az, tg.y, tg.y + WALKCAM.rise, h, Math.min(h, 4));
+    const len = Math.max(WALKCAM.minBoom, shortenBoom(near, tg.x, tg.z, Math.sin(pick.az), Math.cos(pick.az), tg.y, tg.y + WALKCAM.rise, h, 0));
+    const s = len / h;
+    f.camTo.set(tg.x + Math.sin(pick.az) * len, tg.y + WALKCAM.rise * s, tg.z + Math.cos(pick.az) * len);
+    void dt;
+  }
+
+  /** Leave the walk: put every ordinary limit back and, if asked, lift the camera out to a view over the town. */
+  private endWalk(flyOut: boolean) {
+    const w = this.walk;
+    if (!w) return;
+    const c = this.controls;
+    c.maxPolarAngle = w.saved.polar;
+    c.minDistance = w.saved.min;
+    c.maxDistance = w.saved.max;
+    c.enablePan = w.saved.pan;
+    this.walk = null;
+    this.camera.near = Math.max(this.camera.near, 0.3);
+    this.camera.updateProjectionMatrix();
+    if (flyOut) {
+      const at = this.people.focus(w.user) ?? { x: c.target.x, z: c.target.z };
+      // out and up, on the side the camera was already on
+      const ox = this.camera.position.x - c.target.x;
+      const oz = this.camera.position.z - c.target.z;
+      const l = Math.hypot(ox, oz) || 1;
+      this.flyTo(new THREE.Vector3(at.x, 0, at.z), new THREE.Vector3((ox / l) * 30, 24, (oz / l) * 30));
+    }
+    this.ev.onWalk?.(null);
+  }
+
+  /** Keep the chase going: move with the walker, turn behind them when they move, and keep the eye clear of buildings. Runs before the controls. */
+  private walkPre(dt: number) {
+    const w = this.walk;
+    if (!w) return;
+    if (!this.people.onFoot(w.user) || !this.people.position(w.user, this.tmp2)) {
+      this.endWalk(true);
+      return;
+    }
+    const tg = this.controls.target;
+    const k = 1 - Math.exp(-dt * 12);
+    const dx = (this.tmp2.x - tg.x) * k;
+    const dy = (this.tmp2.y + WALKCAM.head - tg.y) * k;
+    const dz = (this.tmp2.z - tg.z) * k;
+    tg.x += dx;
+    tg.y += dy;
+    tg.z += dz;
+    this.camera.position.x += dx;
+    this.camera.position.y += dy;
+    this.camera.position.z += dz;
+  }
+
+  /** After the controls have taken the visitor's drag and zoom: read what they changed, settle the eye, keep it out of buildings. */
+  private walkPost(dt: number, now: number) {
+    const w = this.walk;
+    if (!w) return;
+    const tg = this.controls.target;
+    const cp = this.camera.position;
+    const ox = cp.x - tg.x;
+    const oy = cp.y - tg.y;
+    const oz = cp.z - tg.z;
+    const hor = Math.hypot(ox, oz);
+    const r = Math.hypot(hor, oy);
+    const az = hor > 1e-3 ? Math.atan2(ox, oz) : (w.wrote?.az ?? w.az);
+    const phi = Math.atan2(hor, oy);
+    const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    // what the visitor did since last frame: turned, tilted or zoomed
+    if (w.wrote) {
+      w.az += wrap(az - w.wrote.az);
+      w.phi += phi - w.wrote.phi;
+      w.r *= r / Math.max(1e-6, w.wrote.r);
+    }
+    w.phi = THREE.MathUtils.clamp(w.phi, 0.2, WALKCAM.polar);
+    w.r = THREE.MathUtils.clamp(w.r, WALKCAM.minDist, WALKCAM.maxDist);
+    // when they stride off, swing round to stay behind them; when they stand, hold (and never under reduced motion)
+    const heading = this.people.heading(w.user);
+    if (!this.reduced && heading !== null && this.people.striding(w.user) && !this.dragging && now - w.dragAt > WALKCAM.driftAfterMs) {
+      const d = wrap(heading + Math.PI - w.az);
+      const step = THREE.MathUtils.clamp(d * (1 - Math.exp(-dt * 0.9)), -1.2 * dt, 1.2 * dt);
+      w.az += step;
+    }
+    const wantH = w.r * Math.sin(w.phi);
+    const wantV = w.r * Math.cos(w.phi);
+    const near = boxesAround(this.nearBoxes, this.boxes, tg.x, tg.y, tg.z, wantH + 2);
+    const pick = roomiestAzimuth(near, tg.x, tg.z, w.az, tg.y, tg.y + wantV, wantH, Math.min(wantH, 4));
+    // turn toward the roomiest side at a gentle speed (at once under reduced motion)
+    const turn = this.reduced ? Math.PI : 3 * dt;
+    const a = az + THREE.MathUtils.clamp(wrap(pick.az - az), -turn, turn);
+    const clear = shortenBoom(near, tg.x, tg.z, Math.sin(a), Math.cos(a), tg.y, tg.y + wantV, wantH, WALKCAM.minBoom);
+    // shrink at once, grow back slowly
+    w.h = clear < w.h ? clear : w.h + (clear - w.h) * (1 - Math.exp(-dt * 3));
+    const s = w.h / Math.max(1e-6, wantH);
+    cp.set(tg.x + Math.sin(a) * w.h, tg.y + wantV * s, tg.z + Math.cos(a) * w.h);
+  }
+
+  /** Remember where the camera really ended up (after the limits), to tell next frame what the visitor changed. */
+  private walkRecord() {
+    const w = this.walk;
+    if (!w) return;
+    const tg = this.controls.target;
+    const cp = this.camera.position;
+    const ox = cp.x - tg.x;
+    const oz = cp.z - tg.z;
+    const hor = Math.hypot(ox, oz);
+    w.wrote = { az: hor > 1e-3 ? Math.atan2(ox, oz) : (w.wrote?.az ?? w.az), r: Math.hypot(hor, cp.y - tg.y), phi: Math.atan2(hor, cp.y - tg.y) };
   }
 
   private flyTo(target: THREE.Vector3, offset: THREE.Vector3) {
@@ -582,7 +880,12 @@ export class TownScene {
     this.compact = w < 560;
     this.overlayRoot.classList.toggle("town-compact", this.compact);
     // a tall screen sees less of the town side to side, so it may stand further back
-    this.controls.maxDistance = this.camera.aspect < 1 ? 400 : 280;
+    if (!this.walk) this.controls.maxDistance = this.camera.aspect < 1 ? 400 : 280;
+    // label sizes are measured again at the new width
+    for (const t of this.tags) {
+      t.half = undefined;
+      t.tall = undefined;
+    }
   }
 
   // ---------- the loop ----------
@@ -590,6 +893,7 @@ export class TownScene {
   private start() {
     if (this.running || this.disposed || !this.onScreen || document.hidden) return;
     this.running = true;
+    this.sound.resume();
     this.last = performance.now();
     this.avg.at = this.last;
     this.frame = requestAnimationFrame(this.loop);
@@ -597,6 +901,7 @@ export class TownScene {
 
   private stop() {
     this.running = false;
+    this.sound.pause();
     cancelAnimationFrame(this.frame);
   }
 
@@ -613,12 +918,17 @@ export class TownScene {
     // a wetter sky is a windier one
     U.wind.value = 0.4 + 0.18 * Math.sin(sec * 0.13) + 0.1 * Math.sin(sec * 0.41) + this.wx.rain * 0.35 + this.wx.cover * 0.1;
 
+    if (this.walk && !this.people.onFoot(this.walk.user)) this.endWalk(true);
     if (this.flight) {
+      // a flight in to a walker aims at where they are now, not where they were
+      if (this.walk) this.chaseEnds(this.flight, dt);
       const k = Math.min(1, (t - this.flight.t0) / 900);
       const e = easeInOut(k);
       this.controls.target.lerpVectors(this.flight.from, this.flight.to, e);
       this.camera.position.lerpVectors(this.flight.camFrom, this.flight.camTo, e);
       if (k >= 1) this.flight = null;
+    } else if (this.walk) {
+      this.walkPre(dt);
     } else if (this.follow && this.people.walking(this.follow) && this.people.position(this.follow, this.tmp)) {
       const k = 1 - Math.exp(-dt * 5);
       const dx = (this.tmp.x - this.controls.target.x) * k;
@@ -640,22 +950,26 @@ export class TownScene {
     const tg = this.controls.target;
     tg.x = THREE.MathUtils.clamp(tg.x, BOUNDS.x0, BOUNDS.x1);
     tg.z = THREE.MathUtils.clamp(tg.z, BOUNDS.z0, BOUNDS.z1);
-    tg.y = 0;
+    if (!this.walk) tg.y = 0;
     this.controls.update();
     const cp = this.camera.position;
+    const chasing = this.walk !== null && this.flight === null;
+    // the visitor's own drag and zoom are read here, and the eye is kept out of buildings
+    if (chasing) this.walkPost(dt, t);
     cp.x = THREE.MathUtils.clamp(cp.x, EYE.x0, EYE.x1);
     cp.z = THREE.MathUtils.clamp(cp.z, EYE.z0, EYE.z1);
-    cp.y = THREE.MathUtils.clamp(cp.y, 2.5, EYE.y1);
+    cp.y = THREE.MathUtils.clamp(cp.y, this.walk ? Math.max(1.2, this.ground.surface(cp.x, cp.z) + WALKCAM.eyeAbove) : LOOK.eyeY, EYE.y1);
+    if (chasing) this.walkRecord();
     const dist = this.camera.position.distanceTo(tg);
     // the nearer the camera, the nearer the near plane can be; this keeps the depth buffer honest from far away
-    const near = THREE.MathUtils.clamp(dist / 60, 0.4, 6);
+    const near = this.walk ? WALKCAM.near : THREE.MathUtils.clamp(dist / 60, 0.3, 6);
     // haze starts behind what the camera is looking at, so the town is clear from far away and the distance still fades
     // mist and rain bring the haze in close
     const { mist, rain } = this.wx;
     this.fog.near = Math.max(8, dist + 120 - mist * 190 - rain * 70);
     this.fog.far = Math.max(this.fog.near + 60, dist + 560 - mist * 390 - rain * 170);
     this.rain.set(rain, THREE.MathUtils.clamp(1.3 - dist / 300, 0.35, 1), this.camera.aspect, Math.min(0.3, this.wx.gloom * 0.17 + mist * 0.12));
-    if (Math.abs(near - this.camera.near) > 0.05) {
+    if (Math.abs(near - this.camera.near) > (this.walk ? 0.01 : 0.05)) {
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
@@ -668,6 +982,8 @@ export class TownScene {
     this.smoke.step(dt);
     if (!this.reduced) this.traffic.step(this.now + (t - this.nowAt));
     this.rides.step(dt, this.now + (t - this.nowAt));
+    this.sound.stride(this.walk ? this.people.stride(this.walk.user) : -1, this.wx.rain > 0.1);
+    this.sound.frame();
     if (this.lightsDirty) this.applyClock(true);
     this.updateRing(sec);
     this.renderer.render(this.scene, this.camera);
@@ -678,7 +994,7 @@ export class TownScene {
     const sel = this.selected?.type === "person" ? this.selected.username : null;
     const cat = this.selected?.type === "cat" ? this.selected.id : null;
     const found = sel ? this.people.position(sel, this.tmp2) : cat ? this.cats.position(cat, this.tmp2) : false;
-    if (found) {
+    if (found && !this.walk) {
       this.ring.visible = true;
       // a cat is smaller than a person, and sits on whatever it sits on: the ring goes on the ground under it
       const k = (1 + 0.07 * Math.sin(sec * 4)) * (cat ? 0.6 : 1);
@@ -692,25 +1008,48 @@ export class TownScene {
     const w = this.host.clientWidth;
     const h = this.host.clientHeight;
     const v = this.tmp;
-    // `edge`: keep this many pixels clear at the sides, so a bubble never runs off the screen
-    const show = (t: Tag, at: THREE.Vector3, edge = 0): boolean => {
+    // the size of any label that has just appeared, read now, before this frame writes anything (so the page lays out once, not per label)
+    for (const t of this.tags) {
+      if (t.on && t.half === undefined && t.band > 0) {
+        t.half = t.el.offsetWidth / 2;
+        t.tall = t.el.offsetHeight;
+      }
+    }
+    // `edge`: keep this many pixels clear at the sides, so a bubble never runs off the screen.
+    // `fitBox`: a label that would be cut by any edge of the picture is left out until it fits.
+    const show = (t: Tag, at: THREE.Vector3, edge = 0, fade = 1, fitBox = false): boolean => {
       v.copy(at).project(this.camera);
       if (v.z > 1 || v.x < -1.1 || v.x > 1.1 || v.y < -1.1 || v.y > 1.1) {
         hide(t);
         return false;
       }
-      if (edge) {
-        const px = ((v.x + 1) / 2) * w;
-        if (px < edge || px > w - edge) {
+      const px = ((v.x + 1) / 2) * w;
+      const py = ((1 - v.y) / 2) * h;
+      if (edge && (px < edge || px > w - edge)) {
+        hide(t);
+        return false;
+      }
+      if (fitBox) {
+        const half = (t.half ?? 0) + 4;
+        if (px < half || px > w - half || py - (t.tall ?? 0) < 0 || py > h) {
           hide(t);
           return false;
         }
+      }
+      const q = Math.round(fade * 50) / 50;
+      if (q <= 0) {
+        hide(t);
+        return false;
+      }
+      if (q !== t.op) {
+        t.op = q;
+        t.el.style.opacity = q >= 1 ? "" : String(q);
       }
       if (!t.on) {
         t.el.style.display = "";
         t.on = true;
       }
-      const tx = `translate(-50%, -100%) translate(${Math.round(((v.x + 1) / 2) * w)}px, ${Math.round(((1 - v.y) / 2) * h)}px)`;
+      const tx = `translate(-50%, -100%) translate(${Math.round(px)}px, ${Math.round(py)}px)`;
       if (tx !== t.tx) {
         t.tx = tx;
         t.el.style.transform = tx;
@@ -724,6 +1063,10 @@ export class TownScene {
       }
     };
 
+    const eye = this.camera.position;
+    const reach = placeReach(dist);
+    const names = this.nearPlaces;
+    names.length = 0;
     for (const t of this.tags) {
       if (t === this.nameTag) continue;
       if ((t.near !== 0 && dist >= t.near) || (t.far !== 0 && dist <= t.far)) {
@@ -734,9 +1077,37 @@ export class TownScene {
         hide(t);
         continue;
       }
-      // on a phone a name that would be cut off by the screen edge is left out until it is panned into view
-      if (this.compact && t.on && t.half === undefined) t.half = t.el.offsetWidth / 2;
-      show(t, t.at, this.compact ? (t.half ?? 0) + 4 : 0);
+      // districts and place names fade in and out with distance; on every width one that would be cut by the edge waits until it fits
+      const fade = t.band > 0 ? labelFade(dist, t.far, t.near === 0 ? Infinity : t.near, t.band) : 1;
+      if (t.place) {
+        // a place name is for what is around the eye: the further ones fade away, so a low view down a street is not covered in names
+        t.eye = eye.distanceTo(t.at);
+        t.fade = Math.min(fade, labelFade(t.eye, 0, reach, 14));
+        if (t.fade <= 0) hide(t);
+        else names.push(t);
+        continue;
+      }
+      show(t, t.at, 0, fade, t.band > 0);
+    }
+    // the nearest name wins: one never sits on top of another, or under the clock in the corner
+    names.sort((a, b) => (a.eye ?? 0) - (b.eye ?? 0));
+    const taken = this.placedBoxes;
+    taken.length = 0;
+    for (const t of names) {
+      v.copy(t.at).project(this.camera);
+      const px = ((v.x + 1) / 2) * w;
+      const py = ((1 - v.y) / 2) * h;
+      const half = (t.half ?? 44) + 4;
+      const tall = (t.tall ?? 22) + 4;
+      let free = !(px - half < CORNER.w && py - tall < CORNER.h);
+      for (let i = 0; free && i < taken.length; i += 4) {
+        if (Math.abs(taken[i] - px) < taken[i + 2] + half && Math.abs(taken[i + 1] - py) < Math.max(taken[i + 3], tall)) free = false;
+      }
+      if (!free || !show(t, t.at, 0, t.fade, true)) {
+        hide(t);
+        continue;
+      }
+      taken.push(px, py, half, tall);
     }
 
     // speech bubbles: the selected person's always, otherwise the freshest few that are on screen
@@ -779,7 +1150,7 @@ export class TownScene {
     const named = tagFor ? this.persons.get(tagFor) : null;
     const bubbleUp = tagFor ? this.bubbles.get(tagFor)?.on : false;
     const stray = this.hovered?.type === "cat" ? this.hovered.id : this.selected?.type === "cat" ? this.selected.id : null;
-    if (named && !bubbleUp && this.people.head(named.username, this.nameTag.at, 0.35)) {
+    if (named && !bubbleUp && tagFor !== this.walk?.user && this.people.head(named.username, this.nameTag.at, 0.35)) {
       if (this.nameTag.el.textContent !== named.name) this.nameTag.el.textContent = named.name;
       show(this.nameTag, this.nameTag.at);
     } else if (!named && stray && this.cats.head(stray, this.nameTag.at, 0.25)) {
@@ -796,6 +1167,7 @@ export class TownScene {
     this.resize.disconnect();
     this.seen?.disconnect();
     document.removeEventListener("visibilitychange", this.onVisible);
+    document.removeEventListener("keydown", this.onKey);
     const el = this.renderer.domElement;
     el.removeEventListener("pointermove", this.onMove);
     el.removeEventListener("pointerdown", this.onDown);
@@ -810,6 +1182,7 @@ export class TownScene {
     this.buildings.dispose();
     this.smoke.dispose();
     this.traffic.dispose();
+    this.sound.dispose();
     this.birds.dispose();
     this.ferry.dispose();
     this.rain.dispose();

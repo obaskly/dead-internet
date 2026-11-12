@@ -1,9 +1,10 @@
 import * as THREE from "three";
+import { placeHarbour } from "./harbour";
 import { PAVEMENT, type TownLayout } from "@/lib/town";
 import { Batch, colour, mix, rng } from "./batch";
 import { glowMesh } from "./buildings";
 import { IRON, TIMBER, bench, makeCtx, type GlowRec } from "./facade";
-import { foliage, glow, solid, U } from "./materials";
+import { LEAVES, foliage, glow, leafLitter, solid, U } from "./materials";
 import { placeFurniture } from "./furniture";
 import { car } from "./open";
 import { along, crossingSpots, lampSpots, polylineLength, type StreetIndex } from "./roads";
@@ -138,6 +139,26 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
     disposables.push(mesh);
   }
 
+  // fallen leaves under the broad-leaved trees, once the year is into autumn (one instanced mesh; the shader cuts the leaves out of each square)
+  LEAVES.autumn.value = autumn;
+  if (autumn > 0.2 && round > 0) {
+    const sq = own(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
+    const litterMat = own(leafLitter());
+    const litter = new THREE.InstancedMesh(sq, litterMat, round);
+    let li = 0;
+    trees.forEach(([x, z, size], i) => {
+      if (kinds[i] !== 0) return;
+      const side = (1.35 * size + 0.5) * 3.4;
+      litter.setMatrixAt(li++, m4.compose(P.set(x, surface(x, z) + 0.03, z), qq.identity(), S.set(side, 1, side)));
+    });
+    litter.instanceMatrix.needsUpdate = true;
+    litter.computeBoundingSphere();
+    litter.receiveShadow = true;
+    litter.renderOrder = 1;
+    group.add(litter);
+    disposables.push(litter);
+  }
+
   // ------------------------------------------------------------------ street furniture
   const b = new Batch();
   const ctx = makeCtx(b, "props", "lot", "#8a8a8a");
@@ -215,6 +236,7 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
   }
   for (const g of ctx.glows) glows.push(g);
   placeFurniture(layout, streets, surface, b, [...lamps, ...(room.avoid ?? [])]);
+  placeHarbour(layout, streets, surface, b);
 
   const geo = b.geometry();
   const solidMat = solid();

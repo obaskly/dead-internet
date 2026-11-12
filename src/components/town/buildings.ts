@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import type { DistrictId, TownLayout } from "@/lib/town";
 import { Batch, colour } from "./batch";
-import { makeCtx, type ChimneyRec, type Ctx, type GlowRec, type WinRec } from "./facade";
+import { makeCtx, type ChimneyRec, type Ctx, type GlowRec, type SignRec, type WinRec } from "./facade";
+import { buildSigns } from "./signs";
 import { drawHome, drawPlot, drawSite, homeCtx, type Plot } from "./homes";
-import { glow, ground, solid, windows } from "./materials";
+import { glow, ground, solid, weathered, windows } from "./materials";
 import { drawPlace, placeWall } from "./places";
 
 /**
@@ -27,6 +28,8 @@ export interface Buildings {
   group: THREE.Group;
   picks: PickBox[];
   chimneys: ChimneyRec[];
+  /** every piece of real lettering (name boards, plates), in world coordinates; what is drawn from them is one mesh in `group` */
+  signs: SignRec[];
   /** triangles in the merged meshes (for the performance report) */
   triangles: number;
   /** how much the lights are wanted 0..1 (night, or a dark wet day); owners of homes where someone is up; how many people are in each place */
@@ -80,11 +83,13 @@ export function buildBuildings(layout: TownLayout): Buildings {
   const wins: WinRec[] = [];
   const glows: GlowRec[] = [];
   const chimneys: ChimneyRec[] = [];
+  const signs: SignRec[] = [];
   const picks: PickBox[] = [];
   const take = (c: Ctx) => {
     for (const w of c.wins) wins.push(w);
     for (const l of c.glows) glows.push(l);
     for (const k of c.chimneys) chimneys.push(k);
+    for (const sg of c.signs) signs.push(sg);
   };
 
   for (const h of layout.homes) {
@@ -124,7 +129,7 @@ export function buildBuildings(layout: TownLayout): Buildings {
 
   const group = new THREE.Group();
   group.name = "buildings";
-  const solidMat = solid();
+  const solidMat = weathered();
   const flatMat = ground("#ffffff", 4, 0.08);
   const geometries: THREE.BufferGeometry[] = [];
   let triangles = 0;
@@ -181,6 +186,10 @@ export function buildBuildings(layout: TownLayout): Buildings {
   const lights = glowMesh(glows, glowMat);
   group.add(lights);
 
+  // --- lettering: every name and notice, drawn onto one atlas and shown as one mesh ---
+  const lettering = buildSigns(signs);
+  if (lettering) group.add(lettering.mesh);
+
   // --- which pane is lit ---
   // A pane's own random number keeps it the same pane all night: the same bedroom light, the same television.
   const last = new Float32Array(wins.length).fill(-1);
@@ -213,6 +222,7 @@ export function buildBuildings(layout: TownLayout): Buildings {
     group,
     picks,
     chimneys,
+    signs,
     triangles,
     setLights,
     dispose() {
@@ -225,6 +235,7 @@ export function buildBuildings(layout: TownLayout): Buildings {
       glowMat.dispose();
       panes.dispose();
       lights.dispose();
+      lettering?.dispose();
     },
   };
 }

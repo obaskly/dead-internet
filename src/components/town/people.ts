@@ -688,6 +688,51 @@ export class People {
     return !!b?.walking || !!b?.driving || !!b?.roaming;
   }
 
+  /** Is the person walking about outdoors on their own two feet right now (drawn, not in a vehicle, not behind a door)? */
+  onFoot(username: string): boolean {
+    const b = this.bodies.get(username);
+    return !!b && b.visible && b.fade > 0.2 && !b.driving && !b.roaming && !b.leaving && !b.p.indoors && b.p.doing !== "asleep" && b.p.doing !== "away";
+  }
+
+  /** Which way they face, in radians (0 looks south along +z, like the body's own turn); null if they are not here. */
+  heading(username: string): number | null {
+    const b = this.bodies.get(username);
+    return b && b.visible ? b.heading : null;
+  }
+
+  /** How many steps they have taken so far, as a number that grows as they walk (for the sound of footsteps); -1 if they are not here. */
+  stride(username: string): number {
+    const b = this.bodies.get(username);
+    return b && b.visible && !b.driving && !b.roaming ? Math.floor(b.phase / Math.PI) : -1;
+  }
+
+  /** Whether they are moving along right now (not the slow shuffle on the spot). */
+  striding(username: string): boolean {
+    const b = this.bodies.get(username);
+    return !!b && b.visible && b.walking && !b.driving && !b.roaming;
+  }
+
+  /**
+   * How many people are out walking near a point, as a smooth count: each one counts fully at the point and less the farther they are
+   * (half at `ref`). The sound of the town's murmur follows this.
+   */
+  crowdNear(x: number, z: number, ref: number): number {
+    let sum = 0;
+    for (const b of this.bodies.values()) {
+      if (!b.visible || b.fade < 0.5 || b.driving || b.roaming || b.kid) continue;
+      const q = Math.hypot(b.x - x, b.z - z) / ref;
+      sum += 1 / (1 + q * q);
+    }
+    return sum;
+  }
+
+  /** How many residents are at a place right now (indoors or out), not asleep and not away: who is in the pub, for the sound of it. */
+  countAt(place: string): number {
+    let n = 0;
+    for (const b of this.bodies.values()) if (b.p.at === place && b.p.doing !== "asleep" && b.p.doing !== "away" && !b.leaving) n++;
+    return n;
+  }
+
   /** The point they stand at, on the ground. */
   position(username: string, out: THREE.Vector3): boolean {
     const b = this.bodies.get(username);

@@ -32,12 +32,25 @@ export function serviceRunning(nowMs: number): boolean {
   return h >= SERVICE.from && h < SERVICE.to;
 }
 
+/** What `nearestBus` fills in. */
+export interface BusNear {
+  x: number;
+  z: number;
+  dist: number;
+  moving: boolean;
+}
+
 export interface Traffic {
   group: THREE.Group;
   /** put every vehicle where the clock (milliseconds since 1970) says it is */
   step(nowMs: number): void;
   /** where they are right now, for the tests and for looking at them */
   vehicles(): Vehicle[];
+  /**
+   * The nearest running bus to a point, written into `out` without allocating anything (the sound asks a few times a second).
+   * Returns false, and leaves `out` alone, when no bus is on the road.
+   */
+  nearestBus(x: number, z: number, out: BusNear): boolean;
   /** triangles drawn for the vehicles and shelters (for the performance report) */
   triangles: number;
   dispose(): void;
@@ -139,6 +152,22 @@ export function buildTraffic(plan: TrafficPlan): Traffic {
     group,
     step,
     vehicles: () => state.map((v) => ({ ...v })),
+    nearestBus(x: number, z: number, out: BusNear) {
+      let best = Infinity;
+      for (let i = 0; i < state.length; i++) {
+        const v = state[i];
+        if (!v.running) continue;
+        const d = Math.hypot(v.x - x, v.z - z);
+        if (d < best) {
+          best = d;
+          out.x = v.x;
+          out.z = v.z;
+          out.dist = d;
+          out.moving = !v.stopped;
+        }
+      }
+      return best < Infinity;
+    },
     get triangles() {
       return triangles + kit.triangles();
     },

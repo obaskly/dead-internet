@@ -1,4 +1,4 @@
-import { Batch, mix, rng, shade, type Col } from "./batch";
+import { Batch, colour, mix, rng, shade, type Col } from "./batch";
 
 /**
  * What every building shares: a place to record its windows (they are drawn as one instanced mesh so they can light up at night), its
@@ -41,6 +41,26 @@ export interface ChimneyRec {
   owner: string;
 }
 
+/** A piece of lettering to be drawn for real: where it hangs, how big, what it says. The signs of the whole town are drawn on one texture (see signs.ts). */
+export interface SignRec {
+  /** world position of the middle of the text, and which way the sign faces (rotation about Y, as for a window) */
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  w: number;
+  h: number;
+  text: string;
+  /** the colour of the letters; the board behind them is drawn by the building (null = letters only) */
+  fg: string;
+  /** a board colour to paint behind the letters (a small plate that is not a box of its own), or null */
+  bg: string | null;
+  /** lit from within at night */
+  lit: boolean;
+  /** old-fashioned letters (serif) rather than modern ones */
+  serif: boolean;
+}
+
 export interface Ctx {
   b: Batch;
   wins: WinRec[];
@@ -52,7 +72,14 @@ export interface Ctx {
   trim: string;
   /** an empty, neglected building: windows boarded, door shut up */
   worn: boolean;
+  /** what a place is called (its name board says so); homes have none */
+  title?: string;
+  /** every piece of real lettering, in world coordinates */
+  signs: SignRec[];
 }
+
+/** Places whose lettering is old-fashioned. */
+const OLD_LETTERS = new Set(["anchor", "bakery", "ledger", "museum", "bank", "chapel", "playhouse", "hall", "court", "library", "hotel", "capital"]);
 
 export const DOOR_COLOURS = ["#2f4f6f", "#7a2f2f", "#2f5a3f", "#23232a", "#a86a2c", "#4a3a6a", "#b0893a", "#3b6b6b"];
 export const BRICK = "#9a5a44";
@@ -61,7 +88,7 @@ export const IRON = "#2b2d31";
 export const TIMBER = "#7a5a3a";
 
 export function makeCtx(b: Batch, owner: string, group: WinRec["group"], wall: string, worn = false): Ctx {
-  return { b, wins: [], glows: [], chimneys: [], owner, group, r: rng(`bld:${owner}`), trim: "#" + mix(wall, "#f4efe4", 0.72).getHexString(), worn };
+  return { b, wins: [], glows: [], chimneys: [], signs: [], owner, group, r: rng(`bld:${owner}`), trim: "#" + mix(wall, "#f4efe4", 0.72).getHexString(), worn };
 }
 
 export interface WinOpts {
@@ -148,9 +175,24 @@ export function chimneyAt(c: Ctx, x: number, z: number, y0: number, h: number, c
   c.chimneys.push({ x: p[0], y: p[1], z: p[2], owner: c.owner });
 }
 
-/** Strokes that look like lettering on a sign: short bars of random length along the board. */
-export function lettering(c: Ctx, cx: number, y: number, z: number, width: number, height: number, col: Col) {
+/** Real lettering: one line or two of text, centred at (x, y) at depth z in the current frame, `w` by `h` metres. Facing local +z. Does nothing without a text. */
+export function signText(c: Ctx, x: number, y: number, z: number, w: number, h: number, fg: string, o: { text?: string; lit?: boolean; bg?: string | null } = {}) {
+  const text = o.text ?? c.title;
+  if (!text) return;
+  const p = c.b.world(x, y, z);
+  c.signs.push({ x: p[0], y: p[1], z: p[2], rot: c.b.heading(), w, h, text, fg, bg: o.bg ?? null, lit: !!o.lit, serif: OLD_LETTERS.has(c.owner) });
+}
+
+const colHex = (c: Col): string => "#" + colour(c).getHexString();
+
+/** Where there is no canvas to draw letters on (a test, a server), the stand-in bars are drawn instead of the real lettering. */
+export const noCanvas = () => typeof document === "undefined";
+
+/** Lettering on a sign: the text it says (the place's name unless `text` is given), or, with no canvas, short bars of random length along the board. `y` is the top of the letters. */
+export function lettering(c: Ctx, cx: number, y: number, z: number, width: number, height: number, col: Col, text?: string) {
   const b = c.b;
+  if (text ?? c.title) signText(c, cx, y - height / 2, z + 0.01, width, height * 1.5, colHex(col), { text });
+  if (!noCanvas() && (text ?? c.title)) return;
   let x = cx - width / 2 + 0.1;
   const end = cx + width / 2 - 0.1;
   while (x < end - 0.12) {
@@ -232,8 +274,10 @@ export function bench(b: Batch, x: number, z: number, rot: number, col: Col = TI
   });
 }
 
-/** Lettering that glows at night: the same random bars as `lettering`, but lit. */
-export function neon(c: Ctx, cx: number, y: number, z: number, width: number, height: number, col: string) {
+/** Lettering that glows at night: the same as `lettering`, but lit. */
+export function neon(c: Ctx, cx: number, y: number, z: number, width: number, height: number, col: string, text?: string) {
+  if (text ?? c.title) signText(c, cx, y, z + 0.03, width, height * 1.3, col, { text, lit: true });
+  if (!noCanvas() && (text ?? c.title)) return;
   let x = cx - width / 2 + 0.1;
   const end = cx + width / 2 - 0.1;
   while (x < end - 0.12) {

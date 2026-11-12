@@ -5,8 +5,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Doing, TownPerson, TownPeopleView, TownView } from "@/lib/town";
 import type { CatInfo } from "@/lib/townCats";
 import type { Pick, TownScene } from "./townScene";
+import type { SoundState } from "./town/sound";
+import { savedSoundChoice } from "@/lib/townSound";
 import { Avatar } from "./Avatar";
-import { weatherFor } from "@/lib/weather";
+import { weatherFor, isWeatherKind, presetWeather, type WeatherKind } from "@/lib/weather";
+import { firstName } from "@/lib/names";
 
 const REFRESH_MS = 20_000;
 
@@ -18,6 +21,7 @@ const hhmm = (ms: number) => {
 };
 
 export function Town({ initial }: { initial: TownView }) {
+  const box = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const scene = useRef<TownScene | null>(null);
@@ -29,6 +33,17 @@ export function Town({ initial }: { initial: TownView }) {
   // the strays are worked out in the browser from the date (there is nothing about them on the server)
   const [cats, setCats] = useState<CatInfo[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  // full screen: the browser's own (native) or, where it has none, a page-sized stand-in (css). Both are read in effects, never in render.
+  const [native, setNative] = useState(false);
+  const [cssFull, setCssFull] = useState(false);
+  const full = native || cssFull;
+  // walking with a resident: who (null = nobody), and whether the picked resident is out on foot right now
+  const [walkUser, setWalkUser] = useState<string | null>(null);
+  const [walkable, setWalkable] = useState(false);
+  // the town's sound: off until asked; "armed" = it was on last time and starts at the first tap
+  const [soundState, setSoundState] = useState<SoundState>("off");
+  // a sky chosen in the address (`?weather=`): the corner label shows it too
+  const [forcedSky, setForcedSky] = useState<WeatherKind | null>(null);
   // the map only changes when the town is rebuilt on the server; the people move on it every few seconds
   const [layout, setLayout] = useState(initial.layout);
   const latest = useRef({ people: initial.people, now: initial.now, picked: null as Pick });
@@ -48,14 +63,21 @@ export function Town({ initial }: { initial: TownView }) {
         if (cancelled || !host.current || !overlay.current) return;
         made = new TownScene(host.current, overlay.current, layout, latest.current.people, latest.current.now, {
           onPick: (p) => {
+            // while walking, a tap on empty ground or on the walker changes nothing
+            const walking = made?.walkingWith();
+            if (walking && (!p || (p.type === "person" && p.username === walking))) return;
             setPicked(p);
             made?.select(p);
           },
           onHover: () => {},
+          onWalk: (u) => setWalkUser(u),
+          onSound: (st) => setSoundState(st),
         });
         made.select(latest.current.picked, false);
         made.setLife(life.current.companions, life.current.graves);
         scene.current = made;
+        // someone who had the sound on last time gets it back at their first tap or key press (nothing is created before that)
+        if (savedSoundChoice()) made.sound.arm();
         setState("ready");
       } catch (e) {
         console.error("the town could not be drawn", e);
@@ -133,6 +155,83 @@ export function Town({ initial }: { initial: TownView }) {
     return () => clearInterval(id);
   }, [now]);
 
+  useEffect(() => {
+    const w = new URLSearchParams(location.search).get("weather");
+    setForcedSky(isWeatherKind(w) ? w : null);
+  }, []);
+
+  // the browser's own full screen: follow it (it can be left with the browser's own key too)
+  useEffect(() => {
+    const on = () => setNative(document.fullscreenElement !== null && document.fullscreenElement === box.current);
+    document.addEventListener("fullscreenchange", on);
+    return () => document.removeEventListener("fullscreenchange", on);
+  }, []);
+
+  // the page-sized stand-in: no scrolling behind it, Escape (or the button) leaves, and the page comes back exactly as it was
+  useEffect(() => {
+    if (!cssFull) return;
+    const before = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    // the page's entry animation keeps a transform on its wrapper, which would make a fixed box measure against the wrapper, not the window
+    document.body.classList.add("town-full");
+    // on the window, so the scene's own Escape (ending a walk) runs first and says it has used the key
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) setCssFull(false);
+    };
+    window.addEventListener("keydown", key);
+    return () => {
+      document.body.style.overflow = before;
+      document.body.classList.remove("town-full");
+      window.removeEventListener("keydown", key);
+    };
+  }, [cssFull]);
+
+  // leaving the page while in full screen must not leave the browser stuck in it
+  useEffect(() => {
+    return () => {
+      if (document.fullscreenElement && document.fullscreenElement === box.current) document.exitFullscreen?.().catch(() => {});
+    };
+  }, []);
+
+  // must run inside the click itself: that is the only moment the browser lets the page start audio
+  const toggleSound = () => {
+    const st = scene.current?.sound.toggle();
+    if (st) setSoundState(st);
+  };
+
+  const toggleFull = () => {
+    const el = box.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+      return;
+    }
+    if (cssFull) {
+      setCssFull(false);
+      return;
+    }
+    if (typeof el.requestFullscreen === "function") el.requestFullscreen().catch(() => setCssFull(true));
+    else setCssFull(true);
+  };
+
+  // is the picked resident out on foot (so the camera could walk with them)? Asked a little under once a second while they are picked.
+  const pickedUser = picked?.type === "person" ? picked.username : null;
+  useEffect(() => {
+    if (state !== "ready" || !pickedUser) {
+      setWalkable(false);
+      return;
+    }
+    const read = () => setWalkable(scene.current?.canWalk(pickedUser) ?? false);
+    read();
+    const id = setInterval(read, 700);
+    return () => clearInterval(id);
+  }, [state, pickedUser, layout]);
+
+  // the scene is rebuilt when the town is redrawn: a walk does not survive that
+  useEffect(() => {
+    setWalkUser(null);
+  }, [layout]);
+
   const byUser = useMemo(() => new Map(people.map((p) => [p.username, p])), [people]);
   const choose = (p: Pick) => {
     setPicked(p);
@@ -144,16 +243,25 @@ export function Town({ initial }: { initial: TownView }) {
     for (const p of people) c[p.doing] = (c[p.doing] ?? 0) + 1;
     return c;
   }, [people]);
+  const walkWith = (u: string | null) => {
+    if (u === null) scene.current?.walkWith(null);
+    else if (scene.current?.walkWith(u)) setWalkUser(u);
+  };
+  const walker = walkUser ? byUser.get(walkUser) : null;
+  const sky = forcedSky ? presetWeather(forcedSky).label : weatherFor(clock).label;
   const awake = people.length - (counts.asleep ?? 0) - (counts.away ?? 0);
 
   return (
     <div>
-      <div className="relative hud overflow-hidden h-[62vh] min-h-[380px] sm:h-[72vh] sm:min-h-[460px]">
+      <div ref={box} className={`hud overflow-hidden ${cssFull ? "bg-void" : "h-[62vh] min-h-[380px] sm:h-[72vh] sm:min-h-[460px]"}`}
+        // inline: the unlayered `.hud { position: relative }` beats any class that says `fixed`
+        style={cssFull ? { position: "fixed", inset: 0, zIndex: 1000, height: "auto", minHeight: 0, border: 0 } : undefined}
+      >
         <div ref={host} className="absolute inset-0" />
         <div ref={overlay} className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden />
         <div className="absolute left-3 top-3 pointer-events-none mono text-[11.5px] leading-snug bg-void/70 border border-line px-2.5 py-1.5">
           <div className="text-ink">PORT VESPER · {hhmm(clock)} UTC</div>
-          <div className="text-dim">{awake} awake · {counts.asleep ?? 0} asleep · {weatherFor(clock).label}</div>
+          <div className="text-dim">{awake} awake · {counts.asleep ?? 0} asleep · {sky}</div>
         </div>
         {state === "loading" ? <div className="absolute inset-0 grid place-items-center text-dim text-[13px]">Building the town…</div> : null}
         {state === "failed" ? (
@@ -161,12 +269,57 @@ export function Town({ initial }: { initial: TownView }) {
             This browser can&apos;t draw the 3D town. Everyone is still listed below.
           </div>
         ) : null}
-        {state === "ready" && !picked ? (
-          <div className="absolute right-3 bottom-3 pointer-events-none text-[11.5px] text-dim bg-void/70 border border-line px-2.5 py-1.5 hidden sm:block">
-            Drag to look around · scroll to zoom · click anyone
+        {state === "ready" ? (
+          <div className="absolute left-3 bottom-3 flex gap-2">
+            <button
+              type="button"
+              onClick={toggleFull}
+              aria-pressed={full}
+              aria-label={full ? "Leave full screen" : "Full screen"}
+              title={full ? "Leave full screen" : "Full screen"}
+              className="grid place-items-center min-h-[36px] min-w-[36px] text-dim hover:text-ink bg-void/70 border border-line px-2"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                {full ? <path d="M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4" /> : <path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" />}
+              </svg>
+            </button>
+            <button
+              type="button"
+              data-town-sound
+              onClick={toggleSound}
+              aria-pressed={soundState !== "off"}
+              aria-label={soundState === "off" ? "Turn the town's sound on" : "Turn the town's sound off"}
+              title={soundState === "armed" ? "Sound on: it starts when you tap the page" : soundState === "on" ? "Sound on" : "Sound off"}
+              className={`grid place-items-center min-h-[36px] min-w-[36px] hover:text-ink bg-void/70 border border-line px-2 ${soundState === "off" ? "text-dim" : "text-signal"}`}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2 6h2.5L8 3v10L4.5 10H2z" />
+                {soundState === "off" ? <path d="M11 6l3 4M14 6l-3 4" /> : <path d="M10.5 5.5a3.5 3.5 0 010 5M12.5 3.5a6.5 6.5 0 010 9" />}
+              </svg>
+            </button>
           </div>
         ) : null}
-        {picked ? <Card picked={picked} byUser={byUser} people={people} cats={cats} layout={layout} onClose={() => choose(null)} onChoose={choose} /> : null}
+        {state === "ready" && (!picked || walker) ? (
+          <div className={`absolute right-3 bottom-3 pointer-events-none text-[11.5px] text-dim bg-void/70 border border-line px-2.5 py-1.5 ${walker ? "hidden sm:block" : ""}`}>
+            {walker ? (
+              <>Drag to look round · scroll to zoom · Esc to stop</>
+            ) : (
+              <>
+                <span className="sm:hidden">Drag · pinch · tap a resident</span>
+                <span className="hidden sm:inline">Drag to look · scroll to zoom · click a resident to walk with them</span>
+              </>
+            )}
+          </div>
+        ) : null}
+        {walker ? (
+          <div className="absolute bottom-3 left-[104px] right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 flex items-center justify-between gap-3 text-[12px] bg-void/80 border border-line pl-3 pr-1 py-1 backdrop-blur-sm">
+            <span className="truncate text-ink">Walking with {firstName(walker.name)}</span>
+            <button type="button" onClick={() => walkWith(null)} className="min-h-[36px] px-3 text-signal hover:text-ink border border-line whitespace-nowrap">Stop walking</button>
+          </div>
+        ) : null}
+        {picked && !walker ? (
+          <Card picked={picked} byUser={byUser} people={people} cats={cats} layout={layout} walkable={walkable} onWalk={walkWith} onClose={() => choose(null)} onChoose={choose} />
+        ) : null}
       </div>
 
       {happenings.length ? (
@@ -227,7 +380,7 @@ export function Town({ initial }: { initial: TownView }) {
   );
 }
 
-function Card({ picked, byUser, people, cats, layout, onClose, onChoose }: { picked: NonNullable<Pick>; byUser: Map<string, TownPerson>; people: TownPerson[]; cats: CatInfo[]; layout: TownView["layout"]; onClose: () => void; onChoose: (p: Pick) => void }) {
+function Card({ picked, byUser, people, cats, layout, walkable, onWalk, onClose, onChoose }: { picked: NonNullable<Pick>; byUser: Map<string, TownPerson>; people: TownPerson[]; cats: CatInfo[]; layout: TownView["layout"]; walkable: boolean; onWalk: (u: string) => void; onClose: () => void; onChoose: (p: Pick) => void }) {
   let body: React.ReactNode = null;
   if (picked.type === "cat") {
     const cat = cats.find((c) => c.id === picked.id);
@@ -270,6 +423,9 @@ function Card({ picked, byUser, people, cats, layout, onClose, onChoose }: { pic
         ) : null}
         <div className="mt-3 flex gap-2 flex-wrap">
           <Link href={`/u/${p.username}`} className="btn !py-1 !px-2.5 !text-[12px]">Profile</Link>
+          {picked.type === "person" && walkable ? (
+            <button type="button" className="btn !py-1 !px-2.5 !text-[12px] !min-h-[36px]" onClick={() => onWalk(p.username)}>Walk with {firstName(p.name)}</button>
+          ) : null}
           {picked.type === "home" && p.doing !== "asleep" && p.doing !== "away" ? (
             <button type="button" className="btn !py-1 !px-2.5 !text-[12px]" onClick={() => onChoose({ type: "person", username: p.username })}>Find {p.name.split(" ")[0]}</button>
           ) : null}

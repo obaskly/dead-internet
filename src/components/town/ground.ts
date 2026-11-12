@@ -3,6 +3,7 @@ import { PAVEMENT, WORLD, type TownLayout, type TownSquare } from "@/lib/town";
 import { Batch, rng } from "./batch";
 import { SEA_PLANE_Y, bump, sandY, vnoise } from "./beach";
 import { asphalt, grass, ground, pavement, sea, solid } from "./materials";
+import { kerbGeometry, tarGeometry } from "./surfaces";
 import { along, crossingSpots, polylineLength } from "./roads";
 import type { StreetIndex } from "./roads";
 
@@ -104,17 +105,16 @@ export function buildGround(layout: TownLayout, streets: StreetIndex): Ground {
     g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, ground("#ffffff", 1, 0.16));
+    const m = new THREE.Mesh(g, ground("#ffffff", 1, 0.16, "soak"));
     m.receiveShadow = true;
     group.add(m);
   }
 
   // --- roads ---
   const pave = new Batch();
-  const tar = new Batch();
   const gravel = new Batch();
   const paint = new Batch();
-  for (const b of [pave, tar, gravel, paint]) {
+  for (const b of [pave, gravel, paint]) {
     b.ao = 0;
     b.jitter = 0;
   }
@@ -124,9 +124,7 @@ export function buildGround(layout: TownLayout, streets: StreetIndex): Ground {
       continue;
     }
     pave.ribbon(s.pts, s.width / 2 + PAVEMENT, 0.04, "#ffffff");
-    tar.ribbon(s.pts, s.width / 2, 0.07, "#ffffff");
-    // a kerb line either side where the asphalt meets the pavement
-    // (a thin lighter stripe, laid on the asphalt edge)
+    // (the carriageway and its kerb are built in `surfaces.ts`, below)
     // centre dashes, only where nothing crosses
     if (s.kind === "lane") continue;
     const dashLen = s.kind === "avenue" ? 2.2 : 1.6;
@@ -168,7 +166,13 @@ export function buildGround(layout: TownLayout, streets: StreetIndex): Ground {
     group.add(m);
   };
   road(pave, pavement(1));
-  road(tar, asphalt());
+  // the carriageway carries its wear in a vertex attribute; the kerb is a pale stone line along its edge, left out at the mouth of a side street
+  const tarMesh = new THREE.Mesh(tarGeometry(layout, streets), asphalt());
+  tarMesh.receiveShadow = true;
+  group.add(tarMesh);
+  const kerbMesh = new THREE.Mesh(kerbGeometry(layout, streets), ground("#ffffff", 3, 0.1, "soak"));
+  kerbMesh.receiveShadow = true;
+  group.add(kerbMesh);
   road(gravel, ground("#ffffff", 3, 0.2));
   road(paint, new THREE.MeshStandardMaterial({ color: "#ffffff", vertexColors: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
 

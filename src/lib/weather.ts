@@ -121,6 +121,19 @@ export function lampLevel(night: number, gloom: number): number {
   return Math.max(night, 0.65 * smooth(gloom, 0.55, 0.95));
 }
 
+/**
+ * How wet the ground is, 0..1: soaked while it rains and drying over the hour after it stops. A pure function of the date, like the
+ * weather itself.
+ */
+export function wetnessFor(now: number): number {
+  let wet = 0;
+  for (let k = 0; k <= 6; k++) {
+    const r = weatherFor(now - k * 10 * 60_000).rain;
+    wet = Math.max(wet, smooth(r, 0.05, 0.4) * (1 - k / 7));
+  }
+  return wet;
+}
+
 export function isWeatherKind(s: string | null): s is WeatherKind {
   return s === "clear" || s === "cloudy" || s === "overcast" || s === "mist" || s === "rain";
 }

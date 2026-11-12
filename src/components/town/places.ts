@@ -1,6 +1,6 @@
 import type { TownPlace } from "@/lib/town";
 import { mix, shade, type Batch } from "./batch";
-import { DOOR_COLOURS, IRON, STONE, TIMBER, awning, chimneyAt, cloth, doorAt, flagpole, glowAt, lettering, neon, railing, windowAt, type Ctx, type WinOpts } from "./facade";
+import { DOOR_COLOURS, IRON, STONE, TIMBER, awning, chimneyAt, cloth, doorAt, flagpole, glowAt, lettering, neon, noCanvas, railing, signText, windowAt, type Ctx, type WinOpts } from "./facade";
 import { bus, car, drawOpenPlace } from "./open";
 
 /**
@@ -198,6 +198,15 @@ interface Portico {
   col: string;
   /** the colour of the entablature and pediment; defaults to the column colour */
   top?: string;
+  /** false where the building already carries its name elsewhere */
+  name?: boolean;
+}
+
+/** A small painted plate on a wall: a board in `bg`, with the name (or `text`) on it. */
+function plate(c: Ctx, x: number, y: number, zf: number, w: number, h: number, bg: string, fg: string, text?: string) {
+  c.b.box(x, y, zf + 0.03, w, h, 0.06, bg);
+  c.b.box(x, y - 0.05, zf + 0.025, w + 0.1, h + 0.1, 0.03, sh(bg, 0.6));
+  signText(c, x, y + h / 2, zf + 0.075, w - 0.16, h - 0.14, fg, { text });
 }
 
 /** Columns in front of the wall at zf: a raised floor, steps, an entablature, optionally a pediment. */
@@ -214,6 +223,8 @@ function portico(c: Ctx, w: number, zf: number, p: Portico) {
   });
   const top = p.top ?? p.col;
   b.box(0, lift + p.ch, zf + p.depth / 2, pw + 0.9, 0.8, p.depth, top);
+  // the name, cut into the entablature
+  if (p.name !== false && c.title) signText(c, 0, lift + p.ch + 0.4, zf + p.depth + 0.03, Math.min(pw * 0.8, 9), 0.5, "#41392d");
   b.box(0, lift + p.ch + 0.8, zf + p.depth / 2, pw + 1.1, 0.18, p.depth + 0.2, sh(top, 1.08));
   if (p.pediment) {
     b.frame(0, 0, zf + p.depth / 2, Math.PI / 2, () => {
@@ -227,8 +238,11 @@ function sign(c: Ctx, x: number, y: number, zf: number, w: number, h: number, bg
   c.b.box(x, y, zf + 0.04, w, h, 0.14, bg);
   c.b.box(x, y, zf + 0.04, w + 0.14, 0.06, 0.18, sh(bg, 0.7));
   c.b.box(x, y + h - 0.06, zf + 0.04, w + 0.14, 0.06, 0.18, sh(bg, 0.7));
-  if (lit) neon(c, x, y + h / 2, zf + 0.15, w - 0.4, Math.max(0.16, h * 0.4), lit);
-  else lettering(c, x, y + h / 2, zf + 0.13, w - 0.4, Math.max(0.14, h * 0.34), fg);
+  // the name, drawn for real; where there is no canvas the stand-in bars are used
+  if (c.title) signText(c, x, y + h / 2, zf + 0.125, w - 0.4, h * 0.66, lit ?? fg, { lit: !!lit });
+  if (c.title && !noCanvas()) return;
+  if (lit) neon(c, x, y + h / 2, zf + 0.15, w - 0.4, Math.max(0.16, h * 0.4), lit, "");
+  else lettering(c, x, y + h / 2, zf + 0.13, w - 0.4, Math.max(0.14, h * 0.34), fg, "");
 }
 
 /** Something on all four faces (lit bands, clock faces). */
@@ -270,6 +284,97 @@ interface Shop {
   doorX?: number;
   /** the fraction of the lot's depth the building takes, from the back (the rest is a terrace) */
   depth?: number;
+  /** what the window shows and the pavement carries */
+  dress?: Dress;
+  /** the opening hours on the little plate by the door */
+  hours?: string;
+}
+
+type Dress = "bakery" | "pub" | "cafe" | "barber" | "radio" | "vets" | "estates";
+
+const BLOOM = ["#e0566b", "#f2c14e", "#f4efe4", "#8a5ac8", "#e8884a"];
+
+/** A chalk or painted board on two legs on the pavement, with its words. `x` and `z` are in the shop's frame. */
+function aBoard(c: Ctx, x: number, z: number, text: string, col = "#2b3340", ink = "#e8e4da") {
+  const b = c.b;
+  b.frame(x, 0, z, 0, () => {
+    b.box(-0.35, 0, 0, 0.06, 0.95, 0.5, "#4a3a2a");
+    b.box(0.35, 0, 0, 0.06, 0.95, 0.5, "#4a3a2a");
+    b.box(0, 0.1, 0.12, 0.7, 0.8, 0.05, col);
+    signText(c, 0, 0.5, 0.16, 0.56, 0.58, ink, { text });
+  });
+}
+
+/** A window box: soil and leaves along a ledge, with a few flowers on top. */
+function windowBox(c: Ctx, x: number, y: number, z: number, w: number) {
+  const b = c.b;
+  b.box(x, y, z, w, 0.2, 0.26, "#6a4f36");
+  b.box(x, y + 0.18, z, w - 0.06, 0.1, 0.2, "#3f7a4a");
+  const n = Math.max(3, Math.round(w / 0.3));
+  for (let i = 0; i < n; i++) b.ball(x - w / 2 + 0.15 + (i * (w - 0.3)) / Math.max(1, n - 1), y + 0.34, z + (c.r() - 0.5) * 0.1, 0.13, 0.13, 0.13, BLOOM[Math.floor(c.r() * BLOOM.length)], 0.5);
+}
+
+/** A basket of flowers on an iron bracket. */
+function hangingBasket(c: Ctx, x: number, y: number, z: number) {
+  const b = c.b;
+  b.box(x, y + 0.3, z - 0.2, 0.05, 0.05, 0.4, IRON);
+  b.cyl(x, y, z, 0.15, 0.1, 0.14, 8, "#5a4a3a");
+  b.ball(x, y + 0.1, z, 0.36, 0.24, 0.36, "#4a8a4a", 0.5);
+  for (let i = 0; i < 4; i++) b.ball(x + (c.r() - 0.5) * 0.3, y + 0.24, z + (c.r() - 0.5) * 0.3, 0.1, 0.1, 0.1, BLOOM[Math.floor(c.r() * BLOOM.length)], 0.5);
+}
+
+/** What a shop shows: things on shelves in the window, a board on the pavement, a plate of hours by the door, flowers. */
+function dressShop(c: Ctx, o: Shop, g: { w: number; zf: number; doorX: number; winX: number; winW: number }) {
+  const b = c.b;
+  const kind = o.dress;
+  if (o.hours) plate(c, g.doorX - 0.8, 1.15, g.zf, 0.46, 0.6, "#1d2a36", "#e8e4da", `OPEN\n${o.hours}`);
+  if (!kind) return;
+  const z = g.zf + 0.13;
+  const span = g.winW - 0.9;
+  const n = Math.max(2, Math.floor(span / 0.46));
+  const at = (i: number) => g.winX - span / 2 + (i * span) / Math.max(1, n - 1);
+  const rows = kind === "estates" ? [] : [0.95, 1.5];
+  for (const y of rows) {
+    b.box(g.winX, y - 0.04, z + 0.06, span + 0.3, 0.04, 0.24, "#6a4f36");
+    for (let i = 0; i < n; i++) {
+      const x = at(i) + (c.r() - 0.5) * 0.08;
+      const pick = c.r();
+      if (kind === "bakery") {
+        if (pick < 0.55) b.ball(x, y + 0.08, z, 0.38, 0.16, 0.18, pick < 0.2 ? "#c98a46" : "#dba55e", 0.3);
+        else {
+          b.cyl(x, y, z, 0.19, 0.19, 0.15, 8, pick < 0.8 ? "#f2a7b8" : "#a8754a");
+          b.cyl(x, y + 0.15, z, 0.12, 0.12, 0.04, 8, "#fff3d0");
+        }
+      } else if (kind === "pub") {
+        if (pick < 0.6) {
+          const col = pick < 0.2 ? "#2f6a3a" : pick < 0.4 ? "#6a3f1f" : "#3a5a7a";
+          b.cyl(x, y, z, 0.05, 0.05, 0.28, 6, col);
+          b.cyl(x, y + 0.28, z, 0.025, 0.025, 0.1, 6, col);
+        } else {
+          b.cyl(x, y, z, 0.075, 0.09, 0.2, 7, "#e0b040");
+          b.cyl(x, y + 0.2, z, 0.09, 0.09, 0.04, 7, "#f4efe4");
+        }
+      } else if (kind === "cafe") {
+        if (pick < 0.6) b.cyl(x, y, z, 0.07, 0.09, 0.1, 8, "#f4efe4");
+        else b.ball(x, y + 0.12, z, 0.34, 0.22, 0.34, "#c9d4d0", 0.5);
+      } else if (kind === "barber") {
+        const col = ["#2f7ea0", "#3f9a6b", "#f4efe4", "#c0392b"][Math.floor(c.r() * 4)];
+        b.cyl(x, y, z, 0.06, 0.06, 0.24 + c.r() * 0.1, 6, col);
+      } else if (kind === "radio") {
+        b.box(x, y, z, 0.34, 0.2 + (pick < 0.4 ? 0.06 : 0), 0.12, pick < 0.5 ? "#7a4a38" : "#3a3f46");
+        b.box(x - 0.07, y + 0.07, z + 0.065, 0.1, 0.1, 0.01, "#d9d6cf");
+      } else if (kind === "vets") {
+        if (pick < 0.5) b.cyl(x, y, z, 0.12, 0.09, 0.07, 8, "#3f7a4a");
+        else b.box(x, y, z, 0.28, 0.4, 0.1, "#b0893a");
+      }
+    }
+  }
+  if (kind === "bakery") aBoard(c, g.winX, g.zf + 1.35, "FRESH BREAD\nCAKES\nTODAY");
+  if (kind === "pub") aBoard(c, g.winX - 0.2, g.zf + 1.35, "TODAY\nPIE & A PINT", "#1d2a24");
+  if (kind === "cafe") aBoard(c, g.winX + 0.8, g.zf + 1.35, "COFFEE\n& CAKE", "#2b3340");
+  if (kind === "vets" || kind === "estates" || kind === "barber") windowBox(c, g.winX, 0.62, g.zf + 0.27, Math.min(g.winW - 0.5, 2.2));
+  if (kind === "pub") hangingBasket(c, g.doorX + 0.95, 2.45, g.zf + 0.3);
+  if (kind === "bakery") hangingBasket(c, g.doorX - 0.2, 2.5, g.zf + 0.3);
 }
 
 /** A shopfront: a door, a big lit window, a name board, an awning, upper floors, a roof. Returns where the door and window are. */
@@ -295,34 +400,31 @@ function shop(c: Ctx, p: TownPlace, o: Shop, extra?: (g: { w: number; d: number;
     const x1 = w / 2 - 0.45;
     const winX = (x0 + x1) / 2;
     const winW = x1 - x0;
-    windowAt(c, winX, 1.42, winW, 1.7, zf, { floor: 0, lintel: true, sill: true, bars: winW > 3 });
+    // no lintel here: the name board sits right on top of the shop window and would be half hidden behind one
+    windowAt(c, winX, 1.42, winW, 1.7, zf, { floor: 0, lintel: false, sill: true, bars: winW > 3 });
     b.box(winX, 0.2, zf + 0.08, winW + 0.3, 0.5, 0.12, sh(o.wall, 0.6));
     const fh = p.h / Math.max(1, Math.round(p.h / FLOOR));
-    sign(c, w / 2 - 1.9 - (w > 6.5 ? 0.0 : 0.3), Math.min(2.3, fh - 0.1), zf, Math.min(w - 1.0, 4.2), 0.5, o.signBg ?? sh(o.accent, 0.45), o.signFg ?? "#f4efe4", o.lit);
+    // the board goes between the top of the shop window and the floor band; where a low ceiling leaves no room there, just above the band
+    const signY = fh - 0.6 >= 2.38 ? Math.min(2.5, fh - 0.6) : fh + 0.1;
+    sign(c, w / 2 - 1.9 - (w > 6.5 ? 0.0 : 0.3), signY, zf, Math.min(w - 1.0, 4.2), 0.5, o.signBg ?? sh(o.accent, 0.45), o.signFg ?? "#f4efe4", o.lit);
     if (o.awnings) awning(b, winX, 2.25, zf, winW + 0.4, 1.0, 0.45, o.awnings[0], o.awnings[1], Math.max(4, Math.round(winW / 0.55)));
     glowAt(c, doorX + 0.85, 2.1, zf + 0.18, 0.18, 0.28, 0.18, "#ffe2b0");
+    dressShop(c, o, { w, zf, doorX, winX, winW });
     extra?.({ w, d: bd, h: p.h, zf, doorX, winX, winW });
   });
 }
 
 function bakery(c: Ctx, p: TownPlace) {
-  shop(c, p, { wall: WALL.bakery, accent: p.color, awnings: ["#f4efe4", "#e0a96d"], roof: "gable", roofCol: "#b5654a" }, (g) => {
+  shop(c, p, { wall: WALL.bakery, accent: p.color, awnings: ["#f4efe4", "#e0a96d"], roof: "gable", roofCol: "#b5654a", dress: "bakery", hours: "6 - 14" }, (g) => {
     const b = c.b;
     chimneyAt(c, g.w / 2 - 1.2, -g.d / 4, p.h + 0.6, 1.8, "#9a5a44", 0.7);
-    // a loaf on the sign, a board on the pavement
+    // a loaf on the sign
     b.ball(-g.w / 2 + 0.9, p.h - 0.2, g.zf + 0.15, 0.55, 0.28, 0.2, "#d9a05a", 0.3);
-    b.frame(g.winX, 0, g.zf + 1.6, 0.0, () => {
-      b.box(-0.35, 0, 0, 0.06, 0.95, 0.5, "#4a3a2a");
-      b.box(0.35, 0, 0, 0.06, 0.95, 0.5, "#4a3a2a");
-      b.box(0, 0.1, 0.12, 0.7, 0.8, 0.05, "#2b3340");
-      lettering(c, 0, 0.75, 0.16, 0.5, 0.07, "#e8e4da");
-      lettering(c, 0, 0.5, 0.16, 0.45, 0.06, "#e8c28a");
-    });
   });
 }
 
 function anchor(c: Ctx, p: TownPlace) {
-  shop(c, p, { wall: WALL.anchor, accent: "#d9a05a", roof: "gable", roofCol: "#3a3430", signBg: "#2a1f1a", signFg: "#d9b45a", doorX: -p.w / 2 + 1.6 }, (g) => {
+  shop(c, p, { wall: WALL.anchor, accent: "#d9a05a", roof: "gable", roofCol: "#3a3430", signBg: "#2a1f1a", signFg: "#d9b45a", doorX: -p.w / 2 + 1.6, dress: "pub", hours: "12 - LATE" }, (g) => {
     const b = c.b;
     chimneyAt(c, -g.w / 2 + 1.2, 0, p.h + 0.5, 1.6, "#6f4030", 0.7);
     // the hanging sign: an iron bracket and an anchor
@@ -343,7 +445,7 @@ function anchor(c: Ctx, p: TownPlace) {
 }
 
 function radio(c: Ctx, p: TownPlace) {
-  shop(c, p, { wall: WALL.radio, accent: p.color, lit: p.color, signBg: "#2b2d31", roof: "flat" }, (g) => {
+  shop(c, p, { wall: WALL.radio, accent: p.color, lit: p.color, signBg: "#2b2d31", roof: "flat", dress: "radio" }, (g) => {
     const b = c.b;
     // mast with its red lamp, and a dish
     b.cyl(-g.w / 4, p.h, 0, 0.1, 0.05, 7, 6, "#7d8590");
@@ -358,7 +460,7 @@ function radio(c: Ctx, p: TownPlace) {
 
 function grindhouse(c: Ctx, p: TownPlace) {
   const b = c.b;
-  shop(c, p, { wall: WALL.grindhouse, accent: p.color, lit: p.color, signBg: "#16201c", depth: 0.7, doorX: 0 }, (g) => {
+  shop(c, p, { wall: WALL.grindhouse, accent: p.color, lit: p.color, signBg: "#16201c", depth: 0.7, doorX: 0, dress: "cafe", hours: "7 - 19" }, (g) => {
     void g;
   });
   // the terrace in the strip in front: tables, chairs and a string of lights
@@ -380,7 +482,7 @@ function grindhouse(c: Ctx, p: TownPlace) {
 }
 
 function fade(c: Ctx, p: TownPlace) {
-  shop(c, p, { wall: WALL.fade, accent: p.color, awnings: ["#2f4f8a", "#f4efe4"], lit: p.color, signBg: "#1d2a36" }, (g) => {
+  shop(c, p, { wall: WALL.fade, accent: p.color, awnings: ["#2f4f8a", "#f4efe4"], lit: p.color, signBg: "#1d2a36", dress: "barber", hours: "9 - 18" }, (g) => {
     const b = c.b;
     // the barber's pole: red, white and blue bands round a glass tube
     const x = g.doorX - 0.9;
@@ -394,7 +496,7 @@ function fade(c: Ctx, p: TownPlace) {
 }
 
 function vets(c: Ctx, p: TownPlace) {
-  shop(c, p, { wall: WALL.vets, accent: "#3f9a5a", awnings: ["#3f9a5a", "#f4efe4"], signBg: "#fdfdf8", signFg: "#3f7a4a" }, (g) => {
+  shop(c, p, { wall: WALL.vets, accent: "#3f9a5a", awnings: ["#3f9a5a", "#f4efe4"], signBg: "#fdfdf8", signFg: "#3f7a4a", dress: "vets", hours: "8 - 17" }, (g) => {
     const b = c.b;
     // a green cross that lights, and a paw
     const x = g.w / 2 - 0.9;
@@ -407,7 +509,7 @@ function vets(c: Ctx, p: TownPlace) {
 }
 
 function estates(c: Ctx, p: TownPlace) {
-  shop(c, p, { wall: WALL.estates, accent: p.color, awnings: ["#ffd36e", "#f4efe4"], signBg: "#2b3340", signFg: "#ffd36e" }, (g) => {
+  shop(c, p, { wall: WALL.estates, accent: p.color, awnings: ["#ffd36e", "#f4efe4"], signBg: "#2b3340", signFg: "#ffd36e", dress: "estates", hours: "9 - 17" }, (g) => {
     const b = c.b;
     // listing cards in a board beside the window
     const x = g.doorX + 0.0;
@@ -463,6 +565,7 @@ function hospital(c: Ctx, p: TownPlace) {
   const { w, d, h } = p;
   const b = c.b;
   body(c, w, d, h, { wall: WALL.hospital, door: { x: -w / 4, w: 2.4, h: 2.7, col: "#cfe1e8" }, front: { first: 1, ww: 1.0, gap: 1.0 }, roof: "flat", kit: 3, cornice: 0.3 });
+  plate(c, -w / 4, 3.05, d / 2, 3.8, 0.55, "#f4efe4", "#a3322a");
   // red cross painted on the front, and a lit one on the roof
   const cx = w / 2 - 2.4;
   b.box(cx, h - 3.7, d / 2 + 0.05, 0.55, 1.7, 0.08, "#c0392b");
@@ -518,7 +621,7 @@ function capital(c: Ctx, p: TownPlace) {
     b.box(0, h - 1.6, 0, w + 0.2, 0.5, d - dep + 0.2, "#c8a850");
     neon(c, 0, h - 1.35, (d - dep) / 2 + 0.2, 5.4, 0.28, "#ffd36e");
   });
-  portico(c, w, d / 2 - dep, { n: 4, depth: dep, ch: 4.6, r: 0.28, col: "#c8b078", top: "#c8a850" });
+  portico(c, w, d / 2 - dep, { n: 4, depth: dep, ch: 4.6, r: 0.28, col: "#c8b078", top: "#c8a850", name: false });
 }
 
 /** The savings bank: a stone front with a pediment, a gilt name board, lamps by the door and a cash machine on the side wall. */
@@ -537,7 +640,7 @@ function bank(c: Ctx, p: TownPlace) {
       b.box(0, 1.2, 0.13, 0.4, 0.06, 0.04, "#8a8f96");
     });
   });
-  portico(c, w, d / 2 - dep, { n: 4, depth: dep, ch: 5.2, r: 0.3, col: WALL.bank, top: "#cbc2a4", pediment: true });
+  portico(c, w, d / 2 - dep, { n: 4, depth: dep, ch: 5.2, r: 0.3, col: WALL.bank, top: "#cbc2a4", pediment: true, name: false });
   // the name on the architrave, in gilt, and a lamp each side of the door under the columns
   lettering(c, 0, 0.5 + 5.2 + 0.58, d / 2 + 0.04, w * 0.5, 0.3, gold);
   for (const s of [-1, 1]) {
@@ -595,6 +698,9 @@ function chapel(c: Ctx, p: TownPlace) {
   glowAt(c, 0, 4.7, d / 2 + 0.07, 0.4, 0.4, 0.06, "#8fb8e8");
   // narrow windows either side of the tower, on the front
   for (const x of [-w * 0.34, w * 0.34]) windowAt(c, x, 3.3, 0.8, 2.4, d / 2, { sill: true, bars: true });
+  // a notice board on two posts beside the path
+  for (const s of [-0.8, 0.8]) b.box(3.4 + s, 0, d / 2 + 2.2, 0.1, 1.5, 0.1, "#4a3a2a");
+  plate(c, 3.4, 0.85, d / 2 + 2.2, 1.9, 0.7, "#2f3a33", "#e8e4da");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -611,7 +717,7 @@ function museum(c: Ctx, p: TownPlace) {
   // banners hang between the columns
   for (const x of [-w * 0.3, w * 0.3]) {
     c.b.box(x, 2.2, d / 2 - dep + 0.12, 1.2, 3.4, 0.04, p.color);
-    lettering(c, x, 3.4, d / 2 - dep + 0.16, 0.8, 0.14, "#f4efe4");
+    lettering(c, x, 3.4, d / 2 - dep + 0.16, 0.8, 0.14, "#f4efe4", x < 0 ? "MAPS" : "TIDES");
   }
 }
 
@@ -737,7 +843,7 @@ function playhouse(c: Ctx, p: TownPlace) {
   for (const s of [-1, 1]) {
     b.box(s * 4.3, 1.0, mz + 0.1, 1.3, 1.9, 0.08, "#16110e");
     b.box(s * 4.3, 1.1, mz + 0.16, 1.1, 1.5, 0.03, s < 0 ? "#d9a02b" : "#8ab4c8");
-    lettering(c, s * 4.3, 1.5, mz + 0.19, 0.9, 0.12, "#2b1a1a");
+    lettering(c, s * 4.3, 1.55, mz + 0.19, 0.95, 0.22, "#2b1a1a", s < 0 ? "TONIGHT" : "COMING SOON");
     b.box(s * 4.3, 1.9, mz + 0.19, 0.5, 0.5, 0.02, "#2b1a1a");
   }
 }
@@ -832,6 +938,7 @@ function centre(c: Ctx, p: TownPlace) {
     b.box(x, y, d / 2 + 0.05, 0.7 + c.r() * 0.3, 0.7 + c.r() * 0.25, 0.04, cols[(i * 5) % cols.length]);
   }
   canopy(b, 0, 2.9, d / 2, 3.6, 1.4, p.color);
+  plate(c, 0, 3.2, d / 2, Math.min(w - 1.2, 4.6), 0.6, "#2b3340", "#f4efe4");
   cloth(b, w / 2 - 2.3, h - 0.9, d / 2 + 0.1, 1.9, 0.6, "#2f7ea0", "#f4efe4");
   // bikes locked to a rail
   b.box(w / 2 - 1.6, 0, d / 2 + 1.0, 2.4, 0.06, 0.06, IRON);
@@ -886,10 +993,12 @@ const BUILDERS: Record<string, (c: Ctx, p: TownPlace) => void> = {
 /** A generic building for a place that has no builder of its own (a new id added to the plan without one). */
 function plain(c: Ctx, p: TownPlace) {
   body(c, p.w, p.d, p.h, { wall: hex(p.color, "#cfc8b8", 0.6), door: { x: 0, w: 1.4, h: 2.4 }, roof: "flat", kit: 1 });
+  plate(c, 0, 2.75, p.d / 2, Math.min(p.w - 1, 3.4), 0.5, "#2b3340", "#f4efe4");
 }
 
 /** Draw a place into the solid batch `b` (upright things) and the flat batch `g` (grass, lines, towels), standing where the plan puts it. */
 export function drawPlace(b: Batch, g: Batch, c: Ctx, p: TownPlace) {
+  c.title = p.name;
   b.frame(p.x, 0, p.z, p.rot, () =>
     g.frame(p.x, 0, p.z, p.rot, () => {
       if (p.shape === "pier" || p.shape === "beach" || p.shape === "park" || p.shape === "field" || p.shape === "market" || p.shape === "truck" || p.shape === "yard") drawOpenPlace(c, g, p);
