@@ -7,7 +7,7 @@ import { DAY, HOUR, MIN, hourOfDay, readClock, simNow, startOfSimDay } from "../
 import { getSettings } from "../settings";
 import { monthlyPace, readPaceFactor } from "./pace";
 import { PERSON_PRIORITY } from "../llm/budget";
-import { waitingRoom } from "../agents/waiting";
+import { chatPace, waitingRoom } from "../agents/waiting";
 import { allowedByNow, dayIndexOf, firstWindowStart, nextOpening, snapToWindow, voiceFactor } from "./rhythm";
 import { availabilityAt, dailyTurnBudget, getCharacter, getState, nextWakeTime, turnsInSimDay } from "../world/characters";
 import type { Character } from "../world/types";
@@ -156,6 +156,8 @@ export interface ActivateOpts {
   now?: number;
   /** don't run before this real timestamp (e.g. a message that is still "being typed") */
   notBefore?: number;
+  /** the visitor whose private message this is about: a conversation in full swing is picked up quickly */
+  from?: string;
 }
 export type ActivateResult = "scheduled" | "pulled_forward" | "queued_already" | "busy" | "skipped";
 
@@ -215,20 +217,25 @@ export function activateCharacter(db: DB, charId: string, o: ActivateOpts): Acti
   if (o.priority < 70) {
     const used = turnsInSimDay(db, charId, sNow);
     // a visitor waiting on a private answer buys a few turns above the ceiling (bounded: see waitingRoom)
-    if (used >= Math.ceil(budget * 1.5) && (o.priority < PERSON_PRIORITY || used >= Math.ceil(budget * 1.5) + waitingRoom(db, charId, now))) return "skipped";
+    if (used >= Math.ceil(budget * 1.5) && (o.priority < PERSON_PRIORITY || used >= Math.ceil(budget * 1.5) + waitingRoom(db, charId, now, sNow))) return "skipped";
   }
 
   const avail = availabilityAt(c, sNow);
   let simTarget: number;
+  let pace: ReturnType<typeof chatPace> = null;
   if (avail === "asleep") simTarget = nextWakeTime(c, sNow) + rng.range(3, 55) * MIN;
-  else {
+  else if (o.from && (pace = chatPace(db, charId, o.from, sNow, now))) {
+    // in the middle of a conversation with a visitor: seconds when they are taken with it, about a minute otherwise (a busy town is still a little slower)
+    const [lo, hi] = pace === "absorbed" ? [6, 24] : [25, 85];
+    simTarget = sNow + rng.range(lo, hi) * 1000 * Math.min(2, personLoadStretch(db)) * clock.speed;
+  } else {
     const personal = o.priority >= PERSON_PRIORITY;
     // a person messaging them directly gets a quicker answer (less so when the whole town is answering people at once)
     simTarget = sNow + reactionDelaySimMs(c, avail, settings["agents.rhythmScale"] * (personal ? 0.5 * personLoadStretch(db) : 1));
   }
   let realTarget = now + (simTarget - sNow) / clock.speed;
   const minGap = settings["agents.minTurnGapSec"] * 1000;
-  if (st.lastTurnReal) realTarget = Math.max(realTarget, st.lastTurnReal + minGap);
+  if (st.lastTurnReal) realTarget = Math.max(realTarget, st.lastTurnReal + (pace ? Math.min(minGap, 8000) : minGap));
   realTarget = Math.max(realTarget, now + 1500);
   if (o.notBefore) realTarget = Math.max(realTarget, o.notBefore + 800);
 

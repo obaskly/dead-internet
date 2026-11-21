@@ -10,6 +10,7 @@ import { errandStats } from "../town/errandLife";
 import { planStats } from "../town/plans";
 import { happeningStats } from "../town/happenings";
 import { lifeStats } from "../life/resolve";
+import { chatStats } from "../agents/waiting";
 import { economyStats } from "../economy/resolve";
 import { healthStats } from "../health/ailments";
 import { projectStats } from "../projects/projects";
@@ -160,6 +161,7 @@ export function getStatus(db: DB, opts: { admin?: boolean } = {}) {
     realism,
     town: { ...encounterStats(db, sNow), plans: planStats(db, sNow), errands: errandStats(db, sNow), scenes: sceneStats(db, sNow), happenings: happeningStats(sNow) },
     life: lifeStats(db, sNow),
+    chat: chatStats(db, sNow),
     economy: economyStats(db),
     health: healthStats(db, sNow),
     projects: projectStats(db),

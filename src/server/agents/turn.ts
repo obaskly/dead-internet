@@ -11,7 +11,7 @@ import { availabilityAt, dailyTurnBudget, getCharacter, getState, turnsInSimDay 
 import { completeJob, failJob, scheduleNextTurn, type Job } from "../sim/scheduler";
 import { buildContext, type TurnContext } from "./context";
 import { PERSON_PRIORITY } from "../llm/budget";
-import { waitingRoom } from "./waiting";
+import { spendExtra, waitingRoom } from "./waiting";
 import { executeDecision } from "./execute";
 import { buildPersona, SHARED_RULES } from "./persona";
 import { townBlock } from "../town/knowledge";
@@ -34,7 +34,7 @@ function recordSkip(db: DB, job: Job, charId: string, simTime: number, reason: s
 const NOTHING: Decision = {
   inner_thought: "", action: "do_nothing", target: "", community: "", text: "", topics: [], tone: "neutral", claim_status: "none", claim_ref: "", place: "", when: "", reacting_to: "",
   reactions: [], relationship_updates: [], belief_updates: [], goal_updates: [], learned_facts: [], new_goal: "", new_goal_kind: "none", new_goal_public: false,
-  memory_note: "", memory_importance: 0, mood_shift: 0, stress_shift: 0, next_check_in: "a_few_hours",
+  memory_note: "", memory_importance: 0, mood_shift: 0, stress_shift: 0, interest: 0, next_check_in: "a_few_hours",
 };
 
 export async function runAgentTurn(deps: TurnDeps, job: Job): Promise<void> {
@@ -60,7 +60,10 @@ export async function runAgentTurn(deps: TurnDeps, job: Job): Promise<void> {
     const ceiling = Math.ceil(dailyTurnBudget(char, settings["agents.turnsPerSimDay"], settings["agents.dayRhythm"]) * 1.5);
     const used = turnsInSimDay(db, char.id, simT);
     // a visitor waiting on a private answer buys a few turns above the ceiling (bounded: see waitingRoom)
-    if (used >= ceiling && (job.priority < PERSON_PRIORITY || used >= ceiling + waitingRoom(db, char.id, now))) skip = "action budget for today used";
+    if (used >= ceiling) {
+      if (job.priority < PERSON_PRIORITY || used >= ceiling + waitingRoom(db, char.id, now, simT)) skip = "action budget for today used";
+      else spendExtra(db, char.id, simT);
+    }
   }
   if (skip) {
     tx(db, () => {

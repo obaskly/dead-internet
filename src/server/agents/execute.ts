@@ -17,7 +17,7 @@ import { applyDelta, getRel, toneDeltaForRecipient, toneDeltaForSender, type Rel
 import { RuleError, createCommunity, createPost, follow, joinCommunity, leaveCommunity, markRead, reactToPost, sendMessage, unfollow } from "../world/social";
 import type { RelStatus, Tone } from "../world/types";
 import { activateCharacter, completeJob, enqueueJob, scheduleNextTurn, type Job } from "../sim/scheduler";
-import { MAX_SHOWINGS, showingsOf } from "./waiting";
+import { MAX_SHOWINGS, noteInterest, showingsOf } from "./waiting";
 import type { Decision } from "./schema";
 import type { TurnContext } from "./context";
 
@@ -388,6 +388,7 @@ function applyAction(db: DB, ctx: TurnContext, d: Decision, job: Job): { resultR
     need(d.text, "message needs text");
     const r = sendMessage(db, { fromId: char.id, toId: to.id, text: d.text, causeEventId: cause, simTime });
     applyToneEffects(db, char.id, to.id, tone, simTime, cause, false, r.eventId);
+    noteInterest(db, char.id, to.id, d.interest, simTime); // their own rating of the conversation (visitors only)
     return { resultRef: r.messageId, eventId: r.eventId };
   };
 

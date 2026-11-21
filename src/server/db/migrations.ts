@@ -874,6 +874,24 @@ CREATE TABLE gathering_guests (
 );
 `;
 
+const m014 = `
+-- How much a resident wants a private conversation with a visitor to go on (their own rating, 0..3, given with each private message they write).
+CREATE TABLE chat_interest (
+  char_id  TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  other_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  level    INTEGER NOT NULL DEFAULT 0,
+  set_sim  INTEGER NOT NULL,
+  PRIMARY KEY (char_id, other_id)
+);
+-- Turns a resident ran above the daily ceiling because a visitor was waiting, per UTC day (the town-wide cap reads the sum).
+CREATE TABLE chat_extra (
+  day     INTEGER NOT NULL,
+  char_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  used    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, char_id)
+);
+`;
+
 /**
  * RULE: a migration that has shipped is never edited. Change the schema with a NEW migration (for a CHECK constraint, rebuild
  * the table). tests/migrations.test.ts pins the checksum of every shipped migration, and the runner records each one in
@@ -893,4 +911,5 @@ export const MIGRATIONS: Migration[] = [
   { id: "011_scenes", sql: m011 },
   { id: "012_life", sql: m012 },
   { id: "013_economy_health_kin", sql: m013 },
+  { id: "014_chat_interest", sql: m014 },
 ];

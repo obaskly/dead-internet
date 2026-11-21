@@ -68,7 +68,7 @@ WHAT YOU CAN DO (set "action"; fill every field, using "" or [] when something d
 - take_break: text = why; you log off for a while (use next_check_in for how long).
 tone = how your words land: supportive, neutral, disagree, hostile, playful, curious, apologetic, flirty, dismissive.
 relationship_updates = how what just happened changed YOUR feelings toward people involved (integers -3..3 for trust, affection, respect, tension). Only people actually involved; otherwise [].
-goal_updates / new_goal: progress on goals you were shown, or a new one that truly emerged. memory_note: something worth remembering (or ""). mood_shift / stress_shift: -3..3.
+goal_updates / new_goal: progress on goals you were shown, or a new one that truly emerged. memory_note: something worth remembering (or ""). mood_shift / stress_shift: -3..3. interest: only when you write someone a private message, how much you honestly want that conversation to carry on: 0 = done with it or only being polite, 1 = fine, 2 = enjoying it, 3 = could talk for hours; otherwise 0.
 Answer in the required structured format and nothing else.`;
 
 function level(v: number, lowWord: string, midWord: string, highWord: string): string {

@@ -125,9 +125,9 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     const thread = db
       .prepare(
         `SELECT m.*, c.username AS su FROM messages m JOIN characters c ON c.id = m.sender_id
-          WHERE m.conversation_id = ? AND m.visible_at_real <= ? ORDER BY m.seq DESC LIMIT 6`
+          WHERE m.conversation_id = ? AND m.visible_at_real <= ? ORDER BY m.seq DESC LIMIT ?`
       )
-      .all(cid, nowReal) as Record<string, any>[];
+      .all(cid, nowReal, dms.some((d) => d.conversationId === cid && d.senderKind === "human") ? 14 : 6) as Record<string, any>[];
     thread.reverse();
     const other = thread.find((t) => t.sender_id !== charId)?.su ?? "?";
     const lines = thread.map((t) => `    ${t.sender_id === charId ? "you" : "@" + t.su}${t.sender_id !== charId && t.read_real === null ? " (NEW)" : ""}: “${oneLine(t.text, 260)}”${t.sender_id === charId ? "" : injectionHint(t.text)}`);

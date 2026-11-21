@@ -103,12 +103,13 @@ export const DECISION_JSON_SCHEMA = {
     memory_importance: { type: "integer" },
     mood_shift: { type: "integer" },
     stress_shift: { type: "integer" },
+    interest: { type: "integer", description: "Only when you are writing someone a private message: how much you want this conversation to carry on, 0 (done with it, or only being polite) to 3 (you could talk for hours). Otherwise 0." },
     next_check_in: { type: "string", enum: [...NEXT_CHECK] },
   },
   required: [
     "inner_thought", "action", "target", "community", "text", "topics", "tone", "claim_status", "claim_ref", "place", "when", "reacting_to",
     "reactions", "relationship_updates", "belief_updates", "goal_updates", "learned_facts", "new_goal", "new_goal_kind", "new_goal_public",
-    "memory_note", "memory_importance", "mood_shift", "stress_shift", "next_check_in",
+    "memory_note", "memory_importance", "mood_shift", "stress_shift", "interest", "next_check_in",
   ],
   additionalProperties: false,
 } as const;
@@ -156,6 +157,7 @@ export const DecisionSchema = z.object({
   memory_importance: int(0, 10),
   mood_shift: int(-3, 3),
   stress_shift: int(-3, 3),
+  interest: int(0, 3),
   next_check_in: z.enum(NEXT_CHECK).catch("a_few_hours"),
 });
 

@@ -397,3 +397,117 @@ describe("a resident who has used up the day's turns", () => {
     expect(unread(db, VISITOR)).toBe(1); // still there for the morning
   });
 });
+
+import { ABSORBED_FOR_MS, absorbedWith, chatStats, extraToday } from "@/server/agents/waiting";
+import { setSetting } from "@/server/settings";
+import { DECISION_JSON_SCHEMA } from "@/server/agents/schema";
+import { SHARED_RULES } from "@/server/agents/persona";
+
+const rating = (db: DB, other: string) => db.prepare(`SELECT level FROM chat_interest WHERE char_id = ? AND other_id = ?`).get(idOf(db, ME), idOf(db, other)) as { level: number } | undefined;
+const answer = (interest: number) => ({ action: "send_message", target: `@${VISITOR}`, text: TEXT, interest });
+/** Real milliseconds until the resident's queued turn. */
+const dueIn = (db: DB) => (db.prepare(`SELECT run_at FROM jobs WHERE kind='agent_turn' AND status='queued' AND char_id = ?`).get(idOf(db, ME)) as { run_at: number }).run_at - Date.now();
+const resetTurn = (db: DB) => db.prepare(`UPDATE jobs SET run_at = 9e15, priority = 10 WHERE kind='agent_turn' AND status='queued' AND char_id = ?`).run(idOf(db, ME));
+
+describe("a resident who is taken with a visitor's conversation", () => {
+  it("rates each private message they write to a visitor, and only to a visitor", async () => {
+    const db = world();
+    dm(db, VISITOR, ME, "what's the strangest thing you ever pulled out of a tide pool?");
+    await run(db, () => answer(3));
+    expect(rating(db, VISITOR)).toEqual({ level: 3 });
+    expect(absorbedWith(db, idOf(db, ME), idOf(db, VISITOR), simNow(db))).toBe(true);
+    await run(db, () => ({ action: "send_message", target: "@rafa_moves", text: "you about saturday?", interest: 3 }));
+    expect(rating(db, "rafa_moves")).toBeUndefined();
+    expect(chatStats(db, simNow(db))).toMatchObject({ absorbedNow: 1, ratings: 1 });
+  });
+
+  it("keeps talking far past the day's turns, and stops when their interest does", async () => {
+    const db = world();
+    dm(db, VISITOR, ME, "tell me about the seals");
+    await run(db, () => answer(3));
+    spendTurns(db, ceilingOf(db) + WAITING_EXTRA_TURNS + 5);
+    dm(db, VISITOR, ME, "and the cold doesn't bother them?");
+    expect(wake(db)).not.toBe("skipped");
+    const a = await run(db, () => answer(3));
+    expect(a.status).toBe("executed");
+    expect(sentTo(db, VISITOR)).toHaveLength(2);
+    expect(extraToday(db, simNow(db))).toBe(1);
+    // the same evening, the resident has had enough: an honest low rating ends the long allowance
+    dm(db, VISITOR, ME, "ok");
+    await run(db, () => answer(0));
+    expect(rating(db, VISITOR)).toEqual({ level: 0 });
+    dm(db, VISITOR, ME, "k");
+    expect(wake(db)).toBe("skipped");
+    const b = await run(db, () => answer(3));
+    expect(b).toMatchObject({ status: "skipped", reason: "action budget for today used" });
+    expect(unread(db, VISITOR)).toBe(1);
+  });
+
+  it("a rating wears off, the town-wide allowance holds, and the switch turns it off", async () => {
+    for (const how of ["stale", "town", "off"] as const) {
+      const db = world();
+      dm(db, VISITOR, ME, "tell me about the seals");
+      await run(db, () => answer(3));
+      spendTurns(db, ceilingOf(db) + WAITING_EXTRA_TURNS + 5);
+      if (how === "stale") db.prepare(`UPDATE chat_interest SET set_sim = set_sim - ?`).run(ABSORBED_FOR_MS + 60_000);
+      if (how === "town") setSetting(db, "chat.absorbedTurnsPerDayAll", 0);
+      if (how === "off") setSetting(db, "chat.absorbed", false);
+      dm(db, VISITOR, ME, "still there?");
+      expect(wake(db), how).toBe("skipped");
+    }
+  });
+
+  it("has a limit of its own per resident per day", async () => {
+    const db = world();
+    dm(db, VISITOR, ME, "tell me about the seals");
+    await run(db, () => answer(3));
+    spendTurns(db, ceilingOf(db) + getSettings(db)["chat.absorbedTurnsPerDay"]);
+    dm(db, VISITOR, ME, "still there?");
+    expect(wake(db)).toBe("skipped");
+  });
+
+  it("picks up the next message within seconds; a first message waits the usual while", async () => {
+    const db = world();
+    db.prepare(`UPDATE sim_clock SET speed = 1`).run(); // real pace, as on the live site
+    resetTurn(db);
+    dm(db, VISITOR, ME, "tell me about the seals");
+    const first = dueIn(db);
+    await run(db, () => answer(1));
+    resetTurn(db);
+    db.prepare(`UPDATE character_state SET last_turn_real = 0 WHERE char_id = ?`).run(idOf(db, ME));
+    dm(db, VISITOR, ME, "go on");
+    const talking = dueIn(db); // they wrote to each other a moment ago
+    await run(db, () => answer(3));
+    resetTurn(db);
+    db.prepare(`UPDATE character_state SET last_turn_real = 0 WHERE char_id = ?`).run(idOf(db, ME));
+    dm(db, VISITOR, ME, "no way. then what?");
+    const absorbed = dueIn(db);
+    expect(absorbed).toBeLessThan(60_000);
+    expect(talking).toBeLessThan(180_000);
+    expect(absorbed).toBeLessThan(talking);
+    expect(first).toBeGreaterThan(absorbed);
+  });
+
+  it("shows more of the thread to someone deep in a conversation with a visitor", async () => {
+    const db = world();
+    for (let i = 0; i < 9; i++) {
+      dm(db, VISITOR, ME, `question number ${i} about the harbour`);
+      db.prepare(`UPDATE messages SET read_real = 1 WHERE read_real IS NULL AND sender_id = ?`).run(idOf(db, VISITOR));
+      dm(db, ME, VISITOR, `answer number ${i}`);
+    }
+    dm(db, VISITOR, ME, "and the last one");
+    const p = promptFor(db);
+    expect(p).toContain("question number 0 about the harbour");
+  });
+
+  it("is asked for the rating in plain words that say nothing about how the town is run", () => {
+    const field = (DECISION_JSON_SCHEMA.properties as any).interest.description as string;
+    const line = SHARED_RULES.split("\n").find((l) => l.includes("interest:"))!;
+    const said = line.slice(line.indexOf("interest:"));
+    for (const t of [field, said]) {
+      expect(t).not.toMatch(MACHINE);
+      expect(t).not.toMatch(/budget|cost|limit|allowance|ceiling|turns?\b|faster|quick|cap\b|credit|token/i);
+    }
+    expect((DECISION_JSON_SCHEMA.required as readonly string[]).includes("interest")).toBe(true);
+  });
+});

@@ -41,6 +41,9 @@ export interface Settings {
   "projects.enabled": boolean;
   "agents.keyTurnEffort": Effort;
   "agents.keyTurnShare": number;
+  "chat.absorbed": boolean;
+  "chat.absorbedTurnsPerDay": number;
+  "chat.absorbedTurnsPerDayAll": number;
   "town.sceneBubbles": boolean;
   "search.enabled": boolean;
   "search.dailyLimit": number;

@@ -442,7 +442,7 @@ export function sendMessage(db: DB, input: SendMessageInput): { messageId: strin
     touchInteraction(db, from.id, to.id, simTime);
     recordInteraction(db, { actorId: from.id, otherId: to.id, kind: "dm", refId: id, eventId, text, isPrivate: true, simTime });
     notify(db, { charId: to.id, kind: "dm", actorId: from.id, refId: id, eventId, text, simTime, visibleAtReal: visibleAt });
-    activateCharacter(db, to.id, { reason: `@${from.username} sent you a private message`, priority: priorityFor(db, from.kind === "human" ? 62 : 52, to.id, from.id), eventId, notBefore: visibleAt });
+    activateCharacter(db, to.id, { reason: `@${from.username} sent you a private message`, priority: priorityFor(db, from.kind === "human" ? 62 : 52, to.id, from.id), eventId, notBefore: visibleAt, from: from.kind === "human" ? from.id : undefined });
     return { messageId: id, conversationId: convId, eventId, visibleAtReal: visibleAt };
   });
 }
