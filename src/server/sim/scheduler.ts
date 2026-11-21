@@ -7,6 +7,7 @@ import { DAY, HOUR, MIN, hourOfDay, readClock, simNow, startOfSimDay } from "../
 import { getSettings } from "../settings";
 import { monthlyPace, readPaceFactor } from "./pace";
 import { PERSON_PRIORITY } from "../llm/budget";
+import { waitingRoom } from "../agents/waiting";
 import { allowedByNow, dayIndexOf, firstWindowStart, nextOpening, snapToWindow, voiceFactor } from "./rhythm";
 import { availabilityAt, dailyTurnBudget, getCharacter, getState, nextWakeTime, turnsInSimDay } from "../world/characters";
 import type { Character } from "../world/types";
@@ -211,7 +212,11 @@ export function activateCharacter(db: DB, charId: string, o: ActivateOpts): Acti
 
   // action budget (event-driven nudges may exceed it modestly for important things)
   const budget = dailyTurnBudget(c, settings["agents.turnsPerSimDay"], settings["agents.dayRhythm"]);
-  if (turnsInSimDay(db, charId, sNow) >= Math.ceil(budget * 1.5) && o.priority < 70) return "skipped";
+  if (o.priority < 70) {
+    const used = turnsInSimDay(db, charId, sNow);
+    // a visitor waiting on a private answer buys a few turns above the ceiling (bounded: see waitingRoom)
+    if (used >= Math.ceil(budget * 1.5) && (o.priority < PERSON_PRIORITY || used >= Math.ceil(budget * 1.5) + waitingRoom(db, charId, now))) return "skipped";
+  }
 
   const avail = availabilityAt(c, sNow);
   let simTarget: number;

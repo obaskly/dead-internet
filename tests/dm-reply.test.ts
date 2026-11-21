@@ -348,3 +348,52 @@ describe("what the resident is told about a waiting message", () => {
     }
   });
 });
+
+// ---- found on the live site: a resident who has used up the day's turns still answers a person who writes to them ------------------------
+import { WAITING_EXTRA_TURNS } from "@/server/agents/waiting";
+import { activateCharacter } from "@/server/sim/scheduler";
+import { getSettings } from "@/server/settings";
+import { dailyTurnBudget, getCharacter } from "@/server/world/characters";
+
+function ceilingOf(db: DB) {
+  const s = getSettings(db);
+  return Math.ceil(dailyTurnBudget(getCharacter(db, idOf(db, ME))!, s["agents.turnsPerSimDay"], s["agents.dayRhythm"]) * 1.5);
+}
+/** Pretend the resident already took `n` turns today (long before any message arrived). */
+function spendTurns(db: DB, n: number) {
+  const ins = db.prepare(`INSERT INTO agent_actions (id, job_id, char_id, action, status, reason, sim_time, created_real) VALUES (?,?,?,'do_nothing','executed','',?,1)`);
+  for (let i = 0; i < n; i++) ins.run(`act_spent_${n}_${i}`, `job_spent_${n}_${i}`, idOf(db, ME), simNow(db));
+}
+const wake = (db: DB) => activateCharacter(db, idOf(db, ME), { reason: "test", priority: 60 });
+
+describe("a resident who has used up the day's turns", () => {
+  it("still answers a visitor who is waiting", async () => {
+    const db = world();
+    spendTurns(db, ceilingOf(db));
+    expect(wake(db)).toBe("skipped"); // nobody is waiting: the ceiling holds
+    dm(db, VISITOR, ME, "hi! are you still up?");
+    expect(wake(db)).not.toBe("skipped");
+    const a = await run(db, () => ({ action: "send_message", target: `@${VISITOR}`, text: TEXT }));
+    expect(a.status).toBe("executed");
+    expect(sentTo(db, VISITOR)).toEqual([TEXT]);
+    // answered: the room above the ceiling is gone again
+    expect(wake(db)).toBe("skipped");
+  });
+  it("a resident's message does not lift the ceiling", async () => {
+    const db = world();
+    spendTurns(db, ceilingOf(db));
+    dm(db, "rafa_moves", ME);
+    expect(wake(db)).toBe("skipped");
+    const a = await run(db, () => publicPost);
+    expect(a).toMatchObject({ status: "skipped", reason: "action budget for today used" });
+  });
+  it(`the room above the ceiling is bounded (${WAITING_EXTRA_TURNS} turns a day)`, async () => {
+    const db = world();
+    spendTurns(db, ceilingOf(db) + WAITING_EXTRA_TURNS);
+    dm(db, VISITOR, ME, "hi! are you still up?");
+    expect(wake(db)).toBe("skipped");
+    const a = await run(db, () => ({ action: "send_message", target: `@${VISITOR}`, text: TEXT }));
+    expect(a).toMatchObject({ status: "skipped", reason: "action budget for today used" });
+    expect(unread(db, VISITOR)).toBe(1); // still there for the morning
+  });
+});
