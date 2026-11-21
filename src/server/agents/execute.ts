@@ -16,7 +16,8 @@ import { contentViolation, integrityViolation } from "./integrity";
 import { applyDelta, getRel, toneDeltaForRecipient, toneDeltaForSender, type RelDelta } from "../world/relationships";
 import { RuleError, createCommunity, createPost, follow, joinCommunity, leaveCommunity, markRead, reactToPost, sendMessage, unfollow } from "../world/social";
 import type { RelStatus, Tone } from "../world/types";
-import { completeJob, enqueueJob, scheduleNextTurn, type Job } from "../sim/scheduler";
+import { activateCharacter, completeJob, enqueueJob, scheduleNextTurn, type Job } from "../sim/scheduler";
+import { MAX_SHOWINGS, showingsOf } from "./waiting";
 import type { Decision } from "./schema";
 import type { TurnContext } from "./context";
 
@@ -45,6 +46,62 @@ function resolveCommunity(db: DB, raw: string): { id: string; slug: string; name
   const s = raw.trim().replace(/^c\//, "").toLowerCase();
   if (!s) return null;
   return (db.prepare(`SELECT id, slug, name FROM communities WHERE lower(slug) = ? OR lower(name) = ?`).get(s, s) as any) ?? null;
+}
+
+/**
+ * A `reply` whose target is not a post id. When a resident is answering a private message the model often writes action "reply" with an
+ * @handle, a conversation id (cnv_...), a message id (msg_...) or nothing as the target, and the whole answer used to be thrown away.
+ * If (and only if) the target can be resolved to ONE private conversation the resident is part of, the answer is sent as a private message,
+ * through exactly the same code as send_message. Anything doubtful returns null and the action is rejected as before, because the two
+ * mistakes are not equal: a private answer made public, or a public answer sent privately to the wrong person, is worse than a lost reply.
+ *  - cnv_ / msg_: a conversation (or a message in one) that the resident is a member of; the id itself says it is private.
+ *  - @handle: someone with an unread DM in this turn, or someone the resident already has a conversation with, as long as nothing in the
+ *    turn points at a public answer (a post they were reacting to, a public reply or mention from that person, their post in the feed).
+ *  - empty: only when every unread DM of the turn is in one conversation and nothing public is waiting for an answer.
+ * Wire accounts, the dead and the resident themselves never resolve.
+ */
+export function privateReplyTarget(db: DB, ctx: Pick<TurnContext, "char" | "dms" | "notifications" | "shownPosts">, d: Pick<Decision, "target" | "reacting_to">): { id: string; username: string } | null {
+  const me = ctx.char.id;
+  const target = d.target.trim();
+  if (target.startsWith("pst_")) return null; // a post id is public: never rerouted
+  const reacting = d.reacting_to.trim();
+  const other = (convId: string): string | null => {
+    const c = db.prepare(`SELECT a_id, b_id FROM conversations WHERE id = ?`).get(convId) as { a_id: string; b_id: string } | undefined;
+    if (!c || (c.a_id !== me && c.b_id !== me)) return null;
+    return c.a_id === me ? c.b_id : c.a_id;
+  };
+  const otherOfMessage = (msgId: string): string | null => {
+    const m = db.prepare(`SELECT conversation_id FROM messages WHERE id = ?`).get(msgId) as { conversation_id: string } | undefined;
+    return m ? other(m.conversation_id) : null;
+  };
+  const publicWaiting = ctx.notifications.some((n) => n.kind === "reply" || n.kind === "mention");
+  let otherId: string | null = null;
+
+  if (target.startsWith("cnv_")) otherId = other(target);
+  else if (target.startsWith("msg_")) otherId = otherOfMessage(target);
+  else if (target === "") {
+    const convs = [...new Set(ctx.dms.map((m) => m.conversationId))];
+    if (reacting.startsWith("pst_")) return null;
+    // the model may say which message or conversation it is answering; otherwise the turn must have exactly one
+    const pinned = reacting.startsWith("cnv_") ? other(reacting) : reacting.startsWith("msg_") ? otherOfMessage(reacting) : null;
+    if (pinned && ctx.dms.some((m) => m.senderId === pinned)) otherId = pinned;
+    else if (convs.length === 1 && !publicWaiting) otherId = other(convs[0]);
+  } else {
+    // a handle (the "@" is optional). Anything else (clm_, pln_ ...) matches no username and resolves to nobody.
+    const who = resolveUser(db, target);
+    if (who && who.id !== me) {
+      const [x, y] = me < who.id ? [me, who.id] : [who.id, me];
+      const sentDm = ctx.dms.some((m) => m.senderId === who.id);
+      const hasConversation = !!db.prepare(`SELECT 1 FROM conversations WHERE a_id = ? AND b_id = ?`).get(x, y);
+      const publicSign = reacting.startsWith("pst_") || ctx.notifications.some((n) => n.actorId === who.id && (n.kind === "reply" || n.kind === "mention")) || ctx.shownPosts.some((p) => p.authorId === who.id);
+      if (sentDm ? !reacting.startsWith("pst_") : hasConversation && !publicSign) otherId = who.id;
+    }
+  }
+  if (!otherId || otherId === me) return null;
+  const to = getCharacter(db, otherId);
+  // a visitor is stored as dormant (they take no turns of their own), which must not stop an answer reaching them
+  if (!to || to.kind === "wire" || (to.isDormant && to.kind !== "human") || to.diedSim != null) return null;
+  return { id: to.id, username: to.username };
 }
 
 function causeFor(db: DB, d: Decision, ctx: TurnContext): string | null {
@@ -148,6 +205,7 @@ export function executeDecision(db: DB, ctx: TurnContext, decision: Decision, jo
     let reason = "";
     let resultRef: string | null = null;
     let eventId: string | null = null;
+    let routedFrom: { action: string; target: string } | null = null;
     // persona-integrity guard: anything that would break character never reaches the world (or their memory).
     // What they SAY in public (text, the community they name) stops the whole action. The private pieces (memory note, goal, learned facts) and the
     // topic tags are only dropped when they trip it: a harmless reply must not vanish because the note about it quotes the question that was asked
@@ -167,6 +225,11 @@ export function executeDecision(db: DB, ctx: TurnContext, decision: Decision, jo
       const r = db.transaction(() => applyAction(db, ctx, d, job))();
       resultRef = r.resultRef;
       eventId = r.eventId;
+      // a "reply" that was really a private answer is stored, remembered and reported as the private message it became
+      if (r.routedTo) {
+        routedFrom = { action: d.action, target: d.target };
+        d = { ...d, action: "send_message", target: `@${r.routedTo}` };
+      }
     } catch (e) {
       if (e instanceof RuleError) {
         status = "rejected";
@@ -176,6 +239,7 @@ export function executeDecision(db: DB, ctx: TurnContext, decision: Decision, jo
 
     // ---- 3. light, bounded side effects ---------------------------------------------------------
     if (status === "executed") sideEffects(db, ctx, d, eventId, simTime);
+    const stillWaiting = settleWaiting(db, ctx);
 
     // ---- 4. internal state --------------------------------------------------------------------
     const active = d.action !== "do_nothing";
@@ -202,7 +266,10 @@ export function executeDecision(db: DB, ctx: TurnContext, decision: Decision, jo
       db.prepare(`UPDATE character_state SET hiatus_until_sim = ? WHERE char_id = ?`).run(simTime + rng.range(lo, hi) * HOUR, char.id);
     }
 
-    db.prepare(`UPDATE agent_actions SET status = ?, reason = ?, result_ref = ?, event_id = ? WHERE id = ?`).run(status, reason.slice(0, 300), resultRef, eventId, actionId);
+    // the row keeps what really happened (a private message) and says what the model had written
+    if (routedFrom) db.prepare(`UPDATE agent_actions SET action = ?, target = ? WHERE id = ?`).run(d.action, d.target, actionId);
+    const note = routedFrom ? `sent privately: the model chose ${routedFrom.action} with target "${oneLine(routedFrom.target, 60)}"` : reason;
+    db.prepare(`UPDATE agent_actions SET status = ?, reason = ?, result_ref = ?, event_id = ? WHERE id = ?`).run(status, note.slice(0, 300), resultRef, eventId, actionId);
 
     // append-only mood / state timeline with the private thought behind the decision
     const st = db.prepare(`SELECT mood, energy, stress, confidence, current_activity FROM character_state WHERE char_id = ?`).get(char.id) as Record<string, number | string>;
@@ -213,16 +280,41 @@ export function executeDecision(db: DB, ctx: TurnContext, decision: Decision, jo
     // ---- 5. maybe time to reflect; then plan the next turn ------------------------------------------
     maybeQueueReflection(db, ctx, now);
     completeJob(db, job.id, now);
+    // somebody is still waiting on a private answer: come back to it soon rather than at the next ordinary check-in (a no-op when they are asleep or away)
+    if (stillWaiting && !(status === "executed" && d.action === "take_break")) activateCharacter(db, char.id, { reason: "a private message still unanswered", priority: 62, now });
     scheduleNextTurn(db, char.id, d.next_check_in, now);
     return { status, reason, resultRef, eventId };
   });
+}
+
+/**
+ * A person's private messages are marked read only once the resident has written back in that conversation, or after MAX_SHOWINGS turns
+ * (nobody is nagged for ever). Returns true while somebody is still waiting.
+ */
+function settleWaiting(db: DB, ctx: TurnContext): boolean {
+  const { char, simTime } = ctx;
+  let waiting = false;
+  const byConv = new Map<string, typeof ctx.dms>();
+  for (const dm of ctx.dms) if (dm.senderKind === "human") byConv.set(dm.conversationId, [...(byConv.get(dm.conversationId) ?? []), dm]);
+  for (const [conv, list] of byConv) {
+    const last = db.prepare(`SELECT MAX(seq) AS s FROM messages WHERE id IN (${list.map(() => "?").join(",")})`).get(...list.map((m) => m.id)) as { s: number | null };
+    const answered = !!db.prepare(`SELECT 1 FROM messages WHERE conversation_id = ? AND sender_id = ? AND seq > ?`).get(conv, char.id, last.s ?? 0);
+    const worn = Math.min(...list.map((m) => showingsOf(db, char.id, m.visibleAtReal))) >= MAX_SHOWINGS;
+    // only what they were actually shown: a message that arrived while they were typing is still new to them
+    if (answered || worn) db.prepare(`UPDATE messages SET read_real = ?, read_sim = ? WHERE conversation_id = ? AND sender_id <> ? AND read_real IS NULL AND seq <= ?`).run(Date.now(), simTime, conv, char.id, last.s ?? 0);
+    else waiting = true;
+  }
+  return waiting;
 }
 
 function observe(db: DB, ctx: TurnContext) {
   const { char, simTime } = ctx;
   const convs = new Set<string>();
   for (const dm of ctx.dms) {
-    convs.add(dm.conversationId);
+    // a person's message is held back until it is answered (settleWaiting, after the action); everyone else's is read now
+    if (dm.senderKind !== "human") convs.add(dm.conversationId);
+    // a message that is put in front of them a second time is not a second memory (this turn's own row is already counted)
+    if (dm.senderKind === "human" && showingsOf(db, char.id, dm.visibleAtReal, "('executed','rejected')") > 1) continue;
     const rel = getRel(db, char.id, dm.senderId);
     const warm = rel && ["friend", "close_friend", "partner", "family"].includes(rel.status);
     addMemory(db, {
@@ -281,13 +373,22 @@ function observe(db: DB, ctx: TurnContext) {
   }
 }
 
-function applyAction(db: DB, ctx: TurnContext, d: Decision, job: Job): { resultRef: string | null; eventId: string | null } {
+function applyAction(db: DB, ctx: TurnContext, d: Decision, job: Job): { resultRef: string | null; eventId: string | null; routedTo?: string } {
   const { char, simTime } = ctx;
   const cause = causeFor(db, d, ctx);
   const settings = getSettings(db);
   const tone = d.tone as Tone;
   const need = (cond: unknown, msg: string) => {
     if (!cond) throw new RuleError(msg);
+  };
+
+  // the one private-message path: send_message, and a `reply` that privateReplyTarget resolved to a conversation, both go through here
+  const sendPrivate = (to: { id: string }) => {
+    need(to.id !== char.id, "cannot message yourself");
+    need(d.text, "message needs text");
+    const r = sendMessage(db, { fromId: char.id, toId: to.id, text: d.text, causeEventId: cause, simTime });
+    applyToneEffects(db, char.id, to.id, tone, simTime, cause, false, r.eventId);
+    return { resultRef: r.messageId, eventId: r.eventId };
   };
 
   switch (d.action) {
@@ -311,7 +412,12 @@ function applyAction(db: DB, ctx: TurnContext, d: Decision, job: Job): { resultR
     }
 
     case "reply": {
-      need(d.target.startsWith("pst_"), "reply needs a post id as target");
+      if (!d.target.startsWith("pst_")) {
+        // a private answer written as a "reply": same path as send_message (see privateReplyTarget), or the old rejection
+        const to = privateReplyTarget(db, ctx, d);
+        need(to, "reply needs a post id as target");
+        return { ...sendPrivate(to!), routedTo: to!.username };
+      }
       need(d.text, "reply needs text");
       const parent = db.prepare(`SELECT p.id, p.author_id, a.kind AS author_kind FROM posts p JOIN characters a ON a.id = p.author_id WHERE p.id = ?`).get(d.target) as { id: string; author_id: string; author_kind: string } | undefined;
       need(parent, "the post you tried to reply to does not exist");
@@ -330,11 +436,7 @@ function applyAction(db: DB, ctx: TurnContext, d: Decision, job: Job): { resultR
     case "send_message": {
       const to = resolveUser(db, d.target);
       need(to, `unknown person "${d.target}"`);
-      need(to!.id !== char.id, "cannot message yourself");
-      need(d.text, "message needs text");
-      const r = sendMessage(db, { fromId: char.id, toId: to!.id, text: d.text, causeEventId: cause, simTime });
-      applyToneEffects(db, char.id, to!.id, tone, simTime, cause, false, r.eventId);
-      return { resultRef: r.messageId, eventId: r.eventId };
+      return sendPrivate(to!);
     }
 
     case "join_community": {

@@ -54,7 +54,7 @@ export async function runAgentTurn(deps: TurnDeps, job: Job): Promise<void> {
   let skip = "";
   if (!urgent && st.hiatusUntilSim && st.hiatusUntilSim > simT) skip = "on a break";
   else if (!urgent && availabilityAt(char, simT) === "asleep") skip = "asleep";
-  else if (!urgent && job.priority < 70 && turnsInSimDay(db, char.id, simT) >= Math.ceil(dailyTurnBudget(char, settings["agents.turnsPerSimDay"]) * 1.5)) skip = "action budget for today used";
+  else if (!urgent && job.priority < 70 && turnsInSimDay(db, char.id, simT) >= Math.ceil(dailyTurnBudget(char, settings["agents.turnsPerSimDay"], settings["agents.dayRhythm"]) * 1.5)) skip = "action budget for today used";
   if (skip) {
     tx(db, () => {
       recordSkip(db, job, char.id, simT, skip, now);

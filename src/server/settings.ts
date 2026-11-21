@@ -10,6 +10,7 @@ export interface Settings {
   "agents.minTurnGapSec": number;
   "agents.turnsPerSimDay": number;
   "agents.rhythmScale": number;
+  "agents.dayRhythm": boolean;
   "llm.model": string;
   "llm.effort": Effort;
   "llm.thinking": ThinkingMode;

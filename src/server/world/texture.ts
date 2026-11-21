@@ -5,7 +5,8 @@
  */
 import type { DB } from "../db";
 import { HOUR } from "../clock";
-import { normalizeForDedupe } from "../util/text";
+import { normalizeForDedupe, safeSlice } from "../util/text";
+import { DISTRICTS, PLACE_DEFS, STREETS } from "../town/plan";
 
 const STOP = new Set(
   "a an the and or but if so to of in on at by for with from is are was were be been i you he she it we they that this these those my your his her our their me him them us just really very not no yes ok okay lol like can will would should could do does did have has had its i'm i'll you're that's don't can't it's we'll we're what when how why who all any some more most too also as up out about into than then there here get got go going one".split(" ")
@@ -115,7 +116,29 @@ export function contagionViolation(db: DB, authorId: string, text: string, nowSi
 
 const OPENER_SKIP = new Set([...STOP, "and", "so", "well", "yeah", "yes", "no", "oh", "um", "hey"]);
 
-/** The first word many different residents have been starting their posts with lately (one big "Morning." at launch). */
+/**
+ * Words people open a post with out of habit, that say nothing. They are counted ON THEIR OWN: "lol the ..." and "lol ok ..." are both
+ * "lol" (the first word alone is the habit), even though most of these are stop-words and skipped as openers otherwise.
+ */
+const FILLER_OPENERS = new Set(
+  "lol lmao ha haha ok okay honestly listen look well so oh ah right anyway anyways hmm ugh wow alright actually seriously basically frankly obviously apparently literally imagine".split(" ")
+);
+
+/** The opener of a post as a habit would see it: a filler word alone ("lol"), "hot take", or the first real word; null if there is none. */
+export function openerOf(text: string): string | null {
+  const t = tokens(text);
+  if (!t.length) return null;
+  let w = t[0];
+  if (/^(ha){2,}h?$/.test(w)) w = "haha";
+  else if (/^lo{2,}l$/.test(w)) w = "lol";
+  else if (/^l?m+a+o+$/.test(w)) w = "lmao";
+  else if (w === "hot" && t[1] === "take") return "hot take";
+  if (FILLER_OPENERS.has(w)) return w;
+  if (w.length < 2 || OPENER_SKIP.has(w)) return null;
+  return w;
+}
+
+/** The first word many different residents have been starting their posts with lately (one big "Morning." at launch; "lol", "honestly"...). */
 export function overusedOpeners(db: DB, nowSim: number, o: { hours?: number; minAuthors?: number; excludeAuthorId?: string; limit?: number } = {}): { opener: string; authors: number }[] {
   const rows = db
     .prepare(`SELECT p.author_id, p.text FROM posts p JOIN characters c ON c.id = p.author_id WHERE c.kind = 'ai' AND p.kind <> 'repost' AND p.sim_time >= ? ORDER BY p.seq DESC LIMIT 160`)
@@ -123,8 +146,8 @@ export function overusedOpeners(db: DB, nowSim: number, o: { hours?: number; min
   const by = new Map<string, Set<string>>();
   for (const r of rows) {
     if (o.excludeAuthorId && r.author_id === o.excludeAuthorId) continue;
-    const w = tokens(r.text)[0];
-    if (!w || w.length < 2 || OPENER_SKIP.has(w)) continue;
+    const w = openerOf(r.text);
+    if (!w) continue;
     (by.get(w) ?? by.set(w, new Set()).get(w)!).add(r.author_id);
   }
   return [...by].filter(([, a]) => a.size >= (o.minAuthors ?? 4)).map(([opener, a]) => ({ opener, authors: a.size })).sort((a, b) => b.authors - a.authors).slice(0, o.limit ?? 3);
@@ -146,18 +169,97 @@ export function sentenceEcho(db: DB, authorId: string, text: string, nowSim: num
 
 /** How a resident has been opening their messages lately (for gentle variation hints). */
 export function openerHabits(db: DB, charId: string): { repeatedOpener: string | null; nameFirstShare: number } {
-  const rows = db.prepare(`SELECT text FROM posts WHERE author_id = ? AND kind <> 'repost' ORDER BY seq DESC LIMIT 8`).all(charId) as { text: string }[];
+  // anonymous-community posts are left out: the habit is quoted back to the resident, and that text could then surface in a public reply
+  const rows = db.prepare(`SELECT p.text FROM posts p LEFT JOIN communities cm ON cm.id = p.community_id WHERE p.author_id = ? AND p.kind <> 'repost' AND COALESCE(cm.is_anonymous, 0) = 0 ORDER BY p.seq DESC LIMIT 8`).all(charId) as { text: string }[];
   if (rows.length < 3) return { repeatedOpener: null, nameFirstShare: 0 };
   const counts = new Map<string, number>();
+  const fillers = new Map<string, number>();
   let nameFirst = 0;
   for (const r of rows) {
     const t = r.text.trim();
     if (/^@?[A-Z][\p{L}'’-]{1,18},/u.test(t)) nameFirst++;
     const key = tokens(t).slice(0, 2).join(" ");
     if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+    const o = openerOf(t);
+    if (o && (FILLER_OPENERS.has(o) || o === "hot take")) fillers.set(o, (fillers.get(o) ?? 0) + 1); // "lol the ..." and "lol ok ..." are both "lol"
   }
-  const top = [...counts].sort((a, b) => b[1] - a[1])[0];
+  const best = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1])[0];
+  const two = best(counts);
+  const top = two && two[1] >= 3 ? two : best(fillers);
   return { repeatedOpener: top && top[1] >= 3 ? top[0] : null, nameFirstShare: nameFirst / rows.length };
+}
+
+// ---- a resident's OWN worn-out phrases and closers ---------------------------------------------------------------------
+
+/** Town names (places, streets, districts) in the form `tokens` produces, so a habit made of "friday at the anchor" is not reported as one. */
+let townNames: string[] | null = null;
+const townNameList = (): string[] => (townNames ??= [...PLACE_DEFS.map((p) => p.name), ...STREETS.map((x) => x.name), ...DISTRICTS.map((d) => d.name)].map((n) => tokens(n).join(" ")).filter((n) => n.length >= 4));
+
+/** Pieces of a post a phrase must not run across: sentence and clause breaks, @handles, links. */
+const BREAKS = /[.!?…,;:\n()"“”]+|@[\w.]+|https?:\/\/\S+/g;
+
+/**
+ * 3-5 word runs this resident has used in at least `minPosts` of their own posts over the last `days` days (top `limit`, most used first).
+ * Runs made only of stop-words, or containing an @handle (a break) or a name from the town map, don't count. Posts made in an anonymous
+ * community are left out entirely, so nothing from them can come back to the resident as a "habit" that might then be quoted in public.
+ * One indexed query (posts_author), at most 120 posts, each cut to 1,200 characters.
+ */
+export function ownWornPhrases(db: DB, charId: string, nowSim: number, o: { days?: number; minPosts?: number; limit?: number } = {}): string[] {
+  const rows = db
+    .prepare(
+      `SELECT p.text FROM posts p LEFT JOIN communities cm ON cm.id = p.community_id
+       WHERE p.author_id = ? AND p.kind <> 'repost' AND p.sim_time >= ? AND COALESCE(cm.is_anonymous, 0) = 0 ORDER BY p.seq DESC LIMIT 120`
+    )
+    .all(charId, nowSim - (o.days ?? 14) * 24 * HOUR) as { text: string }[];
+  if (rows.length < (o.minPosts ?? 3)) return [];
+  const names = townNameList();
+  const posts = new Map<string, number>();
+  for (const r of rows) {
+    const seen = new Set<string>();
+    for (const seg of safeSlice(r.text ?? "", 1200).split(BREAKS)) {
+      const t = tokens(seg);
+      for (const n of [5, 4, 3]) {
+        for (let i = 0; i + n <= t.length; i++) {
+          const w = t.slice(i, i + n);
+          if (w.every((x) => STOP.has(x) || /^\d+$/.test(x))) continue;
+          seen.add(w.join(" "));
+        }
+      }
+    }
+    for (const g of seen) posts.set(g, (posts.get(g) ?? 0) + 1);
+  }
+  const hits = [...posts].filter(([g, n]) => n >= (o.minPosts ?? 3) && !names.some((nm) => ` ${g} `.includes(` ${nm} `)));
+  hits.sort((a, b) => b[1] - a[1] || b[0].split(" ").length - a[0].split(" ").length || (a[0] < b[0] ? -1 : 1));
+  const out: string[] = [];
+  for (const [g] of hits) {
+    if (out.some((k) => k.includes(g) || g.includes(k))) continue; // one form of each habit
+    out.push(g);
+    if (out.length >= (o.limit ?? 3)) break;
+  }
+  return out;
+}
+
+/** The last sentence of a post, trimmed; only posts with some letters in them and at least two sentences have a "closer". */
+function closerOf(text: string): string | null {
+  const t = (text ?? "").trim();
+  if (!/\p{L}/u.test(t)) return null; // an emoji, a number or nothing at all
+  const parts = t.split(/(?<=[.!?…])\s+|\n+/).map((x) => x.trim()).filter((x) => /\p{L}/u.test(x));
+  return parts.length >= 2 ? parts[parts.length - 1] : null;
+}
+
+/**
+ * True when each of the resident's last three posts ended on a short sentence (28 characters or fewer) of its own, after at least one longer
+ * one: the tacked-on punchline that becomes a tic. A post that is a single sentence has no separate closer, and posts with no letters are skipped.
+ * One indexed query, six rows.
+ */
+export function closerHabit(db: DB, charId: string): boolean {
+  const rows = db.prepare(`SELECT p.text FROM posts p LEFT JOIN communities cm ON cm.id = p.community_id WHERE p.author_id = ? AND p.kind <> 'repost' AND COALESCE(cm.is_anonymous, 0) = 0 ORDER BY p.seq DESC LIMIT 6`).all(charId) as { text: string }[];
+  const withLetters = rows.filter((r) => /\p{L}/u.test(r.text ?? "")).slice(0, 3);
+  if (withLetters.length < 3) return false;
+  return withLetters.every((r) => {
+    const c = closerOf(r.text);
+    return c !== null && c.length <= 28;
+  });
 }
 
 export { normalizeForDedupe };

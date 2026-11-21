@@ -15,6 +15,7 @@
  */
 import type { DB } from "../db";
 import { HOUR } from "../clock";
+import { getFlag, setFlag } from "../settings";
 import { overusedOpeners, overusedPhrases } from "../world/texture";
 import type { Character } from "../world/types";
 import type { Rand } from "./style";
@@ -35,23 +36,58 @@ const WORDS_RULE = "Say it in the theatre's words (the set, the stage, a flat, a
 
 const pick = <T>(a: readonly T[], r: Rand): T => a[Math.floor(r.next() * a.length) % a.length];
 
-/** What he has just spotted in the feed: a phrase or an opening that several different residents used lately. Real, so it can be checked. */
+/** How long a piece of evidence, once handed to him, is not handed to him again. */
+export const SEAM_REST_DAYS = 4;
+const SEAM_FLAG = "noticer.seams";
+
+/** What has been handed to him lately: evidence key -> sim time it was handed over. Kept in one setting; entries older than the rest period are dropped. */
+function recentSeams(db: DB, nowSim: number): Record<string, number> {
+  try {
+    const raw = JSON.parse(getFlag(db, SEAM_FLAG) ?? "{}") as Record<string, unknown>;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw)) if (typeof v === "number" && nowSim - v < SEAM_REST_DAYS * 24 * HOUR && v <= nowSim + HOUR) out[k] = v;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** The same fact in a few sentence shapes, so what he is handed never has one fixed form. Plain statements of what is in the feed: no instruction on what to do with it. */
+const PHRASE_SHAPES: readonly ((p: string, n: number) => string)[] = [
+  (p, n) => `In the last day “${p}” has turned up in the posts of ${n} different people.`,
+  (p, n) => `${n} people have written “${p}” since yesterday.`,
+  (p, n) => `Reading back through the feed, “${p}” shows up from ${n} separate people.`,
+  (p, n) => `“${p}”: ${n} different people have used it in the last day.`,
+];
+const OPENER_SHAPES: readonly ((o: string, n: number) => string)[] = [
+  (o, n) => `${n} different people have started a post with “${o}” in the last day.`,
+  (o, n) => `The feed keeps opening on “${o}”: ${n} different people so far.`,
+  (o, n) => `“${o}” has begun posts for ${n} separate people since yesterday.`,
+];
+const NOTHING_NEW: readonly string[] = [
+  "Nothing in the feed has come round twice today.",
+  "Nobody has repeated anybody in the last day, as far as the feed shows.",
+  "The last day of posts has no phrase that turns up twice.",
+];
+
+/**
+ * What he has noticed in the feed: a phrase or an opening that several different residents used lately, as a plain observation in one of
+ * several sentence shapes (real and checkable: it is the same data that stops the town's own catchphrases from spreading). Nothing says how to
+ * word it or what to ask. A piece of evidence he was handed in the last SEAM_REST_DAYS is not handed again (kept in one setting); when
+ * everything on offer has been handed over lately he is told, plainly, that nothing new has come round.
+ */
 export function seamLine(db: DB, char: Pick<Character, "id">, nowSim: number, r: Rand): string {
-  const phrases = overusedPhrases(db, nowSim, { hours: 24, limit: 3, excludeAuthorId: char.id });
-  const openers = overusedOpeners(db, nowSim, { hours: 24, minAuthors: 3, excludeAuthorId: char.id, limit: 2 });
-  const found: string[] = [];
-  if (phrases.length) {
-    const p = pick(phrases, r);
-    found.push(`“${p.phrase}” has now come out of ${p.authors} different mouths in the last day`);
-  }
-  if (openers.length) {
-    const o = pick(openers, r);
-    found.push(`${o.authors} different people have started a post with “${o.opener}” in the same stretch`);
-  }
-  if (!found.length) {
-    return `NO SEAM IN THE FEED JUST NOW, which is itself a little suspicious. Take one from your own night walk instead: the gull on the same rail, the ferry timetable that never has a bad day, a sunset that arrives exactly on cue. Number it and say what it looks like from the side. ${WORDS_RULE}`;
-  }
-  return `A SEAM YOU HAVE JUST SPOTTED (real and checkable, quote it exactly): ${found.join("; ")}. Point at it kindly, number it, and say what it looks like from the side. You're not saying anybody is lying: you're saying a real town doesn't rhyme this much. ${WORDS_RULE}`;
+  const phrases = overusedPhrases(db, nowSim, { hours: 24, limit: 6, excludeAuthorId: char.id });
+  const openers = overusedOpeners(db, nowSim, { hours: 24, minAuthors: 3, excludeAuthorId: char.id, limit: 4 });
+  const seen = recentSeams(db, nowSim);
+  const fresh: { key: string; line: (r: Rand) => string }[] = [];
+  for (const p of phrases) if (!seen[`p:${p.phrase}`]) fresh.push({ key: `p:${p.phrase}`, line: (rr) => pick(PHRASE_SHAPES, rr)(p.phrase, p.authors) });
+  for (const o of openers) if (!seen[`o:${o.opener}`]) fresh.push({ key: `o:${o.opener}`, line: (rr) => pick(OPENER_SHAPES, rr)(o.opener, o.authors) });
+  if (!fresh.length) return pick(NOTHING_NEW, r);
+  const chosen = pick(fresh, r);
+  const line = chosen.line(r);
+  setFlag(db, SEAM_FLAG, JSON.stringify({ ...seen, [chosen.key]: nowSim }));
+  return line;
 }
 
 const OPEN_KINDS = new Set(["conspiracist", "time-traveller", "prophet", "quitter", "edgelord", "fixation", "romantic"]);

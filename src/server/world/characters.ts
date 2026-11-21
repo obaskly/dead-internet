@@ -2,6 +2,7 @@ import type { DB } from "../db";
 import { clamp01, safeJson } from "../util/text";
 import { ID } from "../util/ids";
 import { DAY, HOUR, dayOfWeek, hourOfDay, simDayKey } from "../clock";
+import { voiceFactor } from "../sim/rhythm";
 import type { Character, CharacterState, Identity, Schedule, Traits, Voice } from "./types";
 
 const DEFAULT_IDENTITY: Identity = { pronouns: "", hometown: "", values: [], catchphrases: [], formative: [] };
@@ -212,10 +213,13 @@ export function describeActivity(c: Character, simMs: number): string {
   return "free for now";
 }
 
-/** Turns per simulated day this character is allowed (their action budget). */
-export function dailyTurnBudget(c: Character, baseTurns: number): number {
+/**
+ * Turns per simulated day this character is allowed (their action budget). With `dayRhythm` (setting `agents.dayRhythm`, on by default) it is also
+ * scaled by their own voice (`sim/rhythm.ts`): a few loud residents, a broad middle, some who mostly read, with the same total as before.
+ */
+export function dailyTurnBudget(c: Character, baseTurns: number, dayRhythm = true): number {
   const mult = 0.5 + c.activityLevel * 1.6 + (c.socialMode === "lurker" ? -0.25 : c.socialMode === "poster" ? 0.35 : 0);
-  return Math.max(1, Math.round(baseTurns * mult));
+  return Math.max(1, Math.round(baseTurns * mult * (dayRhythm ? voiceFactor(c) : 1)));
 }
 
 export function turnsInSimDay(db: DB, charId: string, simMs: number): number {

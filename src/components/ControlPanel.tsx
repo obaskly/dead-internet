@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Panel } from "./ui";
-import { KeyTable, RealismPanel, TownLifePanel, UsagePanel, type AdminStatus } from "./AdminPanels";
+import { KeyTable, RealismPanel, RealismReportPanel, TownLifePanel, UsagePanel, type AdminStatus } from "./AdminPanels";
 import { Counter } from "./Live";
+import type { RealismOverview } from "@/server/world/realismReport";
 
 interface Def { key: string; type: string; value: unknown; group: string; label: string; help: string; options?: string[]; min?: number; max?: number }
 interface Overview {
@@ -12,6 +13,7 @@ interface Overview {
   actions: { id: string; username: string; name: string; action: string; status: string; reason: string; target: string; text: string; innerThought: string; trigger: string; tokensIn: number; tokensOut: number; latencyMs: number; createdReal: number }[];
   failedJobs: { id: string; kind: string; attempts: number; maxAttempts: number; error: string; username: string | null }[];
   settings: Def[];
+  realismReport?: RealismOverview;
   searches: { query: string; status: string; costUsd: number; createdReal: number; username: string }[];
 }
 
@@ -104,6 +106,7 @@ export function ControlPanel() {
         <div className="space-y-5 min-w-0">
           <UsagePanel s={s} />
           <RealismPanel s={s} />
+          <RealismReportPanel r={o.realismReport} />
           <TownLifePanel s={s} />
           <Panel title="FAILED JOBS" aside={o.failedJobs.length ? <button className="btn btn-warn !py-0.5 !text-[10px]" onClick={() => post("/api/admin/jobs", { all: true }, "Retrying eligible jobs.")}>retry all</button> : null}>
             {o.failedJobs.length === 0 ? <p className="text-dim text-[13px]">No dead-lettered jobs.</p> : (

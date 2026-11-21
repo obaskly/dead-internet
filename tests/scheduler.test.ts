@@ -172,6 +172,7 @@ describe("planning when people act", () => {
     const db = fresh();
     setHour(db, 10);
     setRng({ next: () => 0.5 });
+    setting(db, "agents.dayRhythm", false); // this is about the pace controller's raw gap: with the day rhythm on, the planned time also depends on the hour (windows), which is what tests/rhythm.test.ts covers
     const c = getCharacter(db, idOf(db, "vik_d"))!;
     setting(db, "budget.monthlyUsd", 30);
     resetPaceCacheForTests();

@@ -22,6 +22,10 @@ const world = () => { const db = blankDb(); applyNewcomers(db); return db; };
 const hollisId = (db: DB) => idOf(db, NOTICER_USERNAME);
 const follows = (db: DB, who: string, whom: string) => !!db.prepare(`SELECT 1 FROM follows WHERE follower_id = ? AND followee_id = ?`).get(idOf(db, who), idOf(db, whom));
 /** the machine words he must never reach for: his town is a stage, and he himself is flesh and bone */
+/** What seamLine must never do: tell him to number it, which question to close with, how a real town behaves, or what to look at from the side. */
+const SEAM_ORDERS = /\bnumber\b|from the side|rhyme|different mouths|kindly|lying|real and checkable|quote it|point at|ask (them|her|him)|a real town|\bset action\b/i;
+const MYSTERY = /\bwall|bricked|\bdoor\b|\bboat|\bferry|lighthouse|\bsea\b|timetable/i;
+const NOTHING_NEW_RE = /come round twice|repeated anybody|turns up twice/;
 const MACHINE = /\bAI\b|\ba\.i\.|\bbots?\b|\brobots?\b|\bchatbots?\b|artificial|language model|simulat\w*|\bLLM\b|\bNPC\b|algorithm\w*|\bprogram(s|med)?\b|\bprompt\b|\bserver\b|\bdatabase\b|\bcode\b|digital|virtual|\bmachines?\b|\bmodel\b/i;
 
 describe("Hollis Greaves, the Noticer: the character sheet", () => {
@@ -193,31 +197,78 @@ describe("his evidence is real: a seam is something that actually repeated", () 
     const db = world();
     repeat(db, "the sad crisps", ["priya_r", "daxattack", "kabir_marinebio"]);
     const line = seamLine(db, { id: hollisId(db) }, now(db), { next: () => 0 });
-    expect(line).toMatch(/A SEAM YOU HAVE JUST SPOTTED/);
-    expect(line).toMatch(/“sad crisps” has now come out of 3 different mouths in the last day/);
-    expect(line).toMatch(/a real town doesn't rhyme this much/);
+    expect(line).toMatch(/“sad crisps”/);
+    expect(line).toMatch(/\b3\b/);
+    expect(line).toMatch(/different|separate/);
     expect(line).not.toMatch(MACHINE);
+    expect(line).not.toMatch(SEAM_ORDERS);
   });
 
   it("points at an opening a lot of people used (they all started with the same word)", () => {
     const db = world();
     for (const u of ["priya_r", "daxattack", "kabir_marinebio", "rafa_moves"]) createPost(db, { authorId: idOf(db, u), text: `Whatever ${u} thinks of it, the ${u.length} harbour lights are on`, source: "seed", quiet: true });
-    expect(seamLine(db, { id: hollisId(db) }, now(db), { next: () => 0.99 })).toMatch(/different people have started a post with “whatever”/);
+    expect(seamLine(db, { id: hollisId(db) }, now(db), { next: () => 0.99 })).toMatch(/“whatever”/);
   });
 
   it("never counts his own posts as a seam in other people (he's excluded), and says so honestly when nothing has repeated", () => {
     const db = world();
     repeat(db, "the lamp outside the library", ["hollis_notices"]);
     const line = seamLine(db, { id: hollisId(db) }, now(db), { next: () => 0 });
-    expect(line).toMatch(/NO SEAM IN THE FEED JUST NOW/);
-    expect(line).toMatch(/gull|ferry timetable|sunset/);
+    expect(NOTHING_NEW_RE.test(line), line).toBe(true);
     expect(line).not.toMatch(MACHINE);
+    expect(line).not.toMatch(SEAM_ORDERS);
+    expect(line).not.toMatch(MYSTERY);
   });
 
   it("only looks at the last day", () => {
     const db = world();
     repeat(db, "the sad crisps", ["priya_r", "daxattack", "kabir_marinebio"]);
-    expect(seamLine(db, { id: hollisId(db) }, now(db) + 3 * 24 * 3_600_000, { next: () => 0 })).toMatch(/NO SEAM/);
+    expect(seamLine(db, { id: hollisId(db) }, now(db) + 3 * 24 * 3_600_000, { next: () => 0 })).toMatch(NOTHING_NEW_RE);
+  });
+
+  it("is said in several sentence shapes, never as an order, and none of them is a machine word or a town mystery", () => {
+    const shapes = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const db = world();
+      repeat(db, "the sad crisps", ["priya_r", "daxattack", "kabir_marinebio"]);
+      for (const u of ["priya_r", "daxattack", "kabir_marinebio", "rafa_moves"]) createPost(db, { authorId: idOf(db, u), text: `Whatever ${u} thinks of it, the ${u.length} harbour lights are on`, source: "seed", quiet: true });
+      let x = (i + 1) * 0.37;
+      const line = seamLine(db, { id: hollisId(db) }, now(db), { next: () => (x = (x * 7.31 + 0.113) % 1) });
+      shapes.add(line.replace(/“[^”]+”/g, "“X”").replace(/\b\d+\b/g, "N"));
+      expect(line).not.toMatch(MACHINE);
+      expect(line).not.toMatch(MYSTERY);
+      expect(line).not.toMatch(SEAM_ORDERS);
+      expect(line).not.toMatch(/[?]/); // it never hands him a closing question
+      expect(line.length).toBeLessThan(140);
+      expect(JSON.parse(JSON.stringify(line))).toBe(line);
+    }
+    expect(shapes.size).toBeGreaterThanOrEqual(5);
+  });
+
+  it("does not hand him the same piece of evidence twice within four days, and does again after that", () => {
+    const db = world();
+    repeat(db, "the sad crisps", ["priya_r", "daxattack", "kabir_marinebio"]);
+    const t = now(db);
+    const first = seamLine(db, { id: hollisId(db) }, t, { next: () => 0 });
+    expect(first).toMatch(/sad crisps/);
+    const again = seamLine(db, { id: hollisId(db) }, t + 3_600_000, { next: () => 0 });
+    expect(again).not.toMatch(/sad crisps/);
+    expect(NOTHING_NEW_RE.test(again), again).toBe(true);
+    // a second, different phrase is still on offer while the first one rests
+    repeat(db, "the lost umbrella", ["priya_r", "rafa_moves", "daxattack"]);
+    expect(seamLine(db, { id: hollisId(db) }, t + 2 * 3_600_000, { next: () => 0 })).toMatch(/lost umbrella/);
+    // the rest is four days: still resting on day three, due again after day four (posts must be fresh to count)
+    const later = t + 4.5 * 24 * 3_600_000;
+    repeat(db, "the sad crisps", ["priya_r", "daxattack", "kabir_marinebio"]); // (same sim time as the rest: use the clock below)
+    db.prepare(`UPDATE posts SET sim_time = ?`).run(later);
+    expect(seamLine(db, { id: hollisId(db) }, later, { next: () => 0 })).toMatch(/sad crisps|lost umbrella/);
+  });
+
+  it("a bad flag value does not break it", () => {
+    const db = world();
+    db.prepare(`INSERT INTO settings (key, value, updated_real) VALUES ('flag.noticer.seams', ?, 0)`).run(JSON.stringify("{not json"));
+    repeat(db, "the sad crisps", ["priya_r", "daxattack", "kabir_marinebio"]);
+    expect(seamLine(db, { id: hollisId(db) }, now(db), { next: () => 0 })).toMatch(/sad crisps/);
   });
 });
 
@@ -330,7 +381,7 @@ describe("in a real turn", () => {
     return claimJobs(db, 5, Date.now(), "t", 60_000).find((j) => j.charId === id)!;
   };
 
-  it("he posts a numbered seam in the theatre's words, and the model is told who he is and what he has actually noticed", async () => {
+  it("he posts a numbered seam in the theatre's words (his own habit; the prompt no longer tells him to), and the model is told who he is and what he has actually noticed", async () => {
     const { db, provider, gateway } = setup(() => ok(dec({ action: "post", text: "SEAM 32. The gull is on the same rail again. Have you looked at it from the side?", tone: "curious" })));
     for (const u of ["priya_r", "daxattack", "kabir_marinebio"]) createPost(db, { authorId: idOf(db, u), text: "all good, running on fumes today folks", source: "seed", quiet: true });
     setRng({ next: () => 0 }); // every chance fires: the seam and the recruiting line are both on the page
@@ -338,7 +389,11 @@ describe("in a real turn", () => {
     const sent = provider.calls[0].input;
     expect(sent.system[1].text).toMatch(/YOU ARE Hollis Greaves/);
     expect(sent.system[1].text).toMatch(/flesh and bone/);
-    expect(sent.user).toMatch(/A SEAM YOU HAVE JUST SPOTTED[^\n]*running on fumes|A SEAM YOU HAVE JUST SPOTTED[^\n]*“[a-z ]+” has now come out of \d different mouths/);
+    expect(sent.user).toMatch(/“running on fumes”|“[a-z ]+” (has|have|has begun|shows)/);
+    const seam = sent.user.split("\n\n").find((x: string) => /running on fumes|fumes today/.test(x) && !/^(PHRASES|WHAT YOU|YOUR RECENT|YOUR FEED|PRIVATE)/.test(x) && x.length < 200)!;
+    expect(seam).toBeTruthy();
+    expect(seam).not.toMatch(SEAM_ORDERS);
+    expect(sent.user).not.toMatch(/A SEAM YOU HAVE JUST SPOTTED|different mouths/);
     expect(sent.user).toMatch(/SOMEONE WHO MIGHT STAND WITH YOU: @/);
     expect(db.prepare(`SELECT text FROM posts WHERE author_id = ?`).get(hollisId(db))).toMatchObject({ text: expect.stringContaining("SEAM 32.") });
   });
@@ -388,7 +443,9 @@ describe("in a real turn", () => {
     const db = world();
     const prompt = (r: number) => { setRng({ next: () => r }); return buildContext(db, hollisId(db), { reason: "own rhythm", triggerEventId: null, priority: 20 })!.prompt; };
     expect(prompt(0)).toMatch(/SOMEONE WHO MIGHT STAND WITH YOU/);
-    expect(prompt(0.99)).not.toMatch(/SOMEONE WHO MIGHT STAND WITH YOU|A SEAM YOU HAVE JUST SPOTTED|NO SEAM IN THE FEED/);
+    expect(prompt(0.99)).not.toMatch(/SOMEONE WHO MIGHT STAND WITH YOU/);
+    expect(prompt(0.99)).not.toMatch(NOTHING_NEW_RE); // evidence only on some turns
+    expect(prompt(0)).toMatch(NOTHING_NEW_RE); // (nothing has repeated in this world: he is told so, plainly)
     for (const u of ["rafa_moves", "teo_no_signal", "junopark", "amir_frames"]) sendMessage(db, { fromId: hollisId(db), toId: idOf(db, u), text: "one small thing about your week", delayMs: 0 });
     expect(prompt(0)).not.toMatch(/SOMEONE WHO MIGHT STAND WITH YOU/);
   });

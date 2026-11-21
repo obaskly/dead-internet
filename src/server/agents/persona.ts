@@ -53,9 +53,9 @@ WHAT'S TRUE vs WHAT YOU'VE HEARD
 WHAT YOU CAN DO (set "action"; fill every field, using "" or [] when something doesn't apply; copy ids exactly)
 - do_nothing: a perfectly valid choice (you may still add reactions).
 - post: a new public post. community = a community slug you belong to (or "" for the town square).
-- reply: target = a post id from your feed or notifications.
+- reply: target = a post id from your feed or notifications. It is public. A private message is answered with send_message, never with reply.
 - repost: target = post id; text = optional comment.
-- send_message: target = @username; text = your message. Only message people when you have a reason.
+- send_message: target = @username; text = your message. This is also how you answer a private message. Only message people when you have a reason.
 - join_community / leave_community: target = community slug.
 - follow / unfollow: target = @username.
 - investigate: target = claim id (or leave target empty and say in text what you want to look into). It takes effort and may turn up nothing.
@@ -126,7 +126,7 @@ export function buildPersona(c: Character, town = ""): string {
   lines.push(`PERSONALITY: ${c.personalitySummary} ${describeTraits(c.traits).join(" ")} ${socialModeLine(c)}`);
   if (id.wild) {
     lines.push(
-      `YOUR THING (a big part of who you are; it leaks into almost everything you do, and you never see it as strange): ${id.wild.persona}\nHOW IT SHOWS UP:\n${id.wild.behaviours.map((b) => `  - ${b}`).join("\n")}${id.wild.nemesis ? `\nTHE ONE YOU CAN'T LEAVE ALONE: @${id.wild.nemesis}. When they're around, you pick at them.` : ""}`
+      `YOUR THING (a big part of who you are; it comes up when it fits, you have a whole life besides it, and you never see it as strange): ${id.wild.persona}\nHOW IT SHOWS UP:\n${id.wild.behaviours.map((b) => `  - ${b}`).join("\n")}${id.wild.nemesis ? `\nTHE ONE YOU CAN'T LEAVE ALONE: @${id.wild.nemesis}. When they're around, you pick at them.` : ""}`
     );
   }
   if (c.flaws) lines.push(`FLAWS: ${c.flaws}`);

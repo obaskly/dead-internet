@@ -1,0 +1,21 @@
+import type { DB } from "../db";
+
+/**
+ * A visitor who writes to a resident privately is a person sitting in front of an open chat. A resident does ONE thing per turn, and it used to be that
+ * whatever they did (a post, a public reply, an answer the rules refused) marked the message read, so it was never put in front of them again.
+ * Now a person's message stays unread until the resident has written back in that conversation, for at most MAX_SHOWINGS of their turns.
+ */
+export const MAX_SHOWINGS = 3;
+
+/** How many of the resident's real turns (not skipped ones) have run since this message became visible to them. */
+export function showingsOf(db: DB, charId: string, visibleAtReal: number, statuses = "('executed','rejected','invalid','failed')"): number {
+  return (db.prepare(`SELECT COUNT(*) AS n FROM agent_actions WHERE char_id = ? AND created_real >= ? AND status IN ${statuses}`).get(charId, visibleAtReal) as { n: number }).n;
+}
+
+/** The line that tells a resident, as a plain task in their own world, that somebody is waiting for a private answer and how to send it. */
+export function waitingLine(username: string, again: boolean): string {
+  const how = `set action send_message, target @${username}, text = what you write back, in your own words (short is fine, and so is a brush-off if that's how you feel). A post or a public reply would never reach them`;
+  return again
+    ? `YOU READ @${username}'S PRIVATE MESSAGE A WHILE AGO AND STILL HAVEN'T WRITTEN BACK. They are still waiting. Write back to them now, in private: ${how}.`
+    : `@${username} WROTE TO YOU PRIVATELY AND IS WAITING TO HEAR BACK. Write back to them now, in private: ${how}.`;
+}

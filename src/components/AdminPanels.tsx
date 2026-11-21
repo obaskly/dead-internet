@@ -1,6 +1,7 @@
 "use client";
 
 import type { getStatus } from "@/server/queries/world";
+import type { RealismOverview } from "@/server/world/realismReport";
 import { Bar, Panel } from "./ui";
 import { Row, dur, fmt, usd } from "./format";
 
@@ -69,6 +70,100 @@ export function RealismPanel({ s }: { s: AdminStatus }) {
       {s.realism.topOpener && s.realism.topOpener.share > 0.12 ? <p className="text-[12px] text-dim mt-3">Most common first word: “{s.realism.topOpener.word}” ({Math.round(s.realism.topOpener.share * 100)}% of posts)</p> : null}
       {s.realism.repeatedPhrases.length ? <p className="text-[12px] text-dim mt-3">Phrases spreading between residents: {s.realism.repeatedPhrases.map((p) => `“${p.phrase}” (${p.authors})`).join(", ")}</p> : null}
       {s.realism.warnings.length ? <ul className="mt-3 space-y-1">{s.realism.warnings.map((w) => <li key={w} className="chip chip-amber !normal-case !tracking-normal text-[11px]">{w}</li>)}</ul> : s.realism.enough ? <p className="text-[12px] text-signal mt-3">Nothing looks off.</p> : null}
+    </Panel>
+  );
+}
+
+const pc = (n: number | null | undefined) => (n === null || n === undefined ? "–" : `${Math.round(n * 1000) / 10}%`);
+const mins = (n: number | null) => (n === null ? "–" : n < 90 ? `${n} min` : `${(n / 60).toFixed(1)} h`);
+
+function Mini({ title, head, rows }: { title: string; head: string[]; rows: (string | number)[][] }) {
+  return (
+    <div className="min-w-0">
+      <div className="label mb-1">{title}</div>
+      {rows.length === 0 ? <p className="text-[12px] text-faint">nothing yet</p> : (
+        <table className="w-full text-[12.5px] tele">
+          <thead><tr>{head.map((h, i) => <th key={h} className={`label font-normal ${i === 0 ? "text-left" : "text-right"}`}>{h}</th>)}</tr></thead>
+          <tbody>{rows.map((r, i) => <tr key={i} className="border-t border-line/60">{r.map((c, j) => <td key={j} className={`py-0.5 ${j === 0 ? "text-left break-words" : "text-right"}`}>{c}</td>)}</tr>)}</tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+/** Operator-only: counted realism meters over the last week, plus one row per week so a change can be judged by the numbers. */
+export function RealismReportPanel({ r }: { r: RealismOverview | undefined }) {
+  if (!r) return null;
+  const hMax = Math.max(1, ...r.hours.posts);
+  const stat = ([
+    ["QUESTION MARKS", pc(r.questionShare), "share of posts containing a question mark"],
+    ["ROOTS, NO REPLY", pc(r.roots.noReplyShare), "top-level posts nobody replied to"],
+    ["ROOTS, NO REACTION", pc(r.roots.noReactionShare), "top-level posts nobody reacted to"],
+    ["SHORT CLOSER", pc(r.closers.shortShare), `of ${r.closers.rootsWithTwoSentences} roots with 2+ sentences, the share whose last sentence is ${r.closers.maxChars} characters or fewer`],
+    ["SELF-REPEAT, MEDIAN", pc(r.selfRepetition.median), "share of a resident's posts that reuse a 4-word run from their own earlier post (residents with 5+ posts)"],
+    ["TOP/BOTTOM RATIO", r.perResident.ratio === null ? "–" : `${r.perResident.ratio}x`, "mean posts of the 5 busiest residents over the mean of the 10 quietest"],
+    ["TOP 2 ROOMS", pc(r.rooms.topTwoShare), "share of all posts that landed in the two busiest rooms"],
+    ["MORNING / EVENING", `${pc(r.hours.morningShare)} / ${pc(r.hours.eveningShare)}`, `share of posts at ${r.hours.morning} and at ${r.hours.evening}`],
+    ["DMs ANSWERED", pc(r.dms.answeredShare), `visitor conversations answered (${r.dms.waves} waves, ${r.dms.pending} still pending)`],
+  ] as const);
+  return (
+    <Panel title="REALISM REPORT" aside={<span className="label">{r.enough ? `last ${r.windowDays} days · ${r.posts.total} posts` : "warming up…"}</span>}>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+        {stat.map(([k, v, hint]) => <div key={k} title={hint}><div className="label">{k}</div><div className="tele text-xl text-signal">{v}</div></div>)}
+      </div>
+      <p className="text-[12px] text-dim mt-3">
+        {r.posts.roots} roots, {r.posts.replies} replies{r.posts.anonymous ? `, ${r.posts.anonymous} in anonymous rooms (never attributed)` : ""}{r.posts.truncated ? " · capped" : ""}.
+        {" "}Replies per root: 0 {pc(r.roots.repliesShare["0"])} · 1 {pc(r.roots.repliesShare["1"])} · 2 {pc(r.roots.repliesShare["2"])} · 3+ {pc(r.roots.repliesShare["3+"])}.
+        {" "}DM delay: median {mins(r.dms.delayMinutesMedian)}, p90 {mins(r.dms.delayMinutesP90)}.
+      </p>
+      <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2 mt-4">
+        <Mini title="TONE" head={["tone", "posts", "share"]} rows={r.tone.map((t) => [t.tone, t.count, pc(t.share)])} />
+        <Mini title="FIRST WORDS" head={["word", "posts", "authors"]} rows={r.openers.firstWords.map((o) => [o.text, o.count, o.authors])} />
+        <Mini title="TWO-WORD OPENERS" head={["opener", "posts", "authors"]} rows={r.openers.twoWords.map((o) => [o.text, o.count, o.authors])} />
+        <Mini title="SELF-REPETITION, WORST 5" head={["resident", "share", "posts"]} rows={r.selfRepetition.worst.map((w) => [`@${w.username}`, pc(w.share), w.posts])} />
+        <Mini title="BUSIEST 5" head={["resident", "posts"]} rows={r.perResident.top.map((w) => [`@${w.username}`, w.posts])} />
+        <Mini title={`QUIETEST 10 (${r.perResident.zeroPosters} silent)`} head={["resident", "posts"]} rows={r.perResident.bottom.map((w) => [`@${w.username}`, w.posts])} />
+        <Mini title="BUSIEST ROOMS" head={["room", "posts", "share"]} rows={r.rooms.top.map((w) => [w.room, w.posts, pc(w.share)])} />
+        <Mini
+          title="THE NOTICER'S WORDS"
+          head={["", ""]}
+          rows={r.noticer.present ? [["others using them", pc(r.noticer.othersUseShare)], ["others, posts / authors", `${r.noticer.othersPostsUsing} / ${r.noticer.othersAuthorsUsing}`], [`@${r.noticer.username} share of posts`, pc(r.noticer.ownShareOfPosts)]] : []}
+        />
+      </div>
+      <div className="mt-4">
+        <div className="label mb-1">POSTS BY UTC HOUR</div>
+        <div className="flex items-end gap-[2px] h-10" aria-hidden>
+          {r.hours.posts.map((n, h) => <div key={h} title={`${String(h).padStart(2, "0")}:00 UTC · ${n}`} className="flex-1 bg-signal/70" style={{ height: `${Math.max(2, Math.round((n / hMax) * 100))}%` }} />)}
+        </div>
+        <div className="flex justify-between text-[10px] text-faint tele"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
+      </div>
+      <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2 mt-4">
+        <Mini
+          title={`ACTIONS, ${r.actions.total}`}
+          head={["status", "count"]}
+          rows={Object.entries(r.actions.byStatus).map(([k, n]) => [k, n] as (string | number)[])}
+        />
+        <Mini title={`REJECTIONS (reply target: ${r.actions.replyTargetRejections})`} head={["reason", "count"]} rows={r.actions.rejectionReasons.map((x) => [x.reason, x.count])} />
+        <Mini title="SKIPS (peak UTC hour)" head={["reason", "total", "peak"]} rows={r.actions.skipReasons.map((x) => [x.reason, x.total, `${String(x.byHour.indexOf(Math.max(...x.byHour))).padStart(2, "0")}h`])} />
+      </div>
+      <div className="mt-4">
+        <div className="label mb-1">WEEKLY TREND</div>
+        {r.trend.length === 0 ? <p className="text-[12px] text-faint">The first row is written by the worker after the first day with posts.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-[12px] tele">
+              <thead><tr>{["week", "posts", "friction", "?", "no reply", "no react", "closer", "self-rep", "am", "pm", "ratio", "2 rooms", "DM ans", "rejected", "noticer"].map((h, i) => <th key={h} className={`label font-normal ${i === 0 ? "text-left" : "text-right"} pr-2`}>{h}</th>)}</tr></thead>
+              <tbody>{r.trend.map((t) => (
+                <tr key={t.week} className="border-t border-line/60">
+                  <td className="py-0.5 pr-2">{t.week}</td><td className="text-right pr-2">{t.posts}</td><td className="text-right pr-2">{pc(t.friction)}</td><td className="text-right pr-2">{pc(t.question)}</td>
+                  <td className="text-right pr-2">{pc(t.noReply)}</td><td className="text-right pr-2">{pc(t.noReaction)}</td><td className="text-right pr-2">{pc(t.closer)}</td><td className="text-right pr-2">{pc(t.selfRepMedian)}</td>
+                  <td className="text-right pr-2">{pc(t.morning)}</td><td className="text-right pr-2">{pc(t.evening)}</td><td className="text-right pr-2">{t.ratio === null ? "–" : `${t.ratio}x`}</td><td className="text-right pr-2">{pc(t.topTwoRooms)}</td>
+                  <td className="text-right pr-2">{pc(t.dmAnswered)}</td><td className="text-right pr-2">{pc(t.rejected)}</td><td className="text-right">{pc(t.noticerOthers)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </Panel>
   );
 }

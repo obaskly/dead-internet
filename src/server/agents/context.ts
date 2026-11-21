@@ -14,12 +14,13 @@ import { searchAllowance } from "./search";
 import { getNoticer, noticerDmsToday, noticerLinesForOthers, recruitLine, seamLine } from "./noticer";
 import { injectionHint } from "./integrity";
 import { computeTrends } from "../world/trends";
-import { openerHabits, overusedOpeners, overusedPhrases, threadStats } from "../world/texture";
+import { closerHabit, openerHabits, overusedOpeners, overusedPhrases, ownWornPhrases, threadStats } from "../world/texture";
 import { LENGTH_HINT, RUMOUR_KINDS, moodTexture, pickLength, rumourImpulse, searchImpulse, wildReminder } from "./style";
 import { getSettings } from "../settings";
 import { whereYouAre } from "../town/knowledge";
 import { planImpulse, plansSection } from "../town/plans";
 import { lifeSection } from "../life/prompt";
+import { showingsOf, waitingLine } from "./waiting";
 import { newsForResident } from "../news/relevance";
 import type { Character, CharacterState, Memory } from "../world/types";
 import type { Job } from "../sim/scheduler";
@@ -31,6 +32,11 @@ export interface ObservedDm {
   senderUsername: string;
   text: string;
   eventId: string | null;
+  /** 'human' = a visitor: their message stays unread until it is answered (see agents/waiting.ts) */
+  senderKind: string;
+  visibleAtReal: number;
+  /** how many of this resident's turns have already had this message in front of them */
+  showings: number;
 }
 export interface ObservedNotification {
   id: string;
@@ -103,12 +109,15 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   // ---- private messages (only ones this character is part of) ---------------------------------
   const dmRows = db
     .prepare(
-      `SELECT m.*, c.username AS su FROM messages m JOIN conversations cv ON cv.id = m.conversation_id JOIN characters c ON c.id = m.sender_id
+      `SELECT m.*, c.username AS su, c.kind AS sk FROM messages m JOIN conversations cv ON cv.id = m.conversation_id JOIN characters c ON c.id = m.sender_id
         WHERE (cv.a_id = ? OR cv.b_id = ?) AND m.sender_id <> ? AND m.read_real IS NULL AND m.visible_at_real <= ?
         ORDER BY m.seq`
     )
     .all(charId, charId, charId, nowReal) as Record<string, any>[];
-  const dms: ObservedDm[] = dmRows.map((m) => ({ id: m.id, conversationId: m.conversation_id, senderId: m.sender_id, senderUsername: m.su, text: m.text, eventId: m.event_id }));
+  const dms: ObservedDm[] = dmRows.map((m) => ({ id: m.id, conversationId: m.conversation_id, senderId: m.sender_id, senderUsername: m.su, text: m.text, eventId: m.event_id, senderKind: m.sk, visibleAtReal: m.visible_at_real, showings: m.sk === "human" ? showingsOf(db, charId, m.visible_at_real) : 0 }));
+  // a person waiting on a private answer (the one who has waited longest): the resident is told so plainly, and how to answer
+  const waitingDm = dms.find((d) => d.senderKind === "human") ?? null;
+  const waitingFor = waitingDm ? waitingLine(waitingDm.senderUsername, dms.some((d) => d.senderId === waitingDm.senderId && d.showings > 0)) : "";
   const convIds = [...new Set(dms.map((d) => d.conversationId))].slice(0, 3);
 
   const inbox: string[] = [];
@@ -122,7 +131,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     thread.reverse();
     const other = thread.find((t) => t.sender_id !== charId)?.su ?? "?";
     const lines = thread.map((t) => `    ${t.sender_id === charId ? "you" : "@" + t.su}${t.sender_id !== charId && t.read_real === null ? " (NEW)" : ""}: “${oneLine(t.text, 260)}”${t.sender_id === charId ? "" : injectionHint(t.text)}`);
-    inbox.push(`  [${cid}] conversation with @${other}:\n${lines.join("\n")}`);
+    inbox.push(`  [${cid}] conversation with @${other} (to answer: action send_message, target @${other}):\n${lines.join("\n")}`);
   }
   // messages I sent that were read but never answered
   const leftOnRead = db
@@ -338,7 +347,8 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     .sort((a, b) => b.s - a.s)
     .slice(0, 4);
 
-  const recentOwn = db.prepare(`SELECT text FROM posts WHERE author_id = ? AND kind <> 'repost' ORDER BY seq DESC LIMIT 3`).all(charId) as { text: string }[];
+  // posts made in an anonymous community are not quoted back (they could be echoed into a public reply)
+  const recentOwn = db.prepare(`SELECT p.text FROM posts p LEFT JOIN communities cm ON cm.id = p.community_id WHERE p.author_id = ? AND p.kind <> 'repost' AND COALESCE(cm.is_anonymous, 0) = 0 ORDER BY p.seq DESC LIMIT 3`).all(charId) as { text: string }[];
 
   // ---- why now / cause -------------------------------------------------------------------------
   const reasons: string[] = [];
@@ -355,7 +365,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   const newsLines = news.map((n) => `  [${n.postId}] ${n.outlet} · ${n.categoryLabel}: “${oneLine(n.title, 200)}”${n.summary ? ` — ${oneLine(n.summary, 200)}` : ""}`);
   // sometimes a concrete reason to look something up online (never when the allowance is used up); scaled by openness, and likelier when a headline caught their eye
   const curiosity = getSettings(db)["search.nudgeChance"] * (0.5 + char.traits.openness) * (news.length ? 3 : 1);
-  const searchLine = allowance.available && rng.chance(Math.min(1, curiosity)) ? searchImpulse(char, news, rng) : "";
+  const searchLine = !waitingFor && allowance.available && rng.chance(Math.min(1, curiosity)) ? searchImpulse(char, news, rng) : "";
   const freshTop = scored.filter(({ p }) => p.kind === "post").length;
   const quiet = dms.length === 0 && notifications.length === 0 && freshTop === 0 && news.length === 0 && !goals.some((g) => g.due_sim && g.due_sim < nowSim);
   const hasSignal = dms.length > 0 || notifications.length > 0 || shownPosts.length > 0 || news.length > 0 || goals.some((g) => g.due_sim && g.due_sim < nowSim);
@@ -369,18 +379,21 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   const habits = openerHabits(db, charId);
   const overused = overusedPhrases(db, nowSim, { excludeAuthorId: charId, limit: 5 });
   const openers = overusedOpeners(db, nowSim, { excludeAuthorId: charId });
+  const ownWorn = ownWornPhrases(db, charId, nowSim);
+  const shortCloser = closerHabit(db, charId);
   const wild = char.identity.wild;
   // a wild resident is reminded of their thing now and then, as part of who they are, never as an order
   const wildLine = wild && rng.chance(0.3) ? wildReminder(wild, rng) : "";
   // the bot spotter's verdicts become his public list, so every turn he is told how to stamp one; the town gossip is told about a fresh rumour she hasn't passed on
   const spotterLine = wild?.kind === SPOTTER_KIND ? SPOTTER_RULE : "";
-  const plantLine = wild && RUMOUR_KINDS.has(wild.kind) && !searchLine && rng.chance(0.07) && canPlantRumour(db, charId) ? rumourImpulse() : "";
-  const planLine = !searchLine && !plantLine ? planImpulse(db, char, nowSim) : "";
+  const plantLine = !waitingFor && wild && RUMOUR_KINDS.has(wild.kind) && !searchLine && rng.chance(0.07) && canPlantRumour(db, charId) ? rumourImpulse() : "";
+  const planLine = !waitingFor && !searchLine && !plantLine ? planImpulse(db, char, nowSim) : "";
   // the town's own Truman Show: the Noticer is handed a real "seam" to point at and somebody who might listen; everyone else who has met him is handed the option to follow
   const noticer = getNoticer(db);
   const noticerLines: string[] = [];
   if (noticer && noticer.id === charId) {
-    if (rng.chance(0.6)) noticerLines.push(seamLine(db, char, nowSim, rng));
+    // evidence on only some of his turns (two in five), and never the same piece twice within a few days (seamLine keeps count)
+    if (rng.chance(0.4)) noticerLines.push(seamLine(db, char, nowSim, rng));
     if (rng.chance(0.3) && noticerDmsToday(db, charId, nowSim) < 4) noticerLines.push(recruitLine(db, char, nowSim, rng));
   } else if (noticer) {
     noticerLines.push(...noticerLinesForOthers(db, char, { noticer, follows, contact: dmIds.includes(noticer.id) || notifIds.includes(noticer.id), inFeed: feedAuthorIds.includes(noticer.id), rand: rng }));
@@ -394,6 +407,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     ...moodTexture(state, hour, { wild: !!wild, rand: rng }),
     habits.repeatedOpener ? `You've been opening with “${habits.repeatedOpener}…” a lot lately; start differently.` : "",
     habits.nameFirstShare >= 0.4 ? "You keep opening with the other person's name and a comma; just start talking." : "",
+    shortCloser ? "Your last three posts each ended on a short line of a few words; let this one stop where the thought stops." : "",
   ].filter(Boolean);
   const prompt = [
     `NOW: ${formatSim(nowSim)}. You are ${activity}. Mood: ${moodLabel(state.mood)}. Energy: ${word(state.energy, "drained", "okay", "energetic")}. Stress: ${word(state.stress, "low", "moderate", "high")}. Confidence: ${word(state.confidence, "shaky", "steady", "high")}.`,
@@ -404,6 +418,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     state.concerns.length ? `ON YOUR MIND: ${state.concerns.join("; ")}` : "",
     sec("YOUR GOALS & PROMISES:", goalLines, "  (no active goals right now)"),
     sec("PRIVATE MESSAGES:", inbox, "  (none waiting)"),
+    waitingFor,
     sec("NOTIFICATIONS:", notifLines, "  (nothing new)"),
     sec("YOUR FEED (what you scrolled past just now):", feedLines, "  (nothing new)"),
     news.length ? sec("THE NEWS (real headlines that just came across your phone; react the way you naturally would, or ignore them. To comment on one, REPLY to its id so people see it under the story):", newsLines) : "",
@@ -415,6 +430,7 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
     ...noticerLines,
     `HOW THIS ONE SHOULD COME OUT: ${styleLines.join(" ")}`,
     overused.length ? `PHRASES THAT ARE EVERYWHERE LATELY (you're sick of them; don't use them): ${overused.map((o) => `“${o.phrase}”`).join(", ")}` : "",
+    ownWorn.length ? `PHRASES YOU HAVE BEEN LEANING ON YOURSELF (you've used each in three or more of your own recent posts; say it some other way): ${ownWorn.map((p) => `“${p}”`).join(", ")}` : "",
     openers.length ? `EVERYONE HAS BEEN STARTING POSTS WITH: ${openers.map((o) => `“${o.opener}”`).join(", ")}. Start yours some other way.` : "",
     sec("WHAT YOU REMEMBER (relevant to now):", memories.map((m) => memLine(m, nowSim)), "  (nothing in particular)"),
     sec("PEOPLE YOU KNOW (your own feelings, not facts):", people.map((p) => "  " + relPhrase(p)), "  (you don't have close ties yet)"),

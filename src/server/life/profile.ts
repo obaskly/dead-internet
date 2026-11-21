@@ -80,7 +80,16 @@ export function rents(c: Character): boolean {
 }
 
 export function hasPartner(c: Character): boolean {
+  if (isWidowed(c)) return false;
   return /\b(wife|husband|partner|fianc[eé]e?|girlfriend|boyfriend|married|spouse)\b/i.test(c.family);
+}
+
+/** "your wife", "your fiancée", "your partner", as the sheet words it (never for somebody widowed). */
+export function partnerWord(c: Character): string {
+  const m = c.family.match(/\b(wife|husband|fianc[eé]e|fianc[eé]|girlfriend|boyfriend)\b/i);
+  if (m && hasPartner(c)) return `your ${m[1].toLowerCase()}`;
+  if (/\bmarried\b/i.test(c.family)) return "your spouse";
+  return "your partner";
 }
 
 export function isDivorced(c: Character): boolean {
@@ -109,3 +118,28 @@ export function hasBoss(c: Character): boolean {
 export function isEmployed(c: Character): boolean {
   return isAdult(c) && !isRetired(c) && !isStudent(c) && c.age <= 60;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// work, home and life stage, read from the same free text. Used to decide who can have which everyday incident.
+
+export const isTeacher = (c: Character) => /\b(teacher|lecturer|professor)\b/i.test(c.occupation) && !isRetired(c);
+export const isHealthWorker = (c: Character) => /\b(nurse|paramedic|medic|doctor)\b/i.test(c.occupation) && !isRetired(c);
+export const isDriver = (c: Character) => /\bdriver\b/i.test(c.occupation) && !isRetired(c);
+/** Serves people across a counter or a chair all day. */
+export const worksCounter = (c: Character) => /\b(barista|pastry|chef|food-truck|caf[eé]|barber|bookshop|tattoo)\b/i.test(c.occupation) && !isRetired(c);
+export const isFreelancer = (c: Character) => /\b(freelance|photographer|tattoo|creator|streamer|designer)\b/i.test(c.occupation);
+export const performs = (c: Character) => /\b(guitarist|singer|songwriter|DJ|stand-up|musician)\b/i.test(c.occupation);
+export const streams = (c: Character) => /\bstreamer\b/i.test(c.occupation);
+/** Works in the evening or through the night. */
+export const worksNights = (c: Character) => {
+  const s = c.schedule;
+  if (s.workStart === null || s.workEnd === null || !isAdult(c)) return false;
+  return s.workStart >= 17 || s.workEnd <= s.workStart;
+};
+export const risesEarly = (c: Character) => c.schedule.wake <= 5.5 && isAdult(c) && !isRetired(c);
+export const sharesHome = (c: Character) => isAdult(c) || c.age >= 16 ? /\b(flatmates?|roommate|shares a (flat|loft)|shared flat|dorm)\b/i.test(c.family) : false;
+export const hasGrandchildren = (c: Character) => /\bgrand(son|daughter|child|children|kids?)\b/i.test(c.family);
+/** Owns the place they live in (so the landlord never comes into it). */
+export const ownsHome = (c: Character) => isAdult(c) && /\b(house|owns|mortgage|paid-off)\b/i.test(c.socioeconomic) && !/\brent(s|ing)?\b/i.test(`${c.socioeconomic} ${c.family}`);
+/** Works in or at one of the places a named local keeps (so that local is not "somebody they see" from the other side of the counter). */
+export const worksAt = (c: Character, what: RegExp) => what.test(c.occupation);

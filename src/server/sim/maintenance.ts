@@ -20,6 +20,7 @@ import { resolveHealth } from "../health/ailments";
 import { resolveKin } from "../kin/kin";
 import { resolveProjects } from "../projects/projects";
 import { resolveGatherings } from "../town/gatherings";
+import { recordRealismTrend } from "../world/realismReport";
 
 /** Per-character emotional / energy drift. Pure arithmetic — never a model call. */
 export function decayStates(db: DB, nowSim: number): number {
@@ -150,6 +151,15 @@ export function consolidateSome(db: DB, nowSim: number, batch = 3): number {
   return n;
 }
 
+/** The operator's weekly realism row: does real work at most once per simulated day, and a failure here never stops the tick. */
+function safeTrend(db: DB, nowSim: number, nowReal: number): number {
+  try {
+    return recordRealismTrend(db, nowSim, { nowReal }) ? 1 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** Everything cheap and deterministic the world does on its own between model calls. */
 export function runMaintenance(db: DB, nowSim: number, nowReal: number, which: "fast" | "slow"): Record<string, number> {
   const out: Record<string, number> = {};
@@ -175,6 +185,7 @@ export function runMaintenance(db: DB, nowSim: number, nowReal: number, which: "
     out.kin = resolveKin(db, nowSim);
     out.projects = resolveProjects(db, nowSim, nowReal);
     out.gatherings = resolveGatherings(db, nowSim);
+    out.realismTrend = safeTrend(db, nowSim, nowReal);
     out.pruned = pruneUsage(db, nowReal);
     out.sessionsPruned = pruneSessions(db, nowReal);
     const r = rebalanceActiveSet(db, nowReal);

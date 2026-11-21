@@ -7,6 +7,7 @@ import { DAY, HOUR, MIN, hourOfDay, readClock, simNow, startOfSimDay } from "../
 import { getSettings } from "../settings";
 import { monthlyPace, readPaceFactor } from "./pace";
 import { PERSON_PRIORITY } from "../llm/budget";
+import { allowedByNow, dayIndexOf, firstWindowStart, nextOpening, snapToWindow, voiceFactor } from "./rhythm";
 import { availabilityAt, dailyTurnBudget, getCharacter, getState, nextWakeTime, turnsInSimDay } from "../world/characters";
 import type { Character } from "../world/types";
 
@@ -209,7 +210,7 @@ export function activateCharacter(db: DB, charId: string, o: ActivateOpts): Acti
   if (st.hiatusUntilSim && st.hiatusUntilSim > sNow && o.priority < 90) return "skipped";
 
   // action budget (event-driven nudges may exceed it modestly for important things)
-  const budget = dailyTurnBudget(c, settings["agents.turnsPerSimDay"]);
+  const budget = dailyTurnBudget(c, settings["agents.turnsPerSimDay"], settings["agents.dayRhythm"]);
   if (turnsInSimDay(db, charId, sNow) >= Math.ceil(budget * 1.5) && o.priority < 70) return "skipped";
 
   const avail = availabilityAt(c, sNow);
@@ -263,6 +264,7 @@ export function planNextTurnSim(db: DB, c: Character, hint: NextHint, now = Date
   const s = getSettings(db);
   const st = getState(db, c.id);
   const sNow = simNow(db, now);
+  const rhythm = s["agents.dayRhythm"];
   let gapH: number;
   switch (hint) {
     case "soon": gapH = rng.range(0.4, 1.4); break;
@@ -273,6 +275,8 @@ export function planNextTurnSim(db: DB, c: Character, hint: NextHint, now = Date
   }
   if (c.socialMode === "lurker" && !hint) gapH *= 1.3;
   if (c.socialMode === "poster" && !hint) gapH *= 0.8;
+  // a quiet resident checks in less often, a loud one more (their own gaps only: what they said themselves keeps its length)
+  if (rhythm && !hint) gapH /= voiceFactor(c);
   // The pace setting speeds up everyday check-ins; a resident who said "tomorrow" or "in a few days" keeps their own long gap. The monthly pace slows everyone when the month's budget is running short.
   if (hint !== "tomorrow" && hint !== "several_days") gapH *= s["agents.rhythmScale"];
   gapH *= monthlyPace(db, now).factor;
@@ -285,13 +289,41 @@ export function planNextTurnSim(db: DB, c: Character, hint: NextHint, now = Date
     const dayStart = startOfSimDay(t);
     t = dayStart + c.schedule.workEnd * HOUR + rng.range(0, 70) * MIN;
   }
+  if (rhythm) {
+    if (st?.hiatusUntilSim && t < st.hiatusUntilSim) t = st.hiatusUntilSim + rng.range(5, 120) * MIN;
+    t = fitToDay(db, c, t, sNow, dailyTurnBudget(c, s["agents.turnsPerSimDay"], true), !!st);
+    return t;
+  }
   // action budget → roll to tomorrow morning
-  if (st && turnsInSimDay(db, c.id, sNow) >= dailyTurnBudget(c, s["agents.turnsPerSimDay"])) {
+  if (st && turnsInSimDay(db, c.id, sNow) >= dailyTurnBudget(c, s["agents.turnsPerSimDay"], false)) {
     const tomorrow = startOfSimDay(sNow) + DAY;
     if (t < tomorrow) t = nextWakeTime(c, tomorrow) + rng.range(5, 90) * MIN;
   }
   if (st?.hiatusUntilSim && t < st.hiatusUntilSim) t = st.hiatusUntilSim + rng.range(5, 120) * MIN;
   return t;
+}
+
+/**
+ * Own turns only (people-driven turns never come through here): put the planned time `t` on the resident's own day. A time outside their phone
+ * windows (at work, mid-afternoon, just after waking) mostly moves to the next window; and the day's allowance is released along the windows, so
+ * a turn that would be over what the day has released by then waits until it is allowed, and a spent day rolls to tomorrow's first window
+ * (not "a little after waking") with the evening still ahead for the allowance that is left.
+ */
+function fitToDay(db: DB, c: Character, t0: number, sNow: number, budget: number, hasState: boolean): number {
+  let t = t0;
+  // outside a window: asleep always moves, the rest mostly (a post at work now and then is still a post at work)
+  const snap = snapToWindow(c, t);
+  if (!snap.inside && (availabilityAt(c, t) === "asleep" || rng.chance(0.8))) t = snap.t + rng.range(0, 25) * MIN;
+  const today = dayIndexOf(sNow);
+  const tDay = dayIndexOf(t);
+  const used = hasState && tDay === today ? turnsInSimDay(db, c.id, sNow) : 0; // another day's allowance has not been touched
+  if (used >= budget) {
+    // the whole day is spent: tomorrow's first window (when t is already on a later day there is nothing to roll)
+    if (tDay <= today) t = firstWindowStart(c, today + 1) + rng.range(0, 25) * MIN;
+  } else if (allowedByNow(c, t, budget) <= used) {
+    t = nextOpening(c, t, used, budget) + rng.range(0, 6) * MIN;
+  }
+  return Math.max(t, t0);
 }
 
 export function scheduleNextTurn(db: DB, charId: string, hint?: NextHint, now = Date.now()): string | null {
@@ -316,7 +348,7 @@ export function scheduleNextTurn(db: DB, charId: string, hint?: NextHint, now = 
     let openAt = sNow;
     if (avail === "asleep") openAt = nextWakeTime(c, sNow);
     if (st?.hiatusUntilSim && st.hiatusUntilSim > openAt) openAt = st.hiatusUntilSim;
-    if (turnsInSimDay(db, charId, sNow) >= Math.ceil(dailyTurnBudget(c, settings["agents.turnsPerSimDay"]) * 1.5)) openAt = Math.max(openAt, nextWakeTime(c, startOfSimDay(sNow) + DAY));
+    if (turnsInSimDay(db, charId, sNow) >= Math.ceil(dailyTurnBudget(c, settings["agents.turnsPerSimDay"], settings["agents.dayRhythm"]) * 1.5)) openAt = Math.max(openAt, nextWakeTime(c, startOfSimDay(sNow) + DAY));
     const waitSim = Math.max(0, openAt - sNow);
     const react = reactionDelaySimMs(c, avail === "asleep" ? "free" : avail, settings["agents.rhythmScale"]);
     runAt = Math.min(runAt, now + Math.max(settings["agents.minTurnGapSec"] * 1000, (waitSim + react) / clock.speed));
