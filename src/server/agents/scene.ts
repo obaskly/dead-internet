@@ -26,7 +26,8 @@ import { SCENE_JSON_SCHEMA, SceneSchema, type SceneOutput } from "./schema";
 
 export const SCENE_RULES = `You write one short, ordinary conversation between two people who happen to be in the same place in a small town. You are a careful writer who knows both of them well and keeps each in their own voice.
 - 4 to 8 lines in all, taking turns (not always strictly one after the other). Each line is what that person says out loud: spoken, brief, in their own way of talking (their casing, slang, humour and length).
-- Everyday talk: the place, the weather, food or drink, work, a plan for the week, something small that happened to one of them, a bit of teasing or sympathy that fits how well they know each other. One small real detail beats a general remark.
+- Spoken the way people really speak: plain, flat, half-finished, a bit dull ("yeah", "oh right", "did you", "not really"). No clever lines, no wordplay on what the other just said, no neat sayings, no playful orders or deals ("you bring this, I'll bring that"). It should read like an overheard chat, not a script.
+- Everyday talk: the place, food or drink, work, a plan for the week, something small that happened to one of them, a bit of teasing or sympathy that fits how well they know each other. One small real detail beats a general remark.
 - People who hardly know each other are polite and a little stiff; old friends interrupt and tease. Someone who arrived late mentions it lightly.
 - Do not invent a crisis, a secret, an illness, a death, a new job, a relative or any big news. Nothing sexual, hateful or cruel. No lists, no speeches, no stage directions.
 - The takeaways are what each person will remember, written to that person ("You ..."): one or two plain sentences with a concrete detail of what was said or what you noticed.

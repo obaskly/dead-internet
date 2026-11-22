@@ -203,6 +203,16 @@ interface Body {
   roaming: boolean;
 }
 
+/**
+ * How a baby is held (in body units, before the body's scale): how far in front of the parent the bundle's middle is, how high, where the
+ * middle of the baby's own body is, and how far the parent's arms come up.
+ */
+export const CRADLE = { reach: 0.62, height: 1.5, middle: 1.55, arms: 0.95 };
+/** Lying on its back across the parent: head towards the parent's left arm and a little raised, face up and half turned outwards. */
+const CRADLE_TURN = new THREE.Quaternion()
+  .setFromAxisAngle(new THREE.Vector3(0, 0, 1), -1.3)
+  .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -1.0));
+
 const wrap = (a: number) => ((((a + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
 const smooth = (f: number) => f * f * (3 - 2 * f);
 
@@ -331,7 +341,7 @@ export class People {
     const skin = colour(L.skin);
     const hair = colour(L.hair);
     // bare legs under a skirt or shorts
-    const legs = L.outfit === 1 || L.outfit === 3 ? skin : bottom;
+    const legs = b.kid?.spec.carried ? top : L.outfit === 1 || L.outfit === 3 ? skin : bottom;
     b.lookKey = lookKeyOf(L);
     m.legs.setColorAt(s * 2, legs);
     m.legs.setColorAt(s * 2 + 1, legs);
@@ -1016,11 +1026,12 @@ export class People {
       let tx: number;
       let tz: number;
       if (spec.carried) {
-        // held out in front, at the height of the parent's hands
-        const reach = 0.5 * par.p.look.build;
+        // cradled: lying across the parent's forearms, close to the chest (x, y, z here are the middle of the bundle, see write())
+        const reach = CRADLE.reach * SCALE * par.p.look.build;
+        const parBob = par.walking ? Math.abs(Math.sin(par.phase)) * 0.08 : 0;
         tx = par.x + fx * reach;
         tz = par.z + fz * reach;
-        k.y = par.y + 1.65 * SCALE * par.p.look.height - 0.26;
+        k.y = par.y + parBob + CRADLE.height * SCALE * par.p.look.height;
         k.heading = ph;
         k.swing = 0;
         k.walking = false;
@@ -1103,7 +1114,14 @@ export class People {
     const sc = SCALE * f;
     const bob = b.walking ? Math.abs(Math.sin(b.phase)) * 0.08 : 0;
     this.q.setFromAxisAngle(this.up, b.heading);
-    this.root.compose(this.v.set(b.x, b.y + bob, b.z), this.q, this.s.set(sc * L.build, sc * L.height, sc * L.build));
+    const cradled = !!b.kid?.spec.carried;
+    if (cradled) {
+      // a baby in arms lies on its back across the parent, head a little raised, wrapped in a blanket: turn the body about its own middle
+      this.q.multiply(CRADLE_TURN);
+      this.v.set(0, -CRADLE.middle * sc * L.height, 0).applyQuaternion(this.q);
+      this.v.set(b.x + this.v.x, b.y + this.v.y, b.z + this.v.z);
+    } else this.v.set(b.x, b.y + bob, b.z);
+    this.root.compose(this.v, this.q, this.s.set(sc * L.build, sc * L.height, sc * L.build));
     const s = b.slot;
     const fem = womanShaped(L);
     (fem ? m.torsoF : m.torso).setMatrixAt(s, this.root);
@@ -1143,11 +1161,19 @@ export class People {
     }
     const ax = fem ? 0.5 : 0.54;
     const hold = smooth(b.holds);
-    // arms: swing, or the phone, or out in front holding a baby
-    const armR = -a * 0.8 * (1 - hold) - 1.25 * hold;
-    const armL = (a * 0.8 * (1 - b.armUp) - 1.6 * b.armUp) * (1 - hold) - 1.25 * hold;
-    this.limb(m.arms, s * 2, ax, 1.98, armR, m.hands);
-    this.limb(m.arms, s * 2 + 1, -ax, 1.98, armL, m.hands);
+    // arms: swing, or the phone, or bent up in front with a baby lying across them
+    const armR = -a * 0.8 * (1 - hold) - CRADLE.arms * hold;
+    const armL = (a * 0.8 * (1 - b.armUp) - 1.6 * b.armUp) * (1 - hold) - CRADLE.arms * hold;
+    if (cradled) {
+      // wrapped up: no arms showing
+      for (const i of [s * 2, s * 2 + 1]) {
+        m.arms.setMatrixAt(i, this.zero);
+        m.hands.setMatrixAt(i, this.zero);
+      }
+    } else {
+      this.limb(m.arms, s * 2, ax, 1.98, armR, m.hands);
+      this.limb(m.arms, s * 2 + 1, -ax, 1.98, armL, m.hands);
+    }
 
     // the umbrella opens out of the hand
     if (b.brolly > 0.01) {

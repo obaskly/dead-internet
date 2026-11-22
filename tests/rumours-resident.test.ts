@@ -160,7 +160,7 @@ describe("a resident plants a rumour through a real turn", () => {
 
 describe("when a resident is nudged to plant one", () => {
   const prompt = (db: DB, who: string) => buildContext(db, idOf(db, who), { reason: "own rhythm", triggerEventId: null, priority: 20 })!.prompt;
-  const NUDGE = "A BIT OF GOSSIP YOU COULD START";
+  const NUDGE = "A BIT OF GOSSIP YOU'VE BEEN SITTING ON";
   it("only the spreading kinds are nudged (a conspiracist yes, an ordinary resident never)", () => {
     const db = blankDb();
     d(db, 10);

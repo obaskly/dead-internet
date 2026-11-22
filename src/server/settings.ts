@@ -22,6 +22,7 @@ export interface Settings {
   "visitors.maxGuestsPerHour": number;
   "visitors.maxRumoursPerDay": number;
   "agents.maxRumoursPerDay": number;
+  "agents.rumourNudge": number;
   "town.encounters": boolean;
   "town.maxEncountersPerDay": number;
   "town.sightLines": boolean;

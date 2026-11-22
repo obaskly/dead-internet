@@ -15,7 +15,7 @@ import { getNoticer, noticerDmsToday, noticerLinesForOthers, recruitLine, seamLi
 import { injectionHint } from "./integrity";
 import { computeTrends } from "../world/trends";
 import { closerHabit, openerHabits, overusedOpeners, overusedPhrases, ownWornPhrases, threadStats } from "../world/texture";
-import { LENGTH_HINT, RUMOUR_KINDS, moodTexture, pickLength, rumourImpulse, searchImpulse, wildReminder } from "./style";
+import { LENGTH_HINT, RUMOUR_KINDS, RUMOUR_PLACES, chatHint, moodTexture, pickLength, rumourImpulse, searchImpulse, wildReminder } from "./style";
 import { getSettings } from "../settings";
 import { whereYouAre } from "../town/knowledge";
 import { planImpulse, plansSection } from "../town/plans";
@@ -386,7 +386,13 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   const wildLine = wild && rng.chance(0.3) ? wildReminder(wild, rng) : "";
   // the bot spotter's verdicts become his public list, so every turn he is told how to stamp one; the town gossip is told about a fresh rumour she hasn't passed on
   const spotterLine = wild?.kind === SPOTTER_KIND ? SPOTTER_RULE : "";
-  const plantLine = !waitingFor && wild && RUMOUR_KINDS.has(wild.kind) && !searchLine && rng.chance(0.07) && canPlantRumour(db, charId) ? rumourImpulse() : "";
+  let plantLine = "";
+  if (!waitingFor && wild && RUMOUR_KINDS.has(wild.kind) && !searchLine && rng.chance(getSettings(db)["agents.rumourNudge"]) && canPlantRumour(db, charId)) {
+    // about somebody they actually know (a resident, never a visitor), or else a place in town
+    const knownResidents = [...rels.keys()].map((id) => getCharacter(db, id)).filter((c): c is NonNullable<typeof c> => !!c && c.kind === "ai" && !c.isDormant);
+    const who = knownResidents.length && rng.chance(0.65) ? knownResidents[Math.floor(rng.next() * knownResidents.length) % knownResidents.length] : null;
+    plantLine = rumourImpulse(who ? { handle: who.username } : { place: RUMOUR_PLACES[Math.floor(rng.next() * RUMOUR_PLACES.length) % RUMOUR_PLACES.length] });
+  }
   const planLine = !waitingFor && !searchLine && !plantLine ? planImpulse(db, char, nowSim) : "";
   // the town's own Truman Show: the Noticer is handed a real "seam" to point at and somebody who might listen; everyone else who has met him is handed the option to follow
   const noticer = getNoticer(db);
@@ -402,8 +408,11 @@ export function buildContext(db: DB, charId: string, job: Pick<Job, "reason" | "
   const rumourLine = fresh
     ? `SOMETHING YOU WERE JUST TOLD (a rumour you haven't passed on yet): “${oneLine(fresh.text, 160)}” [claim ${fresh.claimId}]. It's juicy and you can't help yourself: pass it on in your own words (a "no names, but…" post, or a DM to someone), with claim_ref set to ${fresh.claimId} and claim_status "rumor". Embroider it if you like.`
     : "";
+  // a private message waiting for an answer sets the size of the answer (a person's first; otherwise the newest one)
+  const chatWith = waitingDm ?? dms[dms.length - 1] ?? null;
+  const lengthClass = pickLength(char.voice, state, hour, rng);
   const styleLines = [
-    LENGTH_HINT[pickLength(char.voice, state, hour, rng)],
+    chatWith ? chatHint(dms.filter((d) => d.senderId === chatWith.senderId).slice(-1)[0].text) : LENGTH_HINT[lengthClass],
     ...moodTexture(state, hour, { wild: !!wild, rand: rng }),
     habits.repeatedOpener ? `You've been opening with “${habits.repeatedOpener}…” a lot lately; start differently.` : "",
     habits.nameFirstShare >= 0.4 ? "You keep opening with the other person's name and a comma; just start talking." : "",

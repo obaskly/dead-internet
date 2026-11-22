@@ -24,6 +24,18 @@ export const LENGTH_HINT: Record<LengthClass, string> = {
   long: "This time you've got something to get off your chest: a short paragraph is fine (still under ~350 characters).",
 };
 
+/**
+ * A private chat is answered at the size of what was sent. Without this a resident who is sent "hey" writes back a greeting, a question about
+ * the other person's wellbeing and a report on the weather, which no person does.
+ */
+export function chatHint(theirText: string): string {
+  const words = theirText.trim().split(/\s+/).filter(Boolean).length;
+  const plain = "Plain words, no clever line, nothing about the weather, where you are or what you're doing unless they asked.";
+  if (words <= 3) return `This is a private chat and they sent you ${words <= 1 ? "one word" : "a couple of words"}. Text back the same size: a word or a few, under 30 characters, what you'd thumb out without thinking. ${plain}`;
+  if (words <= 14) return `This is a private chat. Answer what they actually said in one short line, about as many words as they used or fewer. ${plain}`;
+  return `This is a private chat. Answer what they actually said, shorter than their message: a line or two. ${plain}`;
+}
+
 export function lengthWeights(v: Voice, state: Pick<CharacterState, "energy" | "stress" | "mood">, hour: number): Record<LengthClass, number> {
   const w = { ...BASE[v.length] };
   // move probability mass from the long end toward blurts and short replies (the total stays 1)
@@ -148,10 +160,15 @@ export function wildReminder(wild: { behaviours: string[] } | undefined, r: Rand
 
 /** Who is the sort of person to start a rumour: the ones whose "thing" is spreading, spinning or inventing. Nobody else is ever nudged to. */
 export const RUMOUR_KINDS = new Set(["gossip", "conspiracist", "fame-faker", "storyteller", "hustler", "edgelord", "ragebaiter"]);
+/** Ordinary places a bit of gossip can be about (never the town's odd corners). */
+export const RUMOUR_PLACES = ["The Anchor", "the bakery", "the market", "the barber's", "the park", "the museum", "the taco truck", "the library", "the pier café"];
 /**
- * A concrete in-character reason to start a rumour (a bare "you may plant a rumour" in the action list would never be acted on: the same was true
- * of web search). Used rarely, and only while the daily allowance lasts.
+ * A concrete in-character reason to start a rumour. A bare "you may plant a rumour" in the action list was never acted on, and neither was the
+ * first hook, which was worded as a possibility ("a bit of gossip you could start"): a resident follows a plain task with a subject and the
+ * action spelled out. Used rarely, and only while the daily allowance lasts. `about` is a resident's handle (without @) or a place.
  */
-export function rumourImpulse(): string {
-  return `A BIT OF GOSSIP YOU COULD START: something petty you could set going round Port Vesper, made up, embellished or half-heard, about a place or about one of the residents you know (name them with their exact @handle, at most two). To do it set action plant_rumour, text = the rumour in one short line (15 to 140 characters), target = "anonymous" if you'd rather nobody knew it came from you, otherwise "". Keep it petty and fun, never cruel, and never about whether anyone is real.`;
+export function rumourImpulse(about: { handle?: string; place?: string } = {}): string {
+  const subject = about.handle ? `@${about.handle}` : about.place ? about.place : "someone you know here, or a place in town";
+  const naming = about.handle ? ` naming them as @${about.handle},` : "";
+  return `A BIT OF GOSSIP YOU'VE BEEN SITTING ON: something petty you half-heard about ${subject} (you fill in what; made up or embellished is fine, that's how these things go) and you can't keep it to yourself any longer. Set it going round Port Vesper now: set action plant_rumour, text = the rumour itself, stated flat like a fact, in one short plain line (15 to 140 characters,${naming} at most two @handles), target = "anonymous" if you'd rather nobody knew it came from you, otherwise "". Keep it petty and fun, never cruel, and never about whether anyone is real.`;
 }

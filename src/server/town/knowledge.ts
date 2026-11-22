@@ -140,7 +140,9 @@ export function whereYouAre(db: DB, c: Character, nowSim: number): string {
   }
 
   const label = weatherFor(nowSim).label;
-  if ((place && OUTDOORS.has(w.at)) || (label !== "clear" && r() < 0.3)) parts.push(weatherLine(label));
+  // not on every turn: a line that says "mist" to everyone who is outdoors, all day, puts mist into every second post in town
+  const wr = r();
+  if ((place && OUTDOORS.has(w.at) && wr < 0.3) || (label !== "clear" && wr < 0.1)) parts.push(weatherLine(label));
 
   if (s["town.sightLines"] && place && r() < 0.2) {
     const sights = SIGHTS[w.at];
