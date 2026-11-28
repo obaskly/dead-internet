@@ -1,16 +1,17 @@
 import type { DB } from "../db";
 import { ENCLOSED_SHAPES, TRUCK, WORLD, doorPoint, placeToWorld } from "@/lib/town";
-import type { TownBubble, TownCompanion, TownGrave, TownHappening, TownHome, TownLayout, TownPeopleView, TownPerson, TownPlace, TownView } from "@/lib/town";
-import { MIN, simNow } from "../clock";
+import type { TownBubble, TownCompanion, TownGrave, TownHome, TownLayout, TownMarks, TownPeopleView, TownPerson, TownPlace, TownView } from "@/lib/town";
+import { DAY, HOUR, MIN, simNow } from "../clock";
 import { companionFor, kinOf, withParent } from "../kin/kin";
 import { oneLine } from "../util/text";
 import { getSettings } from "../settings";
-import { happeningsAt } from "./happenings";
+import { customersAt, soldOutNow, standingOutside, townHappenings } from "./causes";
 import { seeded } from "./layout";
 import { bodyLook } from "./look";
 import { sceneBubbles } from "./scenes";
 import { rideOf } from "./vehicles";
-import { townContext, whereIs } from "./whereabouts";
+import { townContext, whereIs, type Where } from "./whereabouts";
+import { publicWorks, repainted, shutAt, worksMarks } from "./works";
 
 /**
  * Where everybody is right now. Worked out ONLY from things that are already public or harmless: the schedule (the same one behind
@@ -73,9 +74,22 @@ function bubbles(db: DB, now: number): Map<string, TownBubble> {
   return out;
 }
 
+/** Places dressed for a wedding or a funeral today (from the morning before it to an hour after it ends). */
+function dressedFor(db: DB, now: number): TownMarks["dressed"] {
+  const rows = db.prepare(`SELECT kind, place FROM gatherings WHERE start_sim - ? <= ? AND end_sim + ? > ?`).all(6 * HOUR, now, HOUR, now) as { kind: string; place: string }[];
+  const out: TownMarks["dressed"] = [];
+  for (const r of rows) {
+    const kind = r.kind === "funeral" ? "funeral" : "wedding";
+    if (!out.some((d) => d.place === r.place && d.kind === kind)) out.push({ place: r.place, kind });
+  }
+  return out;
+}
+
 function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleView } {
-  const ctx = townContext(db);
-  const { layout, chars, places, homes } = ctx;
+  const ctx = townContext(db, now);
+  const { chars, places, homes } = ctx;
+  // a house that was painted stays its new colour
+  const layout = repainted(ctx.layout, ctx.works, now);
   const said = bubbles(db, now);
   const overheard = sceneBubbles(db, now);
 
@@ -84,7 +98,18 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
   const graves: TownGrave[] = [];
   const companions: TownCompanion[] = [];
   const dead = chars.filter((c) => c.diedSim && c.diedSim <= now).sort((a, b) => (a.diedSim ?? 0) - (b.diedSim ?? 0));
-  dead.forEach((c, i) => graves.push({ key: `grave_${c.id}`, name: c.name, username: c.username, slot: i, year: new Date(c.diedSim!).getUTCFullYear() }));
+  dead.forEach((c, i) => graves.push({ key: `grave_${c.id}`, name: c.name, username: c.username, slot: i, year: new Date(c.diedSim!).getUTCFullYear(), days: Math.max(0, Math.floor((now - c.diedSim!) / DAY)) }));
+  // everybody's whereabouts first: a crowd at a place (and who of it stands outside) depends on all of them
+  const where = new Map<string, Where>();
+  for (const c of chars) if (!(c.diedSim && c.diedSim <= now) && homes.has(c.username)) where.set(c.id, whereIs(c, now, ctx));
+  const customers = customersAt(where.values());
+  const byPlace = new Map<string, string[]>();
+  for (const c of chars) {
+    const w = where.get(c.id);
+    if (w && w.doing === "out" && !w.shut) byPlace.set(w.at, [...(byPlace.get(w.at) ?? []), c.username]);
+  }
+  const outside = new Set<string>();
+  for (const [place, users] of byPlace) for (const u of standingOutside(place, users, now)) outside.add(u);
   for (const c of chars) {
     // the dead are not walking about: they are in the cemetery
     if (c.diedSim && c.diedSim <= now) continue;
@@ -92,14 +117,17 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
     const home = homes.get(c.username);
     if (!home) continue;
     const district = districts.get(home.district)!;
-    const { doing, at, roam } = whereIs(c, now, ctx);
+    const w = where.get(c.id)!;
+    const { doing, at, roam } = w;
     // a few words overheard at a table: only while they are still at that place, and a post (which can be opened) wins
     const heard = overheard.get(c.id);
     const chat: TownBubble | null = heard && doing === "out" && at === heard.place ? { postId: null, text: heard.text, ago: heard.ago, replyTo: null } : null;
 
     const place = at === "home" ? null : places.get(at)!;
-    // in a house or an enclosed building they are INSIDE: the body is not in the street, and x/z is the door they come out of
-    const indoors = doing !== "away" && (!place || ENCLOSED_SHAPES.includes(place.shape));
+    // in a house or an enclosed building they are INSIDE: the body is not in the street, and x/z is the door they come out of. Not when the
+    // place is shut (they are at its door, reading the sign) or so full that they stand outside with a drink
+    const shutOut = !!place && doing === "out" && !!shutAt(ctx.works, place.id, now);
+    const indoors = doing !== "away" && (!place || ENCLOSED_SHAPES.includes(place.shape)) && !shutOut && !outside.has(c.username);
     // whoever works a food truck is IN it, behind the serving hatch, where a passer-by can see them
     const cooking = doing === "working" && place?.shape === "truck";
     const spot = cooking ? placeToWorld(place!, TRUCK.hatchX, TRUCK.cookZ) : indoors ? doorPoint(place ?? home) : place ? spotAt(place, c.username) : gardenSpot(home);
@@ -133,13 +161,13 @@ function compute(db: DB, now: number): { layout: TownLayout; view: TownPeopleVie
     // children go along when the parent is out in the open (a shop or a hall is somewhere to leave a pram, not to draw it)
     if (doing === "out" && !indoors) for (const k of withParent(kinOf(db, c.id), now)) companions.push(companionFor(k, c, now));
   }
-  const happenings: TownHappening[] = getSettings(db)["town.happenings"]
-    ? happeningsAt(now).flatMap((h) => {
-        const p = places.get(h.place);
-        return p ? [{ place: h.place, placeName: p.name, text: h.text }] : [];
-      })
-    : [];
-  return { layout, view: { now, rev: layout.rev, people, companions, graves, happenings } };
+  const happenings = townHappenings(ctx, now, customers, getSettings(db)["town.happenings"]);
+  const empty = dead.filter((c) => now - c.diedSim! > 10 * DAY).map((c) => c.username);
+  const dressed = dressedFor(db, now);
+  if (soldOutNow(ctx, now)) dressed.push({ place: "bakery", kind: "soldout" });
+  for (const w of ctx.works) if (w.kind === "refit" && w.place && w.end <= now && now < w.end + 30 * HOUR) dressed.push({ place: w.place, kind: "reopened" });
+  const marks: TownMarks = { ...worksMarks(layout, ctx.works, now, empty), dressed };
+  return { layout, view: { now, rev: layout.rev, people, companions, graves, happenings, works: publicWorks(ctx.works, now), marks } };
 }
 
 export function townPeople(db: DB, now = simNow(db)): TownPeopleView {

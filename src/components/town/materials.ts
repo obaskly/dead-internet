@@ -28,6 +28,8 @@ export const U = {
   wet: { value: 0 },
   /** how hard it is raining right now, 0..1 */
   rain: { value: 0 },
+  /** white frost on the grass, the roofs and the parked cars on a cold clear morning, 0..1 (see `frostFor`) */
+  frost: { value: 0 },
   sunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3) },
   sunCol: { value: new THREE.Color("#fff1d6") },
   horizon: { value: new THREE.Color("#9cc7de") },
@@ -96,6 +98,29 @@ export function solid(): THREE.MeshStandardMaterial {
 }
 
 /**
+ * `solid()` for street furniture that stands still (parked cars, benches, bollards): white with frost on top on a cold clear morning, and the
+ * cars' glass misted over with it too.
+ */
+export function frostedSolid(): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
+  return patch(m, {
+    key: "town-frosted-solid",
+    uniforms: FROST_UNIFORMS,
+    ...WPOS_V,
+    fragHead: `varying vec3 vWPos;\n${GLSL_NOISE}\n${FROST_HEAD}`,
+    fragColor: `
+      if (uFrost > 0.0) {
+        vec3 fn = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+        float up = smoothstep(0.45, 0.85, abs(fn.y));
+        // the side glass of a car (dark and bluish, at window height) frosts over as well
+        float glass = (1.0 - up) * step(0.85, vWPos.y) * step(vWPos.y, 1.5) * step(0.015, diffuseColor.b - diffuseColor.r) * step(max(diffuseColor.r, diffuseColor.g), 0.06);
+        diffuseColor.rgb = frosted(diffuseColor.rgb, vWPos.xz * 3.0 + vWPos.y, up + glass * 0.75);
+      }
+    `,
+  });
+}
+
+/**
  * The same as `solid()` for the things that stand still (houses, shops): the colour drifts from wall to wall, the foot of a wall is dirty, rain leaves
  * long streaks, the tops of roofs go green with moss, and everything darkens and shines a little when wet. Moving things keep `solid()`, because
  * this reads the world position and would swim over them.
@@ -104,10 +129,10 @@ export function weathered(): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
   return patch(m, {
     key: "town-weathered",
-    uniforms: WET_UNIFORMS,
+    uniforms: { ...WET_UNIFORMS, ...FROST_UNIFORMS },
     vertexHead: "varying vec3 vWPos;",
     vertex: "vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;",
-    fragHead: `varying vec3 vWPos;\n${GLSL_NOISE}\n${WET_HEAD}`,
+    fragHead: `varying vec3 vWPos;\n${GLSL_NOISE}\n${WET_HEAD}\n${FROST_HEAD}`,
     fragColor: `
       vec3 wp = vWPos;
       // the colour drifts a little from one building to the next, and across a wall
@@ -123,6 +148,8 @@ export function weathered(): THREE.MeshStandardMaterial {
       float top = smoothstep(0.55, 0.9, abs(fn.y)) * step(2.5, wp.y);
       float moss = smoothstep(0.55, 0.78, fbm(wp.xz * 1.3 + 4.0)) * top;
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.2, 0.08) * (0.7 + 0.6 * vnoise(wp.xz * 6.0)), moss * 0.5);
+      // frost on the roofs and the tops of walls (what faces the sky), not on the walls themselves
+      diffuseColor.rgb = frosted(diffuseColor.rgb, wp.xz * 2.0, smoothstep(0.45, 0.85, abs(fn.y)) * step(1.0, wp.y));
       ${wetColor("wp.xz", "0.0", "0.7", "0.0")}
     `,
     fragRough: WET_ROUGH,
@@ -164,6 +191,22 @@ float rippleRings(vec2 gp) {
   return r;
 }
 `;
+
+/**
+ * Hoar frost: a pale, slightly blue rime that settles in patches (thicker in the open, thinner where something shelters the ground), on
+ * whatever faces the sky. `k` is how much of it a surface takes (a lawn all of it, a path some). Needs GLSL_NOISE before it.
+ */
+const FROST_HEAD = /* glsl */ `
+uniform float uFrost;
+vec3 frosted(vec3 c, vec2 gp, float k) {
+  if (uFrost <= 0.0) return c;
+  float patchy = 0.55 + 0.6 * vnoise(gp * 0.9 + 13.0) - 0.25 * fbm(gp * 0.12 + 2.0);
+  float f = clamp(uFrost * k * patchy * 1.25, 0.0, 1.0);
+  vec3 rime = vec3(0.66, 0.71, 0.77) * (0.9 + 0.14 * h21(floor(gp * 37.0)));
+  return mix(c, rime, f * 0.88);
+}
+`;
+const FROST_UNIFORMS = { uFrost: U.frost };
 
 /** The colour stage of a wet surface. `soak` is how much of the wetness it takes up (0..1), `pud` how many puddles it may hold (0..1), `low` (0..1) where water gathers. */
 function wetColor(gp: string, low: string, soak: string, pud: string): string {
@@ -227,9 +270,9 @@ export function grass(): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, metalness: 0 });
   return patch(m, {
     key: "town-grass-2",
-    uniforms: { ...WET_UNIFORMS, ...LAWN_UNIFORMS },
+    uniforms: { ...WET_UNIFORMS, ...LAWN_UNIFORMS, ...FROST_UNIFORMS },
     ...WPOS_V,
-    fragHead: `varying vec3 vWPos;\n${GLSL_NOISE}\n${WET_HEAD}\n${LAWN_HEAD}`,
+    fragHead: `varying vec3 vWPos;\n${GLSL_NOISE}\n${WET_HEAD}\n${LAWN_HEAD}\n${FROST_HEAD}`,
     fragColor: `
       vec2 gp = vWPos.xz;
       float big = fbm(gp * 0.021);
@@ -247,7 +290,8 @@ export function grass(): THREE.MeshStandardMaterial {
       float lee = smoothstep(0.0, 34.0, dw);
       gc *= 0.6 + 0.4 * lee;
       gc = lawnLook(gc, gp, length(vViewPosition), 0.0, 1.0);
-      diffuseColor.rgb = gc;
+      // frost lies thinner in the lee of the walls, where the air is stiller and damper
+      diffuseColor.rgb = frosted(gc, gp, 0.7 + 0.3 * lee);
       ${wetColor("gp", "0.0", "0.55", "0.0")}
     `,
     fragRough: WET_ROUGH,
@@ -372,19 +416,21 @@ export function paint(hex: string, layer = 3): THREE.MeshStandardMaterial {
  * `mode` says what rain does to it: "mixed" (paths and lawns: stone and gravel hold puddles, green vertex colours become damp grass instead), or
  * "soak" (it darkens and shines but never holds a puddle: sand, kerbs).
  */
-export function ground(hex: string, layer: number, grain = 0.12, mode: "mixed" | "soak" = "mixed"): THREE.MeshStandardMaterial {
+export function ground(hex: string, layer: number, grain = 0.12, mode: "mixed" | "soak" = "mixed", frost = 0.3): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: hex, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer, vertexColors: true });
   const mixed = mode === "mixed";
   return patch(m, {
-    key: `town-ground-2-${grain}-${mode}`,
-    uniforms: { ...WET_UNIFORMS, ...LAWN_UNIFORMS },
+    key: `town-ground-2-${grain}-${mode}-${frost}`,
+    uniforms: { ...WET_UNIFORMS, ...LAWN_UNIFORMS, ...FROST_UNIFORMS },
     ...WPOS_V,
-    fragHead: `varying vec3 vWPos;\n${GLSL_NOISE}\n${WET_HEAD}\n${LAWN_HEAD}`,
+    fragHead: `varying vec3 vWPos;\n${GLSL_NOISE}\n${WET_HEAD}\n${LAWN_HEAD}\n${FROST_HEAD}`,
     fragColor: `
       diffuseColor.rgb *= ${(1 - grain).toFixed(3)} + ${(grain * 2).toFixed(3)} * (vnoise(vWPos.xz * 3.1) * 0.6 + vnoise(vWPos.xz * 13.0) * 0.4);
       vec2 gp = vWPos.xz;
       float lawn = ${mixed ? "smoothstep(0.02, 0.07, diffuseColor.g - max(diffuseColor.r, diffuseColor.b))" : "0.0"};
       if (lawn > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, lawnLook(diffuseColor.rgb, gp, length(vViewPosition), 0.045, 0.6), lawn);
+      // a lawn takes the frost; stone and gravel only a little of it
+      ${frost > 0 ? `diffuseColor.rgb = frosted(diffuseColor.rgb, gp, mix(${frost.toFixed(3)}, 1.0, lawn));` : ""}
       ${wetColor("gp", "0.0", mixed ? "mix(0.8, 0.55, lawn)" : "0.7", mixed ? "(1.0 - lawn)" : "0.0")}
     `,
     fragRough: WET_ROUGH,

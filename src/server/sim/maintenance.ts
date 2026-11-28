@@ -20,6 +20,7 @@ import { resolveHealth } from "../health/ailments";
 import { resolveKin } from "../kin/kin";
 import { resolveProjects } from "../projects/projects";
 import { resolveGatherings } from "../town/gatherings";
+import { resolveWorks } from "../town/worksLife";
 import { recordRealismTrend } from "../world/realismReport";
 
 /** Per-character emotional / energy drift. Pure arithmetic — never a model call. */
@@ -185,6 +186,7 @@ export function runMaintenance(db: DB, nowSim: number, nowReal: number, which: "
     out.kin = resolveKin(db, nowSim);
     out.projects = resolveProjects(db, nowSim, nowReal);
     out.gatherings = resolveGatherings(db, nowSim);
+    out.works = resolveWorks(db, nowSim, nowReal);
     out.realismTrend = safeTrend(db, nowSim, nowReal);
     out.pruned = pruneUsage(db, nowReal);
     out.sessionsPruned = pruneSessions(db, nowReal);

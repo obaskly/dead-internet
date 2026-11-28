@@ -18,6 +18,7 @@ import { buildLayout, townSkeleton, workplaceFor } from "@/server/town/layout";
 import { boxesClash, footprint, pointInBox, type Box } from "@/server/town/geometry";
 import { PLACE_DEFS } from "@/server/town/plan";
 import { getTownView, townPeople } from "@/server/town/state";
+import { CROWD } from "@/server/town/causes";
 import { findPath, reachable, roadGraph } from "@/lib/townPath";
 import { TRUCK, WORLD, type TownLayout } from "@/lib/town";
 import * as townApi from "@/app/api/town/route";
@@ -224,14 +225,27 @@ describe("where everybody is", () => {
     const homes = new Map(view.layout.homes.map((h) => [h.owner, h]));
     const start = view.now;
     const seen = { home: 0, working: 0, asleep: 0, outEnclosed: 0, outOpen: 0, away: 0 };
+    let outside = 0;
     for (let i = 0; i < 7 * 48; i++) {
-      for (const p of townPeople(db, start + i * 30 * 60_000).people) {
+      const at = start + i * 30 * 60_000;
+      const snap = townPeople(db, at);
+      const out = new Map<string, number>();
+      for (const p of snap.people) if (p.doing === "out") out.set(p.at, (out.get(p.at) ?? 0) + 1);
+      const shut = new Set(snap.works.filter((w) => w.place).map((w) => w.place));
+      for (const p of snap.people) {
         const place = p.at === "home" ? null : places.get(p.at)!;
         const b = place ?? homes.get(p.username)!;
         const enclosed = !place || ["block", "tower", "hall", "shop"].includes(place.shape);
         if (p.doing === "away") {
           expect(p.indoors, `${p.username} is away`).toBe(false);
           seen.away++;
+          continue;
+        }
+        // the one exception: a customer at a packed place stands outside it, and so does anyone at the door of a shut one
+        if (p.doing === "out" && enclosed && !p.indoors) {
+          const crowd = CROWD[p.at];
+          expect(shut.has(p.at) || (!!crowd?.outside && (out.get(p.at) ?? 0) >= crowd.at), `${p.username} outside ${p.at}`).toBe(true);
+          outside++;
           continue;
         }
         expect(p.indoors, `${p.username} ${p.doing} at ${p.at}`).toBe(enclosed);
@@ -325,9 +339,9 @@ describe("GET /api/town", () => {
 
   it("serves the map and the people, and just the people for a refresh", async () => {
     const full = await (await get()).json();
-    expect(Object.keys(full).sort()).toEqual(["companions", "graves", "happenings", "layout", "now", "people", "rev"]);
+    expect(Object.keys(full).sort()).toEqual(["companions", "graves", "happenings", "layout", "marks", "now", "people", "rev", "works"]);
     const part = await (await get("?part=people")).json();
-    expect(Object.keys(part).sort()).toEqual(["companions", "graves", "happenings", "now", "people", "rev"]);
+    expect(Object.keys(part).sort()).toEqual(["companions", "graves", "happenings", "marks", "now", "people", "rev", "works"]);
     expect(part.happenings).toEqual(full.happenings); // the refresh must carry them, or the list would vanish after the first poll
     expect(part.people).toHaveLength(full.people.length);
     expect(part.rev).toBe(full.layout.rev);

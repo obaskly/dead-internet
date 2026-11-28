@@ -10,6 +10,7 @@ import { clearErrandMemo, errandNow, type ErrandDef } from "./errands";
 import { loadStints, stintAt, type Stint } from "./stints";
 import { ROAM_MS, rideOf } from "./vehicles";
 import { loadGatherings, type GatheringStint } from "./gatherings";
+import { closuresFromLife, shutAt, worksSchedule, type Work } from "./works";
 
 /**
  * ONE answer to "where is this person right now?". The 3D map, the "where you are" line in a resident's prompt, the
@@ -119,6 +120,8 @@ export interface TownContext {
   gatherings: Map<string, GatheringStint>;
   /** residents laid up with the flu: they stay in (read afresh on every call) */
   sick: Set<string>;
+  /** the town's works (road works, refits, scaffolding, fallen trees, shops shut) up to a fortnight ahead, oldest first */
+  works: Work[];
   regulars: Map<string, string[]>;
 }
 
@@ -145,7 +148,11 @@ export function townContext(db: DB, atSim?: number): TownContext {
   const at = atSim ?? simNow(db);
   const gatherings = loadGatherings(db, at);
   const sick = new Set((db.prepare(`SELECT DISTINCT char_id FROM ailments WHERE status = 'ongoing' AND kind IN ('flu') AND start_sim <= ? AND end_sim > ?`).all(at, at) as { char_id: string }[]).map((r) => r.char_id));
-  if (memo && memo.sig === sig && t - memo.at < 60_000) return { ...memo.ctx, hiatus, plans, errands, gatherings, sick };
+  const worksFor = (layout: TownLayout, chars: Character[]) => {
+    const died = new Map(chars.filter((c) => c.diedSim).map((c) => [c.username, c.diedSim!]));
+    return [...worksSchedule(layout, at + 14 * DAY, died), ...closuresFromLife(db, at, workplaceFor)].sort((a, b) => a.start - b.start);
+  };
+  if (memo && memo.sig === sig && t - memo.at < 60_000) return { ...memo.ctx, hiatus, plans, errands, gatherings, sick, works: worksFor(memo.ctx.layout, memo.ctx.chars) };
   const chars = listAiCharacters(db, { includeDormant: true });
   const layout = layoutFor(chars, loadHomeRows(db));
   const ctx: TownContext = {
@@ -160,6 +167,7 @@ export function townContext(db: DB, atSim?: number): TownContext {
     errands,
     gatherings,
     sick,
+    works: worksFor(layout, chars),
     regulars: new Map(),
   };
   ctxMemo.set(db, { sig, at: t, ctx });
@@ -189,11 +197,12 @@ export function bandAt(simMs: number): Band {
   return h >= 5 && h < 11 ? "morning" : h >= 11 && h < 17 ? "day" : h >= 17 && h < 22 ? "evening" : "late";
 }
 
-function leisureWeights(c: Character, ctx: TownContext, from: { x: number; z: number }, weight: (l: Leisure) => number): number[] {
+function leisureWeights(c: Character, ctx: TownContext, from: { x: number; z: number }, weight: (l: Leisure) => number, at?: number): number[] {
   const likes = interestsOf(c);
   return LEISURE.map((l) => {
     const p = ctx.places.get(l.id);
     if (!p || (ADULT_ONLY.has(l.id) && c.age < 18)) return 0;
+    if (at !== undefined && shutAt(ctx.works, l.id, at)) return 0;
     const near = 1 / (1 + Math.hypot(p.x - from.x, p.z - from.z) / 70);
     return weight(l) * near * (l.likes.test(likes) ? 3 : 1);
   });
@@ -227,9 +236,9 @@ export function regularsOf(c: Character, ctx: TownContext): string[] {
 function chooseLeisure(c: Character, simMs: number, ctx: TownContext, from: { x: number; z: number }, r: () => number): string {
   const band = bandAt(simMs);
   // half the time a resident goes where they always go (if it is the sort of place that is open and busy at this hour)
-  const mine = regularsOf(c, ctx).filter((id) => LEISURE.find((l) => l.id === id)![band] > 0);
+  const mine = regularsOf(c, ctx).filter((id) => LEISURE.find((l) => l.id === id)![band] > 0 && !shutAt(ctx.works, id, simMs));
   if (mine.length && r() < 0.5) return mine[Math.floor(r() * mine.length)];
-  const weights = leisureWeights(c, ctx, from, (l) => l[band]);
+  const weights = leisureWeights(c, ctx, from, (l) => l[band], simMs);
   const total = weights.reduce((a, b) => a + b, 0);
   if (total <= 0) return "home";
   let pick = r() * total;
@@ -269,7 +278,12 @@ export interface Where {
   gathering?: GatheringStint | null;
   /** out for a spin on their own vehicle with nowhere to be (the first stretch of a leisure outing, daytime and evening only) */
   roam?: boolean;
+  /** they went on an errand and found the place shut (a refit, or closed): they stand at the door a few minutes, then go home */
+  shut?: Work | null;
 }
+
+/** How long somebody stands at the door of a shut shop before giving up. */
+export const SHUT_LOOK_MS = 8 * MIN;
 
 export function workPlaceOf(c: Character, ctx: TownContext): TownPlace | null {
   const id = workplaceFor(c.occupation);
@@ -288,19 +302,27 @@ export function whereIs(c: Character, now: number, ctx: TownContext): Where {
   if (gathering && ctx.places.has(gathering.place)) return { doing: "out", at: gathering.place, ritual: null, gathering };
   if (ctx.sick.has(c.id)) return { doing: "home", at: "home", ritual: null };
   const work = workPlaceOf(c, ctx);
-  if (work && shiftNow(c, now)) return { doing: "working", at: work.id, ritual: null };
+  // a refit has the staff in (they are doing it); a shop shut for its paperwork has nobody in
+  const closed = work ? shutAt(ctx.works, work.id, now) : null;
+  if (work && shiftNow(c, now) && closed?.kind !== "closed") return { doing: "working", at: work.id, ritual: null };
 
   // a plan they agreed to with somebody beats the habits below: they said they would be there
   const stint = stintAt(ctx.plans, c.id, now);
   if (stint && ctx.places.has(stint.place)) return { doing: "out", at: stint.place, ritual: null, plan: { id: stint.planId, withId: stint.withId, lateMs: stint.lateMs } };
 
   const ritual = ritualNow(c, now);
-  if (ritual && ctx.places.has(ritual.place)) return { doing: "out", at: ritual.place, ritual };
+  if (ritual && ctx.places.has(ritual.place) && !shutAt(ctx.works, ritual.place, now)) return { doing: "out", at: ritual.place, ritual };
 
   // a chore that takes them out of the house (a haircut, the bread, the shopping)
   if (ctx.errands) {
     const slot = errandNow(c, now, work?.id ?? null, (a, b) => freeBetween(c, a, b));
-    if (slot && ctx.places.has(slot.def.place)) return { doing: "out", at: slot.def.place, ritual: null, errand: slot.def };
+    if (slot && ctx.places.has(slot.def.place)) {
+      const shut = shutAt(ctx.works, slot.def.place, slot.start);
+      // they walk there, find it shut, look at the sign for a few minutes and go home again
+      if (!shut) return { doing: "out", at: slot.def.place, ritual: null, errand: slot.def };
+      if (now < slot.start + SHUT_LOOK_MS) return { doing: "out", at: slot.def.place, ritual: null, errand: slot.def, shut };
+      return { doing: "home", at: "home", ritual: null };
+    }
   }
 
   const phase = seeded(`phase:${c.id}`)() * SLOT_MS;
@@ -312,7 +334,7 @@ export function whereIs(c: Character, now: number, ctx: TownContext): Where {
   const pOut = (0.22 + c.traits.extraversion * 0.4 + c.activityLevel * 0.12) * (lateNight ? 0.3 : 1) * (justUp ? 0.25 : 1);
   // a lunch break on a working day: somewhere near the job
   const lunch = !!work && c.schedule.workDays.includes(dayOfWeek(now)) && h >= 12 && h < 13 && c.schedule.workStart !== null && c.schedule.workStart < 12;
-  if (lunch && r() < 0.45) return { doing: "working", at: work!.id, ritual: null }; // a sandwich at the desk
+  if (lunch && r() < 0.45 && closed?.kind !== "closed") return { doing: "working", at: work!.id, ritual: null }; // a sandwich at the desk
   if (lunch || r() < pOut) {
     const from = lunch && work ? work : home;
     const pick = chooseLeisure(c, now, ctx, from, r);

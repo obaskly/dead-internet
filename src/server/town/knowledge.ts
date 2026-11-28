@@ -5,7 +5,11 @@ import { weatherFor } from "@/lib/weather";
 import { getSettings } from "../settings";
 import type { Character } from "../world/types";
 import { recentEncounters } from "./encounters";
-import { happeningAtPlace } from "./happenings";
+import { goingOnAt } from "./causes";
+import { activeAt, besideRoad, homesNearTree, placesNearTree, reopensWord, shutAt } from "./works";
+import { festiveSeason } from "@/lib/townSeason";
+import { doorPoint } from "@/lib/town";
+import { dayOfWeek, hourOfDay } from "../clock";
 import { neighboursOf } from "./homes";
 import { seeded, workplaceFor } from "./layout";
 import { workmatesOf } from "./workmates";
@@ -86,6 +90,37 @@ function weatherLine(label: string): string {
 }
 
 /**
+ * The town's works around this resident right now, in plain words, and now and then the Christmas lights: a dug-up road outside the house,
+ * scaffolding up their own front, a tree that came down nearby. Not on every turn (a line handed over on every turn ends up in every post):
+ * the start of it is already a memory. Its own seeded roll, so the other lines of the paragraph stay as they were.
+ */
+function worksAround(ctx: TownContext, c: Character, w: ReturnType<typeof whereIs>, now: number): string[] {
+  const out: string[] = [];
+  const slot = Math.floor((now + seeded(`phase:${c.id}`)() * SLOT_MS) / SLOT_MS);
+  const r = seeded(`where-works:${c.id}:${slot}`);
+  const home = ctx.homes.get(c.username);
+  const working = hourOfDay(now) >= 8 && hourOfDay(now) < 17 && dayOfWeek(now) !== 0 && dayOfWeek(now) !== 6; // crews work weekdays
+  for (const job of activeAt(ctx.works, now)) {
+    if (job.kind === "road" && r() < 0.35) {
+      const atHome = w.at === "home" && home && besideRoad(job, doorPoint(home).x, doorPoint(home).z);
+      const p = w.at !== "home" ? ctx.places.get(w.at) : null;
+      const atPlace = p && besideRoad(job, doorPoint(p).x, doorPoint(p).z);
+      if (atHome) out.push(working ? "Outside your house the road is dug up for works: barriers, a generator and a digger going." : "Outside your house the road is still dug up, with barriers and warning lights round the hole.");
+      else if (atPlace) out.push(`The road outside is dug up for works${working ? ", and a digger is going" : ""}.`);
+    }
+    if (job.kind === "scaffold" && job.owner === c.username && w.at === "home" && r() < 0.35) {
+      out.push(working && dayOfWeek(now) !== 6 ? "There is scaffolding up the front of your house and the painters are in." : "There is scaffolding up the front of your house.");
+    }
+    if (job.kind === "fallen" && job.tree !== undefined && r() < 0.5) {
+      const near = w.at === "home" ? homesNearTree(ctx.layout, job.tree).includes(c.username) : placesNearTree(ctx.layout, job.tree).includes(w.at);
+      if (near) out.push("A tree that came down in the storm is lying across the ground nearby, waiting to be cut up.");
+    }
+  }
+  if (w.at !== "home" && w.doing === "out" && festiveSeason(now) && r() < 0.12) out.push("The Christmas lights are up in town.");
+  return out.slice(0, 2);
+}
+
+/**
  * One short paragraph for this turn: where the resident is right now, who else is there, anything they ran into lately, the weather when they
  * are out in it, and now and then a small thing they notice. Empty when there is nothing to say (asleep or away).
  */
@@ -103,7 +138,9 @@ export function whereYouAre(db: DB, c: Character, nowSim: number): string {
   const parts: string[] = [];
   const place = w.at === "home" ? null : placeName(ctx, w.at);
 
+  const refit = w.doing === "working" ? shutAt(ctx.works, w.at, nowSim) : null;
   if (w.doing === "home") parts.push(`You are at home (${home.address}).`);
+  else if (refit) parts.push(`You are at ${place}, on shift, but it is shut to customers for a refit until ${reopensWord(refit.end, nowSim)}: you are in with the fitters, clearing out and painting.`);
   else if (w.doing === "working") parts.push(`You are at ${place}, on shift, ${pick(r, SHIFT[w.at] ?? ["at work"])}.`);
   else if (w.gathering) {
     const g = w.gathering;
@@ -120,9 +157,16 @@ export function whereYouAre(db: DB, c: Character, nowSim: number): string {
     if (w.ritual) parts.push(`It is ${w.ritual.name}.`);
   }
 
+  let customers = w.doing === "out" && !w.shut ? 1 : 0;
   if (place && !w.roam) {
     const known = knownIds(db, c.id);
-    const here = ctx.chars.filter((o) => o.id !== c.id && !o.isDormant && whereIs(o, nowSim, ctx).at === w.at);
+    const here = ctx.chars.filter((o) => {
+      if (o.id === c.id || o.isDormant) return false;
+      const ow = whereIs(o, nowSim, ctx);
+      if (ow.at !== w.at) return false;
+      if (ow.doing === "out" && !ow.shut) customers++;
+      return true;
+    });
     const names = here.filter((o) => known.has(o.id)).slice(0, 4).map((o) => firstName(o.name));
     const strangers = here.filter((o) => !known.has(o.id)).length;
     const bits = [...names, ...(strangers ? [`${strangers === 1 ? "one person" : `${strangers} people`} you don't know by name`] : [])];
@@ -132,8 +176,9 @@ export function whereYouAre(db: DB, c: Character, nowSim: number): string {
   const faces = place && !w.gathering && !w.roam ? localsLine(w.at, nowSim) : "";
   if (faces) parts.push(faces);
 
-  const going = s["town.happenings"] && place && !w.roam ? happeningAtPlace(nowSim, w.at) : null;
-  if (going) parts.push(`Going on here: ${going.text}.`);
+  const going = place && !w.roam && !refit && (s["town.happenings"] || shutAt(ctx.works, w.at, nowSim)) ? goingOnAt(ctx, nowSim, w.at, customers) : null;
+  if (going) parts.push(`Going on here: ${going}.`);
+  parts.push(...worksAround(ctx, c, w, nowSim));
 
   for (const e of recentEncounters(db, c.id, nowSim, 3 * HOUR, 2)) {
     parts.push(`You ran into ${firstName(e.name)} (@${e.username}) at ${placeName(ctx, e.place)} ${e.simTime > nowSim - MIN ? "just now" : simAgo(e.simTime, nowSim)}.`);

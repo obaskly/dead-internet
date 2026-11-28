@@ -1,5 +1,5 @@
 import { PAVEMENT, type TownLayout } from "@/lib/town";
-import { findPath, roadGraph, type RoadGraph } from "@/lib/townPath";
+import { edgeKey, findPath, roadGraph, type RoadGraph } from "@/lib/townPath";
 
 /**
  * How people get from one place to another: along the roads' own graph, on the right-hand pavement, round the corner of each junction,
@@ -20,6 +20,8 @@ export class Router {
   readonly graph: RoadGraph;
   private width = new Map<number, number>();
   private n: number;
+  /** stretches of road dug up for works: vehicles go round them (people walk past on the pavement) */
+  private blocked = new Set<number>();
 
   constructor(private layout: TownLayout) {
     this.n = layout.nodes.length;
@@ -28,6 +30,16 @@ export class Router {
       this.width.set(a * this.n + b, w);
       this.width.set(b * this.n + a, w);
     }
+  }
+
+  /** The roads closed to traffic right now, as pairs of node ids (a dug-up stretch is the edge between them). */
+  setBlocked(edges: [number, number][]) {
+    this.blocked = new Set(edges.filter(([a, b]) => a >= 0 && b >= 0 && a < this.n && b < this.n).map(([a, b]) => edgeKey(a, b, this.n)));
+  }
+
+  /** Is the road between these two nodes closed to traffic? */
+  isBlocked(a: number, b: number): boolean {
+    return this.blocked.has(edgeKey(a, b, this.n));
   }
 
   /** The node nearest a point. */
@@ -116,7 +128,9 @@ export class Router {
    */
   laneRoute(fromNode: number, toNode: number): Pt[] {
     if (fromNode === toNode) return [];
-    const ns = findPath(this.graph, fromNode, toNode);
+    // round the road works; if a closure ever cut a place off, drive through rather than not at all
+    let ns = findPath(this.graph, fromNode, toNode, this.blocked);
+    if (ns.length < 2) ns = findPath(this.graph, fromNode, toNode);
     if (ns.length < 2) return [];
     const pts = this.pavement(ns, true);
     const out: Pt[] = [];

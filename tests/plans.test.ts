@@ -919,7 +919,8 @@ describe("errands", () => {
     expect(count(db, `SELECT COUNT(*) AS n FROM errands_done WHERE char_id = ? AND errand = ?`, c.id, def.id)).toBe(1);
     const place = townContext(db).places.get(def.place)!.name;
     const lines = (db.prepare(`SELECT content FROM memories WHERE char_id = ? AND content LIKE ?`).all(c.id, `%${place}%`) as { content: string }[]).map((r) => r.content);
-    expect(lines.some((l) => def.done.map((d) => d.replace("{place}", place)).includes(l))).toBe(true);
+    // the usual line, or (because of the others) the bread had sold out or the place was shut that day
+    expect(lines.some((l) => def.done.map((d) => d.replace("{place}", place)).includes(l) || /sold out by the time|but it was shut/.test(l))).toBe(true);
     const memories = count(db, `SELECT COUNT(*) AS n FROM memories WHERE char_id = ?`, c.id);
     expect(resolveErrands(db, after + 5 * MIN, Date.now(), quiet).filter((d) => d.charId === c.id && d.errand === def.id)).toHaveLength(0);
     expect(count(db, `SELECT COUNT(*) AS n FROM memories WHERE char_id = ?`, c.id)).toBe(memories);

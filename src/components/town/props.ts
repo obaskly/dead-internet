@@ -4,7 +4,7 @@ import { PAVEMENT, type TownLayout } from "@/lib/town";
 import { Batch, colour, mix, rng } from "./batch";
 import { glowMesh } from "./buildings";
 import { IRON, TIMBER, bench, makeCtx, type GlowRec } from "./facade";
-import { LEAVES, foliage, glow, leafLitter, solid, U } from "./materials";
+import { LEAVES, foliage, frostedSolid, glow, leafLitter, U } from "./materials";
 import { placeFurniture } from "./furniture";
 import { car } from "./open";
 import { along, crossingSpots, lampSpots, polylineLength, type StreetIndex } from "./roads";
@@ -21,7 +21,21 @@ export interface Props {
   lamps: [number, number][];
   /** where every parked car stands */
   parked: [number, number][];
+  /** what tree `i` looks like where it stands (a pine or a broad-leaved one, its trunk height, crown size and colour), or null */
+  treeLook(i: number): TreeLook | null;
+  /** take these trees out of the street (one that came down, one cut back to a stump); every other tree stands again */
+  hideTrees(hidden: ReadonlySet<number>): void;
+  /** take away the parked cars for which `gone` says so (a road dug up where they stood); the others come back */
+  hideParked(gone: (x: number, z: number) => boolean): void;
   dispose(): void;
+}
+
+export interface TreeLook {
+  pine: boolean;
+  size: number;
+  trunk: number;
+  crown: number;
+  colour: THREE.Color;
 }
 
 /** How far into autumn the year is, 0..1 (the town keeps the real calendar). */
@@ -103,6 +117,9 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
   const S = new THREE.Vector3();
   let ri = 0;
   let pi = 0;
+  const looks: TreeLook[] = [];
+  /** each tree's instances: [mesh, slot] for the trunk and both parts of the crown */
+  const slots: [THREE.InstancedMesh, number][][] = [];
   trees.forEach(([x, z, size], i) => {
     const y = surface(x, z);
     const spin = tr() * Math.PI * 2;
@@ -116,6 +133,8 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
       const c = treeColour(tr, autumn);
       crownA.setColorAt(ri, c);
       crownB.setColorAt(ri, mix(c, "#ffffff", 0.08));
+      looks[i] = { pine: false, size, trunk: th, crown: cr, colour: c };
+      slots[i] = [[trunks, i], [crownA, ri], [crownB, ri]];
       ri++;
     } else {
       const th = 0.9 + size * 0.7;
@@ -126,6 +145,8 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
       const c = colour(PINE[Math.floor(tr() * PINE.length)]);
       pineA.setColorAt(pi, c);
       pineB.setColorAt(pi, c);
+      looks[i] = { pine: true, size, trunk: th, crown: cr, colour: c };
+      slots[i] = [[trunks, i], [pineA, pi], [pineB, pi]];
       pi++;
     }
   });
@@ -215,6 +236,8 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
 
   // parked cars along the kerb
   const parked: [number, number][] = [];
+  /** where each parked car's corners are in the merged mesh's position array: [from, to) */
+  const carVerts: [number, number][] = [];
   const CARS: Record<string, number> = { avenue: 0.3, street: 0.34, lane: 0.22, ring: 0.18 };
   for (const st of layout.streets) {
     const chance = CARS[st.kind];
@@ -230,7 +253,9 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
       const rot = Math.atan2(p.dx * side, p.dz * side);
       // decided after every random draw, so the cars that remain are exactly where they always were
       if (room.nearLane?.(x, z, 2.7)) continue;
+      const from = b.triangles * 9;
       car(ctx, x, z, rot, undefined, false);
+      carVerts.push([from, b.triangles * 9]);
       parked.push([x, z]);
     }
   }
@@ -239,7 +264,8 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
   placeHarbour(layout, streets, surface, b);
 
   const geo = b.geometry();
-  const solidMat = solid();
+  // frost settles on the parked cars and the benches on a cold clear morning
+  const solidMat = frostedSolid();
   const furniture = new THREE.Mesh(geo, solidMat);
   furniture.castShadow = true;
   furniture.receiveShadow = true;
@@ -265,10 +291,63 @@ export function buildProps(layout: TownLayout, streets: StreetIndex, surface: Su
     disposables.push(mesh);
   }
 
+  // trees taken out and parked cars taken away: their instances squashed to nothing, their corners pulled into one point
+  const hiddenTrees = new Set<number>();
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  const kept = new Map<string, THREE.Matrix4>();
+  const slotKey = (m: THREE.InstancedMesh, k: number) => `${m.uuid}:${k}`;
+  const carGone = new Uint8Array(parked.length);
+  let carSaved: Float32Array | null = null;
+
   return {
     group,
     lamps,
     parked,
+    treeLook: (i) => looks[i] ?? null,
+    hideTrees(hidden) {
+      const touched = new Set<THREE.InstancedMesh>();
+      const flip = (i: number, hide: boolean) => {
+        for (const [m, k] of slots[i] ?? []) {
+          const key = slotKey(m, k);
+          if (hide) {
+            const was = new THREE.Matrix4();
+            m.getMatrixAt(k, was);
+            kept.set(key, was);
+            m.setMatrixAt(k, zero);
+          } else {
+            const was = kept.get(key);
+            if (was) m.setMatrixAt(k, was);
+            kept.delete(key);
+          }
+          touched.add(m);
+        }
+      };
+      for (const i of [...hiddenTrees]) if (!hidden.has(i)) {
+        flip(i, false);
+        hiddenTrees.delete(i);
+      }
+      for (const i of hidden) if (slots[i] && !hiddenTrees.has(i)) {
+        flip(i, true);
+        hiddenTrees.add(i);
+      }
+      for (const m of touched) m.instanceMatrix.needsUpdate = true;
+    },
+    hideParked(gone) {
+      const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+      const arr = pos.array as Float32Array;
+      let changed = false;
+      parked.forEach(([x, z], i) => {
+        const hide = gone(x, z) ? 1 : 0;
+        if (hide === carGone[i]) return;
+        const [from, to] = carVerts[i];
+        if (!carSaved) carSaved = arr.slice();
+        if (hide) for (let k = from; k < to; k += 3) arr.set(arr.subarray(from, from + 3), k);
+        else arr.set(carSaved.subarray(from, to), from);
+        carGone[i] = hide;
+        changed = true;
+      });
+      if (changed) pos.needsUpdate = true;
+    },
     dispose() {
       for (const d of disposables) d.dispose();
     },

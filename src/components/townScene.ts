@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { ENCLOSED_SHAPES, WORLD, type TownCompanion, type TownGrave, type TownLayout, type TownPerson } from "@/lib/town";
+import { ENCLOSED_SHAPES, WORLD, type TownCompanion, type TownGrave, type TownLayout, type TownMarks, type TownPerson, type TownWork } from "@/lib/town";
 import { CATS, type CatId, type CatInfo } from "@/lib/townCats";
 import { TIDE_HIGH, TIDE_LOW, surfFor, tideFor } from "@/lib/tide";
 import { isWeatherKind, lampLevel, presetWeather, weatherFor, wetnessFor, type Weather } from "@/lib/weather";
@@ -15,6 +15,7 @@ import { People } from "./town/people";
 import { buildBirds, type Birds } from "./town/birds";
 import { Cats } from "./town/cats";
 import { Graves } from "./town/graves";
+import { Works } from "./town/works";
 import { buildFerry, type Ferry } from "./town/ferry";
 import { buildProps, type Props } from "./town/props";
 import { buildRain, type Rain } from "./town/rain";
@@ -25,6 +26,8 @@ import { Sky, SUN_TARGET } from "./town/sky";
 import { TownSound, type SoundFeed, type SoundState } from "./town/sound";
 import { buildTraffic, type BusNear, type Traffic } from "./town/traffic";
 import { Router } from "./town/walk";
+import { Festive } from "./town/festive";
+import { frostFor } from "@/lib/townSeason";
 
 /**
  * The town in 3D, drawn entirely from code (no image files). This file only puts the pieces together: the ground and sea, the buildings,
@@ -106,6 +109,8 @@ export class TownScene {
   private birds: Birds;
   private ferry: Ferry;
   private rain: Rain;
+  /** the December lights, the tree, wreaths and garlands (nothing at all outside the season) */
+  private festive: Festive;
   /** the sky over the town right now (from the date, unless the address asks for a particular one) */
   private wx: Weather = weatherFor(0);
   private wxForced: Weather | null = null;
@@ -118,6 +123,8 @@ export class TownScene {
   private people: People;
   private rides: Rides;
   private graves: Graves;
+  /** road works, shut shops, scaffolding, fallen trees and what they leave behind */
+  private works: Works;
   private cats: Cats;
   private ring: THREE.Mesh;
 
@@ -285,6 +292,8 @@ export class TownScene {
     this.traffic = buildTraffic(plan);
     this.traffic.step(now);
     this.props = buildProps(layout, streets, this.ground.surface, now, { avoid: plan.posts, nearLane: plan.nearLane });
+    this.works = new Works(layout, this.ground.surface, this.buildings, this.props);
+    this.scene.add(this.works.group);
     this.birds = buildBirds(layout, this.ground.surface);
     this.ferry = buildFerry({ reduced: this.reduced });
     this.router = new Router(layout);
@@ -292,11 +301,15 @@ export class TownScene {
     // the residents' own cars, motorbikes and bicycles: only the ones whose owner is out in them
     this.rides = new Rides(this.router, plan.car, this.reduced ? 0 : 1);
     this.people.setRides(this.reduced ? null : this.rides);
+    // the bus stops and the timetable the buses run to: someone without a vehicle can take the bus a long way
+    this.people.setTransit(this.reduced ? null : { stops: plan.stops, schedule: plan.schedule, offsets: plan.buses.map((x) => x.offset) });
     this.graves = new Graves(layout, this.ground.surface);
     this.cats = new Cats(layout, this.ground.surface, this.router, this.reduced);
     // the strays shelter from the same sky the town is showing (a forced one included)
     this.cats.rainy = (ms) => (this.wxForced ?? weatherFor(ms)).rain > 0.12;
     this.walls = buildWalls();
+    this.festive = new Festive(layout, streets, this.ground.surface, this.buildings, plan.posts);
+    this.scene.add(this.festive.group);
     this.scene.add(this.ground.group, this.walls.group, this.buildings.group, this.smoke.mesh, this.props.group, this.traffic.group, this.birds.group, this.ferry.group, this.people.group, this.rides.group, this.graves.group, this.cats.group, this.rain.mesh);
 
     // the ring under whoever is selected
@@ -406,6 +419,17 @@ export class TownScene {
     this.lightsDirty = true;
   }
 
+  /** What is being done to the town (road works, refits, scaffolding, fallen trees) and what it shows of it; sent with every refresh. */
+  private town: { works: TownWork[]; marks: TownMarks } = { works: [], marks: { patches: [], stumps: [], toLet: [], dressed: [] } };
+
+  setTown(works: TownWork[], marks: TownMarks) {
+    this.town = { works, marks };
+    // vehicles go round a dug-up road; people walk past it on the pavement
+    this.router.setBlocked(works.filter((w) => w.kind === "road" && w.nodes).map((w) => w.nodes!));
+    this.works.set(works, marks);
+    this.festive.setEmpty(marks.toLet);
+  }
+
   /** The little ones who are with a resident, and the stones in the cemetery. */
   setLife(companions: TownCompanion[], graves: TownGrave[]) {
     this.people.setCompanions(companions);
@@ -435,6 +459,9 @@ export class TownScene {
     const lamp = lampLevel(L.night, Math.max(wx.gloom, wx.mist * 0.6));
     U.lamp.value = lamp;
     this.smoke.tint(L.night);
+    // frost on a cold clear morning (never under a rain sky, a forced one included); the decorations look at the clock once a minute
+    U.frost.value = wx.rain > 0.12 ? 0 : frostFor(at);
+    this.festive.update(at);
     this.people.setRain(wx.rain);
     this.fog.color.copy(L.horizon);
     this.sun.color.copy(L.sunColour);
@@ -579,7 +606,7 @@ export class TownScene {
 
   stats() {
     const i = this.renderer.info;
-    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit(), vehicles: this.traffic.vehicles(), trafficTriangles: this.traffic.triangles, rides: this.rides.stats(), birds: this.birds.counts, birdTriangles: this.birds.triangles, ferryTriangles: this.ferry.triangles, catTriangles: this.cats.triangles, companions: this.people.companionStats(), graves: this.graves.count(), weather: this.wx.kind, raining: this.wx.rain >= 0.01, veil: this.rain.mesh.visible };
+    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, tier: this.tier, buildingTriangles: this.buildings.triangles, smoking: this.smoke.lit(), vehicles: this.traffic.vehicles(), trafficTriangles: this.traffic.triangles, rides: this.rides.stats(), birds: this.birds.counts, birdTriangles: this.birds.triangles, ferryTriangles: this.ferry.triangles, catTriangles: this.cats.triangles, companions: this.people.companionStats(), graves: this.graves.count(), weather: this.wx.kind, raining: this.wx.rain >= 0.01, veil: this.rain.mesh.visible, festive: this.festive.stats(), frost: U.frost.value };
   }
 
   // ---------- interaction ----------
@@ -977,7 +1004,7 @@ export class TownScene {
     this.applyClock();
     this.fitShadow(dist);
     this.sky.follow(this.camera);
-    this.people.step(dt, sec);
+    this.people.step(dt, sec, this.now + (t - this.nowAt));
     this.cats.step(dt, sec, this.now + (t - this.nowAt));
     this.smoke.step(dt);
     if (!this.reduced) this.traffic.step(this.now + (t - this.nowAt));
@@ -1178,6 +1205,7 @@ export class TownScene {
     this.people.dispose();
     this.rides.dispose();
     this.graves.dispose();
+    this.works.dispose();
     this.cats.dispose();
     this.buildings.dispose();
     this.smoke.dispose();
@@ -1187,6 +1215,7 @@ export class TownScene {
     this.ferry.dispose();
     this.rain.dispose();
     this.props.dispose();
+    this.festive.dispose();
     this.sky.dispose();
     this.walls.dispose();
     this.ground.group.traverse((o) => {

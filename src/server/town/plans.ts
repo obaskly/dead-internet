@@ -1,4 +1,5 @@
 import type { DB } from "../db";
+import { shutAt } from "./works";
 import { tx } from "../db";
 import { DAY, HOUR, MIN, dayOfWeek, hourOfDay } from "../clock";
 import { firstName } from "@/lib/names";
@@ -213,6 +214,8 @@ function openReason(ctx: TownContext, place: string, start: number): string | nu
   const end = start + 45 * MIN;
   const l = LEISURE.find((x) => x.id === place);
   const shut = `${name} isn't a place to be at that hour`;
+  const works = shutAt(ctx.works, place, start) ?? shutAt(ctx.works, place, end);
+  if (works) return works.kind === "refit" ? `${name} is shut for a refit then` : `${name} is shut then`;
   if (l) return l[bandAt(start)] > 0 && l[bandAt(end)] > 0 ? null : shut;
   const h0 = hourOfDay(start);
   const h1 = hourOfDay(end);

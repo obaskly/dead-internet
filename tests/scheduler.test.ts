@@ -169,6 +169,10 @@ describe("planning when people act", () => {
     expect(reactionDelaySimMs(c, "free", 1)).toBeGreaterThan(ordinary * 2); // and both are quicker than the natural delay
   });
   it("when the month's budget is running short the world slows its own check-ins (never replies), gradually, and recovers by itself", () => {
+    // the middle of a month: in its last days the rest of the month can afford a lot more per day, so the same spending is a milder
+    // overspend and the controller rightly pushes less (this test used to fail in the last few days of every month)
+    vi.useFakeTimers({ now: new Date(Date.UTC(2026, 10, 12, 10)), toFake: ["Date"] });
+    try {
     const db = fresh();
     setHour(db, 10);
     setRng({ next: () => 0.5 });
@@ -198,6 +202,9 @@ describe("planning when people act", () => {
     resetPaceCacheForTests();
     expect(Math.abs(gap(t0 + 12 * 3_600_000) - calm)).toBeLessThan(60_000);
     expect(readPaceFactor(db)).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("while the month's budget is short, low-priority nudges are thinned out in proportion; replies and messages from people never are", () => {
     const db = fresh();

@@ -6,6 +6,7 @@ import { solid } from "./materials";
 import type { Rides } from "./rides";
 import { MIN_TRIP } from "./rides";
 import { Router, pathLength, type Pt } from "./walk";
+import { busFor, waitSpot, type BusTrip, type TransitPlan } from "./transit";
 
 /**
  * The residents. Every body is made of a few boxes, and every box of every body is drawn by ONE instanced mesh per part (legs, arms, hands,
@@ -201,6 +202,10 @@ interface Body {
   driving: boolean;
   /** out for a spin in their vehicle (it is on the ring road): not drawn on foot */
   roaming: boolean;
+  /** where the journey they are on ends (a spot outdoors, or a door to go in at): what a refresh is compared with while they drive or ride */
+  goal: (Pt & { inside: boolean }) | null;
+  /** going by bus: walking to the stop, waiting at it, or on board (not drawn) */
+  bus: (BusTrip & { stage: "walk" | "wait" | "ride" }) | null;
 }
 
 /**
@@ -275,6 +280,10 @@ export class People {
   private wet = false;
   /** the road vehicles of the residents who own one (set by the scene) */
   private rides: Rides | null = null;
+  /** the buses' stops and timetable: without it nobody takes the bus */
+  private transit: TransitPlan | null = null;
+  /** the town's clock (ms), kept by `step` */
+  private clock = 0;
 
   // scratch
   private root = new THREE.Matrix4();
@@ -388,13 +397,132 @@ export class People {
     if (!b.driving) return;
     b.driving = false;
     if (!this.bodies.has(b.username)) return;
+    this.resume(b, at, at.heading, null);
+  }
+
+  /**
+   * Off the bus or out of the vehicle at `at`: they walk the rest of the way to wherever the server NOW says they are (a spot in the street,
+   * or the door of the building they are in), whatever changed while they were on the way.
+   */
+  private resume(b: Body, at: Pt, heading: number | null, node: number | null) {
     this.place(b, at.x, at.z);
-    b.heading = at.heading;
+    if (heading !== null) b.heading = heading;
     this.show(b, false);
     b.slow = false;
-    const to = b.target;
-    b.path = to ? this.router.route({ x: b.x, z: b.z }, null, to, b.p.node) : [];
+    const p = b.p;
+    const here = !p.indoors && p.doing !== "away";
+    if (here) {
+      b.target = { x: p.x, z: p.z };
+      b.path = this.router.route(at, node, b.target, p.node);
+      b.leaving = false;
+      b.goal = { ...b.target, inside: false };
+    } else if (b.door && p.doing !== "away") {
+      b.target = null;
+      b.path = this.router.route(at, node, b.door, b.door.node);
+      b.leaving = true;
+      b.goal = { x: b.door.x, z: b.door.z, inside: true };
+    } else {
+      // gone away while on the way: they just go
+      b.path = [];
+      b.leaving = true;
+      b.goal = null;
+    }
     b.dirty = true;
+  }
+
+  /** Called off: no bus for them (a snap to where the server says, or the clock jumped). */
+  private dropBus(b: Body) {
+    b.bus = null;
+    b.goal = null;
+  }
+
+  /** Walking to the stop, waiting at it, getting on, getting off: by the town's clock, so they board the bus that is really there. */
+  private stepBus(b: Body) {
+    const bus = b.bus!;
+    const stops = this.transit?.stops;
+    if (!stops || !stops[bus.from] || !stops[bus.to]) return this.dropBus(b);
+    if (bus.stage === "walk" && b.visible && !b.path.length && !b.leaving) {
+      bus.stage = "wait";
+      b.want = stops[bus.from].shelter.rot;
+    }
+    if (bus.stage === "walk" && this.clock > bus.board + 5000) {
+      // they did not make it to the stop in time (the clock jumped): they walk the rest
+      this.dropBus(b);
+      this.resume(b, { x: b.x, z: b.z }, null, null);
+      return;
+    }
+    if (bus.stage === "wait" && this.clock >= bus.board) {
+      if (this.clock > bus.board + 30_000) {
+        this.dropBus(b);
+        this.resume(b, { x: b.x, z: b.z }, null, null);
+        return;
+      }
+      // on board: not drawn until the bus stops where they get off
+      bus.stage = "ride";
+      this.hide(b);
+      return;
+    }
+    if (bus.stage === "ride" && (this.clock >= bus.alight || this.clock < bus.board - 1000)) {
+      const stop = stops[bus.to];
+      const at = waitSpot(stop);
+      b.bus = null;
+      this.resume(b, at, stop.shelter.rot, this.router.nearest(at.x, at.z));
+    }
+  }
+
+  /** Who is waiting at a stop or riding a bus right now (for the tests and for looking at them). */
+  busStats(): { walking: number; waiting: number; riding: number } {
+    const out = { walking: 0, waiting: 0, riding: 0 };
+    for (const b of this.bodies.values()) if (b.bus) out[b.bus.stage === "walk" ? "walking" : b.bus.stage === "wait" ? "waiting" : "riding"]++;
+    return out;
+  }
+
+  /** The buses' stops and timetable (the same ones the buses run to). */
+  setTransit(t: TransitPlan | null) {
+    this.transit = t;
+  }
+
+  /** Would they take the bus for this walk (no vehicle of their own, a long way, and most of the time yes)? Sets them off to the stop. */
+  private startBus(b: Body, from: Pt, route: Pt[], to: Pt): boolean {
+    if (!this.transit || this.still || (b.p.ride && b.p.ride !== "none") || b.p.look.stage === "baby" || b.p.look.stage === "child") return false;
+    const walk = pathLength(from, route);
+    let h = 11;
+    for (const ch of `${b.username}:bus:${Math.round(to.x)},${Math.round(to.z)}`) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    if ((h % 100) / 100 >= 0.75) return false;
+    const trip = busFor(this.transit, from, to, walk, WALK * b.p.look.pace, this.clock);
+    if (!trip) return false;
+    const stop = this.transit.stops[trip.from];
+    const spot = waitSpot(stop);
+    b.bus = { ...trip, stage: "walk" };
+    b.path = this.router.route(from, null, spot, this.router.nearest(spot.x, spot.z));
+    b.leaving = false;
+    return true;
+  }
+
+  /**
+   * Set off from `from` to `to` (a spot in the street, or a door to go in at when `inside`): by their own vehicle if they have one and it is
+   * far, by bus if it is far and they have none, otherwise on foot. `visible`: they are already in the street (else they come out at `from`).
+   */
+  private journey(b: Body, from: Pt & { heading?: number }, fromNode: number | null, to: Pt, toNode: number, inside: boolean, visible: boolean) {
+    b.goal = { x: to.x, z: to.z, inside };
+    b.slow = false;
+    if (!visible) {
+      this.place(b, from.x, from.z);
+      if (from.heading !== undefined) b.heading = from.heading;
+    }
+    const way = this.router.route(from, fromNode, to, toNode);
+    if (this.startDrive(b, from, fromNode, way)) {
+      // they get into their vehicle where they are: nothing to draw until it pulls in
+      if (b.visible) this.hide(b);
+      b.visible = false;
+      b.path = [];
+      b.leaving = false;
+      return;
+    }
+    if (!visible) this.show(b, false);
+    if (this.startBus(b, from, way, to)) return;
+    b.path = way;
+    b.leaving = inside;
   }
 
   /** The trip is over or called off while they were still in the vehicle: they step out where it is. */
@@ -489,6 +617,8 @@ export class People {
       kid: null,
       driving: false,
       roaming: false,
+      goal: null,
+      bus: null,
     };
     return b;
   }
@@ -517,6 +647,7 @@ export class People {
   private hide(b: Body) {
     b.visible = false;
     b.leaving = false;
+    if (b.bus?.stage !== "ride") b.bus = null;
     b.fade = 0;
     b.fadeDir = 0;
     b.path = [];
@@ -535,6 +666,7 @@ export class People {
    */
   set(people: TownPerson[], first: boolean) {
     const snap = first || this.still;
+    if (snap) for (const b of this.bodies.values()) if (b.bus) this.dropBus(b);
     const seen = new Set<string>();
     for (const p of people) {
       seen.add(p.username);
@@ -572,10 +704,25 @@ export class People {
         this.rides?.dismiss(p.username);
       }
 
+      // on the way somewhere (in a vehicle or by bus) and still going to the same place: leave them be
+      const want = here ? { x: p.x, z: p.z, inside: false } : p.doing !== "away" && b.door ? { x: b.door.x, z: b.door.z, inside: true } : null;
+      const same = !!b.goal && !!want && b.goal.inside === want.inside && Math.hypot(b.goal.x - want.x, b.goal.z - want.z) <= 0.4;
+      if (b.bus) {
+        // on board: they ride on to their stop and make their way from there to wherever they are wanted by then
+        if (b.bus.stage === "ride" || same) {
+          if (here) b.target = { x: p.x, z: p.z };
+          b.dirty = true;
+          continue;
+        }
+        // still on foot (walking to the stop, or waiting): plans changed, so no bus
+        b.bus = null;
+        b.goal = null;
+      }
+
       // on a trip in the vehicle: leave them be unless the plan changed
       if (b.driving) {
-        const same = here && !!b.target && Math.hypot(b.target.x - p.x, b.target.z - p.z) <= 0.4;
         if (same) {
+          if (here) b.target = { x: p.x, z: p.z };
           b.dirty = true;
           continue;
         }
@@ -597,31 +744,22 @@ export class People {
           if (snap || !d) {
             this.place(b, p.x, p.z);
             this.show(b, true);
+            b.leaving = false;
           } else {
-            // out of the door of wherever they were
-            this.place(b, d.x, d.z);
-            b.heading = d.heading;
-            const way = this.router.route(d, d.node, b.target, p.node);
-            if (this.startDrive(b, d, d.node, way)) {
-              // they get into their vehicle at the door: nothing to draw until it pulls in
-              b.visible = false;
-              b.path = [];
-            } else {
-              this.show(b, false);
-              b.path = way;
-            }
+            // out of the door of wherever they were, and on their way (on foot, in their vehicle, or to the bus stop)
+            this.journey(b, d, d.node, b.target, p.node, false, false);
           }
-          b.leaving = false;
         } else if (moved || b.leaving) {
           if (snap) {
             this.place(b, p.x, p.z);
             b.path = [];
+          } else if (b.leaving) {
+            // they were on their way in, and now they are wanted outside again: turn round and walk
+            b.path = this.router.route({ x: b.x, z: b.z }, null, b.target, p.node);
+            b.goal = null;
           } else {
-            const from = { x: b.x, z: b.z };
-            const way = this.router.route(from, null, b.target, p.node);
-            // a long way: take the car, motorbike or bicycle if they have one (it may be parked right where they stand)
-            if (!b.leaving && this.startDrive(b, from, null, way)) this.hide(b);
-            else b.path = way;
+            // a long way: their own vehicle (it may be parked right where they stand), the bus, or on foot
+            this.journey(b, { x: b.x, z: b.z }, null, b.target, p.node, false, true);
           }
           b.slow = false;
           if (b.leaving) {
@@ -632,13 +770,14 @@ export class People {
       } else {
         b.target = null;
         const d = b.door;
-        if (b.visible && (!b.leaving || doorMoved)) {
+        if (!b.visible && !snap && d && was && doorMoved && p.doing !== "away" && !b.driving && Math.hypot(was.x - d.x, was.z - d.z) > 3) {
+          // from one door to another (home to work, the cafe to the bank): they come out of the one, make their way and go in at the other
+          this.journey(b, was, was.node, d, d.node, true, false);
+        } else if (b.visible && (!b.leaving || doorMoved)) {
           if (snap || !d) this.hide(b);
           else {
-            // in at the door of the house or building they are going into
-            b.leaving = true;
-            b.slow = false;
-            b.path = this.router.route({ x: b.x, z: b.z }, null, d, d.node);
+            // in at the door of the house or building they are going into, from wherever they are (a long way may be by bus or by car)
+            this.journey(b, { x: b.x, z: b.z }, null, d, d.node, true, true);
           }
         }
       }
@@ -842,9 +981,11 @@ export class People {
 
   // ------------------------------------------------------------------ every frame
 
-  step(dt: number, t: number) {
+  step(dt: number, t: number, clockMs?: number) {
     dt = Math.min(dt, 0.1);
     this.t = t;
+    if (clockMs !== undefined) this.clock = clockMs;
+    for (const b of this.bodies.values()) if (b.bus) this.stepBus(b);
     const face = t - this.faceT > 0.4;
     if (face) this.faceT = t;
     let any = this.dirtyAll;

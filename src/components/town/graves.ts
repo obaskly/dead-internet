@@ -69,10 +69,34 @@ const POSY = () =>
     b.box(0, 0.22, 0.02, 0.34, 0.05, 0.22, "#3f6a40");
   });
 
+/** Flowers laid on a fresh grave: a long bunch across the mound, wrapped (coloured per grave). */
+const BUNCH = () =>
+  part((b) => {
+    b.box(-0.02, 0.25, 0.78, 0.14, 0.05, 0.42, "#e9e4d6");
+    for (const [x, z] of [[-0.12, 0.52], [0.08, 0.5], [-0.02, 0.4], [0.12, 0.62], [-0.12, 0.66], [0.0, 0.6]] as const) b.ball(x, 0.32, z, 0.075, 0.065, 0.075, WHITE);
+    b.box(0, 0.25, 0.5, 0.3, 0.05, 0.3, "#3f6a40");
+  });
+
+/** A wreath leaning against the foot of the stone for the first week: a ring of green with white flowers in it. */
+const WREATH = () =>
+  part((b) => {
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      b.ball(Math.cos(a) * 0.2, 0.42 + Math.sin(a) * 0.2, -0.36 + Math.sin(a) * 0.04, 0.07, 0.07, 0.05, k % 3 === 0 ? "#f4efe4" : "#2f5a36");
+    }
+    b.box(0, 0.12, -0.4, 0.05, 0.12, 0.02, "#3a3f6a");
+  });
+
 type StoneKind = keyof typeof STONES;
 const KINDS: StoneKind[] = ["slab", "cross", "low"];
 const STONE_TINTS = ["#bdb8ac", "#a9a69c", "#c9c4b6", "#8f8d86", "#b0aca0"];
 const FLOWERS = ["#e0566b", "#f2c14e", "#b57edc", "#f08a5d", "#f4efe4", "#7cc4f2"];
+
+/** 2 in the first week after a death (a wreath and flowers), 1 for the first two months (flowers), 0 after. Unknown = old. */
+export function freshness(days: number | undefined): 0 | 1 | 2 {
+  if (typeof days !== "number" || !Number.isFinite(days) || days < 0) return 0;
+  return days < 7 ? 2 : days < 60 ? 1 : 0;
+}
 
 function hash(s: string): number {
   let h = 2166136261;
@@ -83,8 +107,8 @@ function hash(s: string): number {
 export class Graves {
   readonly group = new THREE.Group();
   private mat = solid();
-  private geos: Record<StoneKind | "mound" | "posy", THREE.BufferGeometry>;
-  private meshes: Record<StoneKind | "mound" | "posy", THREE.InstancedMesh> | null = null;
+  private geos: Record<StoneKind | "mound" | "posy" | "bunch" | "wreath", THREE.BufferGeometry>;
+  private meshes: Record<StoneKind | "mound" | "posy" | "bunch" | "wreath", THREE.InstancedMesh> | null = null;
   private yard: TownPlace | null;
   private cap = 0;
   private list: TownGrave[] = [];
@@ -98,7 +122,7 @@ export class Graves {
   constructor(layout: TownLayout, private surface: Surface) {
     this.group.name = "graves";
     this.yard = layout.places.find((p) => p.shape === "yard") ?? null;
-    this.geos = { slab: STONES.slab(), cross: STONES.cross(), low: STONES.low(), mound: MOUND(), posy: POSY() };
+    this.geos = { slab: STONES.slab(), cross: STONES.cross(), low: STONES.low(), mound: MOUND(), posy: POSY(), bunch: BUNCH(), wreath: WREATH() };
   }
 
   private build(cap: number) {
@@ -119,13 +143,14 @@ export class Graves {
       this.group.add(m);
       return m;
     };
-    this.meshes = { slab: mk("slab", true), cross: mk("cross", true), low: mk("low", true), mound: mk("mound", false), posy: mk("posy", false) };
+    this.meshes = { slab: mk("slab", true), cross: mk("cross", true), low: mk("low", true), mound: mk("mound", false), posy: mk("posy", false), bunch: mk("bunch", false), wreath: mk("wreath", false) };
     this.key = "";
   }
 
   /** Lay the stones for whoever has died. Cheap to call every poll: nothing changes unless the list does. */
   set(graves: TownGrave[]) {
-    const key = graves.map((g) => `${g.key}:${g.slot}`).join("|");
+    // a grave changes when its flowers do: a wreath for the first week, flowers for the first two months
+    const key = graves.map((g) => `${g.key}:${g.slot}:${freshness(g.days)}`).join("|");
     if (key === this.key && this.meshes) return;
     this.list = graves;
     const yard = this.yard;
@@ -135,7 +160,7 @@ export class Graves {
     }
     if (!this.meshes || graves.length > this.cap) this.build(Math.max(48, Math.ceil(graves.length * 1.5)));
     const meshes = this.meshes!;
-    const n: Record<StoneKind | "mound" | "posy", number> = { slab: 0, cross: 0, low: 0, mound: 0, posy: 0 };
+    const n: Record<StoneKind | "mound" | "posy" | "bunch" | "wreath", number> = { slab: 0, cross: 0, low: 0, mound: 0, posy: 0, bunch: 0, wreath: 0 };
     const total = graves.length;
     graves.forEach((g, order) => {
       const h = hash(g.key);
@@ -156,10 +181,21 @@ export class Graves {
       meshes.mound.setMatrixAt(n.mound, this.m);
       meshes.mound.setColorAt(n.mound, colour(fresh ? "#6b4d38" : "#587a4e"));
       n.mound++;
-      if ((h >>> 12) % 100 < 45) {
+      const fr = freshness(g.days);
+      if (fr > 0 || (h >>> 12) % 100 < 45) {
         meshes.posy.setMatrixAt(n.posy, this.m);
         meshes.posy.setColorAt(n.posy, colour(FLOWERS[(h >>> 16) % FLOWERS.length]));
         n.posy++;
+      }
+      if (fr > 0) {
+        meshes.bunch.setMatrixAt(n.bunch, this.m);
+        meshes.bunch.setColorAt(n.bunch, colour(FLOWERS[(h >>> 20) % FLOWERS.length]));
+        n.bunch++;
+      }
+      if (fr > 1) {
+        meshes.wreath.setMatrixAt(n.wreath, this.m);
+        meshes.wreath.setColorAt(n.wreath, colour("#ffffff"));
+        n.wreath++;
       }
     });
     for (const k of Object.keys(meshes) as (keyof typeof meshes)[]) {

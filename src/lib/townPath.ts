@@ -58,8 +58,16 @@ class Heap {
   }
 }
 
-/** The nodes to walk through, both ends included. Empty when there is no way (the tests insist there always is one). */
-export function findPath(g: RoadGraph, from: number, to: number): number[] {
+/** The key of the edge between two nodes, either way round (for `blocked`). */
+export function edgeKey(a: number, b: number, count: number): number {
+  return Math.min(a, b) * count + Math.max(a, b);
+}
+
+/**
+ * The nodes to walk through, both ends included. Empty when there is no way (the tests insist there always is one). `blocked` holds edges
+ * (`edgeKey`) that may not be used: a road dug up for works, for a vehicle.
+ */
+export function findPath(g: RoadGraph, from: number, to: number, blocked?: ReadonlySet<number>): number[] {
   if (from === to) return [from];
   if (!g.nodes[from] || !g.nodes[to]) return [];
   const dist = new Float64Array(g.nodes.length).fill(Infinity);
@@ -76,6 +84,7 @@ export function findPath(g: RoadGraph, from: number, to: number): number[] {
     if (n === to) break;
     done[n] = 1;
     for (const e of g.adj[n]) {
+      if (blocked && blocked.size && blocked.has(edgeKey(n, e.to, g.nodes.length))) continue;
       const d = dist[n] + e.w;
       if (d < dist[e.to]) {
         dist[e.to] = d;
@@ -91,7 +100,7 @@ export function findPath(g: RoadGraph, from: number, to: number): number[] {
 }
 
 /** How many nodes can be reached from this one: the whole graph, when the roads are all joined up. */
-export function reachable(g: RoadGraph, from: number): number {
+export function reachable(g: RoadGraph, from: number, blocked?: ReadonlySet<number>): number {
   const seen = new Uint8Array(g.nodes.length);
   const stack = [from];
   seen[from] = 1;
@@ -99,7 +108,7 @@ export function reachable(g: RoadGraph, from: number): number {
   while (stack.length) {
     const c = stack.pop()!;
     n++;
-    for (const e of g.adj[c]) if (!seen[e.to]) {
+    for (const e of g.adj[c]) if (!seen[e.to] && !(blocked && blocked.has(edgeKey(c, e.to, g.nodes.length)))) {
       seen[e.to] = 1;
       stack.push(e.to);
     }

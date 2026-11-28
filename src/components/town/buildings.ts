@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { DistrictId, TownLayout } from "@/lib/town";
 import { Batch, colour } from "./batch";
-import { makeCtx, type ChimneyRec, type Ctx, type GlowRec, type SignRec, type WinRec } from "./facade";
+import { makeCtx, type ChimneyRec, type Ctx, type DoorRec, type GlowRec, type SignRec, type WinRec } from "./facade";
 import { buildSigns } from "./signs";
 import { drawHome, drawPlot, drawSite, homeCtx, type Plot } from "./homes";
 import { glow, ground, solid, weathered, windows } from "./materials";
@@ -30,6 +30,9 @@ export interface Buildings {
   chimneys: ChimneyRec[];
   /** every piece of real lettering (name boards, plates), in world coordinates; what is drawn from them is one mesh in `group` */
   signs: SignRec[];
+  /** every window pane and every door, in world coordinates (what the seasonal dressing hangs things on) */
+  wins: WinRec[];
+  doors: DoorRec[];
   /** triangles in the merged meshes (for the performance report) */
   triangles: number;
   /** how much the lights are wanted 0..1 (night, or a dark wet day); owners of homes where someone is up; how many people are in each place */
@@ -84,12 +87,14 @@ export function buildBuildings(layout: TownLayout): Buildings {
   const glows: GlowRec[] = [];
   const chimneys: ChimneyRec[] = [];
   const signs: SignRec[] = [];
+  const doors: DoorRec[] = [];
   const picks: PickBox[] = [];
   const take = (c: Ctx) => {
     for (const w of c.wins) wins.push(w);
     for (const l of c.glows) glows.push(l);
     for (const k of c.chimneys) chimneys.push(k);
     for (const sg of c.signs) signs.push(sg);
+    for (const d of c.doors) doors.push(d);
   };
 
   for (const h of layout.homes) {
@@ -223,6 +228,8 @@ export function buildBuildings(layout: TownLayout): Buildings {
     picks,
     chimneys,
     signs,
+    wins,
+    doors,
     triangles,
     setLights,
     dispose() {

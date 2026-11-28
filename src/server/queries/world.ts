@@ -9,6 +9,8 @@ import { encounterStats } from "../town/encounters";
 import { errandStats } from "../town/errandLife";
 import { planStats } from "../town/plans";
 import { happeningStats } from "../town/happenings";
+import { worksStats } from "../town/works";
+import { townContext } from "../town/whereabouts";
 import { lifeStats } from "../life/resolve";
 import { chatStats } from "../agents/waiting";
 import { economyStats } from "../economy/resolve";
@@ -159,7 +161,7 @@ export function getStatus(db: DB, opts: { admin?: boolean } = {}) {
     sim: simInfo(db),
     mode: noKeys ? "demo" : data.aiState && data.aiState !== "ok" ? "paused" : "live",
     realism,
-    town: { ...encounterStats(db, sNow), plans: planStats(db, sNow), errands: errandStats(db, sNow), scenes: sceneStats(db, sNow), happenings: happeningStats(sNow) },
+    town: { ...encounterStats(db, sNow), plans: planStats(db, sNow), errands: errandStats(db, sNow), scenes: sceneStats(db, sNow), happenings: happeningStats(sNow), works: worksStats(townContext(db, sNow).works, sNow) },
     life: lifeStats(db, sNow),
     chat: chatStats(db, sNow),
     economy: economyStats(db),

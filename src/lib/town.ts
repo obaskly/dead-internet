@@ -254,6 +254,8 @@ export interface TownGrave {
   slot: number;
   /** the year they died, shown on the stone */
   year: number;
+  /** whole days since they died: a fresh grave has flowers on it */
+  days: number;
 }
 
 /** Where plot number `i` of a cemetery is, in the world (rows from the back wall, a few paces apart). */
@@ -282,6 +284,44 @@ export interface TownPeopleView {
   /** whoever has died, in the order they were laid to rest */
   graves: TownGrave[];
   happenings: TownHappening[];
+  /** what is being done to the town right now (road works, a shop shut for a refit, scaffolding, a fallen tree) */
+  works: TownWork[];
+  /** what the town still shows of what was done to it (new tarmac, stumps, empty houses) and what it is dressed for (a wedding, a funeral) */
+  marks: TownMarks;
+}
+
+/**
+ * Work going on in the town. `road`: a stretch of road dug up between `a` and `b` (the middle line), closed to traffic, the pavements open.
+ * `refit`: a shop or cafe shut to customers with its windows papered over (the staff are in). `closed`: shut, nobody in. `scaffold`: a house
+ * with scaffolding up the front (`owner`). `fallen`: a tree (`tree` = its index in the layout's `trees`) down across the ground.
+ */
+export interface TownWork {
+  id: string;
+  kind: "road" | "refit" | "closed" | "scaffold" | "fallen";
+  a?: [number, number];
+  b?: [number, number];
+  /** the road's own width (the asphalt) */
+  width?: number;
+  /** the graph nodes at the two ends of a dug-up road: vehicles keep off the edge between them */
+  nodes?: [number, number];
+  place?: string;
+  owner?: string;
+  tree?: number;
+  /** when it ends (sim ms) */
+  until: number;
+  /** a board's few words, upper case: "ROAD CLOSED", "CLOSED FOR REFIT", "OPEN AGAIN FRIDAY" */
+  sign: string;
+}
+
+export interface TownMarks {
+  /** new tarmac where a road was dug up: [ax, az, bx, bz, width, days since it was laid] */
+  patches: [number, number, number, number, number, number][];
+  /** trees that came down and were cut back to a stump (indices into the layout's `trees`) */
+  stumps: number[];
+  /** houses with nobody living in them any more: a letting board in the front garden */
+  toLet: string[];
+  /** places dressed for the day: bunting for a wedding, flowers for a funeral, a "sold out" board */
+  dressed: { place: string; kind: "wedding" | "funeral" | "soldout" | "reopened" }[];
 }
 
 export interface TownView extends TownPeopleView {

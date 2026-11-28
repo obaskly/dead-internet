@@ -6,6 +6,16 @@ import { addMemory } from "../world/memory";
 import { ERRANDS, runsErrand, slotFor } from "./errands";
 import { seeded } from "./layout";
 import { freeBetween, townContext, whereIs, workPlaceOf } from "./whereabouts";
+import { breadSellout } from "./causes";
+import { hourOfDay } from "../clock";
+
+const GERUND: Record<string, string> = { "picking up": "to pick up", getting: "to get", doing: "to do", sorting: "to sort", returning: "to return", buying: "to buy" };
+
+/** "picking up bread" -> "to pick up bread", for "Went to the bakery to pick up bread, but it was shut". */
+export function toInfinitive(label: string): string {
+  const m = /^(picking up|getting|doing|sorting|returning|buying)\b/.exec(label);
+  return m ? `${GERUND[m[1]]}${label.slice(m[1].length)}` : `for ${label}`;
+}
 
 /**
  * The other half of an errand (errands.ts decides when a resident is out for one; this notices that the slot has passed and keeps it).
@@ -50,7 +60,17 @@ export function resolveErrands(db: DB, nowSim: number, nowReal: number, o: { eve
           if (w.doing !== "out" || w.errand?.id !== def.id) continue;
           if (insert.run(c.id, def.id, day).changes === 0) continue;
           const place = ctx.places.get(def.place)?.name ?? def.place;
-          const line = def.done[Math.floor(seeded(`errand-words:${c.id}:${def.id}:${day}`)() * def.done.length)].replace("{place}", place);
+          const words = seeded(`errand-words:${c.id}:${def.id}:${day}`)();
+          // the place was shut when they got there, or the bread had gone: that is what they remember
+          const soldOut = def.id === "bread" && !w.shut && (() => {
+            const at = breadSellout(ctx, day);
+            return at !== null && slot.start >= at && hourOfDay(slot.start) < 13;
+          })();
+          const line = w.shut
+            ? `Went to ${place} ${toInfinitive(def.label)}, but it was shut${w.shut.kind === "refit" ? " for a refit, with paper over the windows" : ""}. Came home without.`
+            : soldOut
+              ? `Went to ${place} for bread, but they had sold out by the time I got there. Had to make do.`
+              : def.done[Math.floor(words * def.done.length)].replace("{place}", place);
           addMemory(db, { charId: c.id, kind: "episodic", content: line, importance: 2, valence: 0.05, intensity: 0.15, source: "witnessed", simTime: slot.end });
           done.push({ charId: c.id, errand: def.id, day });
         }

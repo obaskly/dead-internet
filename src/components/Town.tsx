@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Doing, TownPerson, TownPeopleView, TownView } from "@/lib/town";
+import type { Doing, TownMarks, TownPerson, TownPeopleView, TownView } from "@/lib/town";
 import type { CatInfo } from "@/lib/townCats";
 import type { Pick, TownScene } from "./townScene";
 import type { SoundState } from "./town/sound";
@@ -19,6 +19,8 @@ const hhmm = (ms: number) => {
   const d = new Date(ms);
   return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
 };
+
+const NO_MARKS: TownMarks = { patches: [], stumps: [], toLet: [], dressed: [] };
 
 export function Town({ initial }: { initial: TownView }) {
   const box = useRef<HTMLDivElement>(null);
@@ -49,6 +51,8 @@ export function Town({ initial }: { initial: TownView }) {
   const latest = useRef({ people: initial.people, now: initial.now, picked: null as Pick });
   // the little ones with a resident and the stones in the cemetery
   const life = useRef({ companions: initial.companions ?? [], graves: initial.graves ?? [] });
+  // what is being done to the town and what it still shows of it
+  const town = useRef({ works: initial.works ?? [], marks: initial.marks ?? NO_MARKS });
   latest.current.people = people;
   latest.current.now = now;
   latest.current.picked = picked;
@@ -75,6 +79,7 @@ export function Town({ initial }: { initial: TownView }) {
         });
         made.select(latest.current.picked, false);
         made.setLife(life.current.companions, life.current.graves);
+        made.setTown(town.current.works, town.current.marks);
         scene.current = made;
         // someone who had the sound on last time gets it back at their first tap or key press (nothing is created before that)
         if (savedSoundChoice()) made.sound.arm();
@@ -116,14 +121,17 @@ export function Town({ initial }: { initial: TownView }) {
           setHappenings(next.happenings ?? []);
           setNow(next.now);
           life.current = { companions: next.companions ?? [], graves: next.graves ?? [] };
+          town.current = { works: next.works ?? [], marks: next.marks ?? NO_MARKS };
           latest.current.people = next.people;
           latest.current.now = next.now;
           setLayout(next.layout);
           return;
         }
         life.current = { companions: v.companions ?? [], graves: v.graves ?? [] };
+        town.current = { works: v.works ?? [], marks: v.marks ?? NO_MARKS };
         scene.current?.setPeople(v.people, v.now);
         scene.current?.setLife(life.current.companions, life.current.graves);
+        scene.current?.setTown(town.current.works, town.current.marks);
       } catch {
         /* the next tick will try again */
       }

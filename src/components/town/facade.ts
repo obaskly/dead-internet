@@ -61,6 +61,18 @@ export interface SignRec {
   serif: boolean;
 }
 
+/** A front door: where its foot is (the middle of the threshold, on the face of the wall), which way it faces, and how big it is. */
+export interface DoorRec {
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  w: number;
+  h: number;
+  owner: string;
+  group: WinRec["group"];
+}
+
 export interface Ctx {
   b: Batch;
   wins: WinRec[];
@@ -76,6 +88,8 @@ export interface Ctx {
   title?: string;
   /** every piece of real lettering, in world coordinates */
   signs: SignRec[];
+  /** every door drawn, in world coordinates (the first one is the front door) */
+  doors: DoorRec[];
 }
 
 /** Places whose lettering is old-fashioned. */
@@ -88,7 +102,7 @@ export const IRON = "#2b2d31";
 export const TIMBER = "#7a5a3a";
 
 export function makeCtx(b: Batch, owner: string, group: WinRec["group"], wall: string, worn = false): Ctx {
-  return { b, wins: [], glows: [], chimneys: [], signs: [], owner, group, r: rng(`bld:${owner}`), trim: "#" + mix(wall, "#f4efe4", 0.72).getHexString(), worn };
+  return { b, wins: [], glows: [], chimneys: [], signs: [], doors: [], owner, group, r: rng(`bld:${owner}`), trim: "#" + mix(wall, "#f4efe4", 0.72).getHexString(), worn };
 }
 
 export interface WinOpts {
@@ -139,6 +153,8 @@ export function windowAt(c: Ctx, x: number, y: number, ww: number, wh: number, z
 /** A door in the wall at z = zf: frame, leaf, handle, optionally a fanlight above. */
 export function doorAt(c: Ctx, x: number, w: number, h: number, col: Col, zf: number, fan = false) {
   const b = c.b;
+  const at = b.world(x, 0, zf);
+  c.doors.push({ x: at[0], y: at[1], z: at[2], rot: b.heading(), w, h, owner: c.owner, group: c.group });
   b.box(x, 0, zf + 0.04, w + 0.3, h + 0.15, 0.1, c.trim);
   if (c.worn) {
     b.box(x, 0, zf + 0.1, w, h, 0.06, "#6b5d49");

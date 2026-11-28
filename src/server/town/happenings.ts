@@ -1,5 +1,6 @@
 import { DAY, MIN } from "../clock";
 import { weatherFor } from "@/lib/weather";
+import { festiveSeason } from "@/lib/townSeason";
 import { seeded } from "./layout";
 
 /**
@@ -25,10 +26,14 @@ export interface HappeningDef {
   /** only in dry weather (somebody has to be outdoors for it) */
   dry?: boolean;
   weight: number;
+  /** only on days this says yes to (the start of the UTC day, sim ms); such a happening is put on first, before the chance ones */
+  on?: (day: number) => boolean;
 }
 
+const festiveDay = (day: number) => festiveSeason(day + 12 * 3600_000) !== null && new Date(day).getUTCMonth() === 11;
+const weekend = (day: number) => [0, 6].includes(new Date(day).getUTCDay());
+
 export const HAPPENINGS: HappeningDef[] = [
-  { id: "bakery-rye", place: "bakery", text: "the rye has sold out and a handwritten sign is propped against the glass", from: 8, to: 12, lasts: [2, 4], weight: 3 },
   { id: "bakery-buns", place: "bakery", text: "a tray of cinnamon buns has just come out and there is a queue for it", from: 7, to: 11, lasts: [1, 2], weight: 3 },
   { id: "grindhouse-filter", place: "grindhouse", text: "the espresso grinder is out of action, so it is filter coffee only today", from: 7, to: 13, lasts: [3, 6], weight: 3 },
   { id: "grindhouse-poetry", place: "grindhouse", text: "a poetry evening is chalked up by the door and people are drifting in with notebooks", from: 18, to: 19.5, lasts: [2, 3], weight: 2 },
@@ -46,10 +51,12 @@ export const HAPPENINGS: HappeningDef[] = [
   { id: "anchor-chips", place: "anchor", text: "the kitchen has run out of chips and the barman is apologising to everyone who asks", from: 17, to: 20, lasts: [2, 3], weight: 2 },
   { id: "tacos-pineapple", place: "tacos", text: "there is a one-day special of grilled pineapple tacos, chalked on a board by the hatch", from: 11, to: 17, lasts: [3, 6], weight: 3 },
   { id: "tacos-generator", place: "tacos", text: "the generator has cut out and the whole queue is waiting for it to be coaxed back on", from: 12, to: 18, lasts: [1, 2], weight: 1 },
-  { id: "fade-rush", place: "fade", text: "every chair is taken and the wait for a cut is about an hour", from: 10, to: 15, lasts: [2, 4], weight: 2 },
   { id: "hotel-wedding", place: "hotel", text: "a wedding party has arrived and the lobby is full of suitcases and balloons", from: 12, to: 16, lasts: [2, 4], weight: 2 },
   { id: "museum-school", place: "museum", text: "a school group in matching caps is being walked through the galleries", from: 10, to: 13, lasts: [2, 3], weight: 3 },
   { id: "playhouse-rehearsal", place: "playhouse", text: "a rehearsal is running late and snatches of a song drift out into the foyer", from: 15, to: 20, lasts: [2, 4], weight: 2 },
+  // December: the Christmas market on the weekends before Christmas, and carol singers on a few evenings
+  { id: "market-christmas", place: "market", text: "the Christmas market is on, with stalls of mulled wine, roast chestnuts and wooden toys", from: 10, to: 10, lasts: [7, 7], weight: 0, on: (d) => festiveDay(d) && weekend(d) && new Date(d).getUTCDate() <= 24 },
+  { id: "chapel-carols", place: "chapel", text: "carol singers with lanterns are on the chapel steps, collecting for the hospital", from: 17, to: 18, lasts: [1.5, 2], weight: 0, on: (d) => festiveDay(d) && new Date(d).getUTCDate() >= 10 && new Date(d).getUTCDate() <= 24 && [3, 5, 6].includes(new Date(d).getUTCDay()) },
   { id: "vets-queue", place: "vets", text: "the waiting room is full of sneezing dogs, a cough is going round", from: 9, to: 15, lasts: [3, 5], weight: 2 },
 ];
 
@@ -75,8 +82,16 @@ function scheduleOf(dayIndex: number): Happening[] {
   const want = 1 + (r() < 0.6 ? 1 : 0) + (r() < 0.25 ? 1 : 0);
   const out: Happening[] = [];
   const taken = new Set<string>();
-  const pool = HAPPENINGS.slice();
-  for (let n = 0; n < want && pool.length; n++) {
+  // the fixed ones first (the Christmas market on a December Saturday); they use no rolls, so the chance ones stay as they were
+  for (const def of HAPPENINGS) {
+    if (!def.on || !def.on(dayIndex * DAY)) continue;
+    const start = dayIndex * DAY + def.from * 60 * MIN;
+    taken.add(def.place);
+    out.push({ id: def.id, place: def.place, text: def.text, startSim: start, endSim: start + def.lasts[0] * 60 * MIN });
+  }
+  const pool = HAPPENINGS.filter((d) => !d.on);
+  // the fixed ones count towards the day's few: a December Saturday has the market and at most two more
+  for (let n = out.length; n < want && pool.length; n++) {
     const sum = pool.reduce((t, d) => t + d.weight, 0);
     let roll = r() * sum;
     let k = pool.length - 1;

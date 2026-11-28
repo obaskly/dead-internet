@@ -105,7 +105,7 @@ export function buildGround(layout: TownLayout, streets: StreetIndex): Ground {
     g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, ground("#ffffff", 1, 0.16, "soak"));
+    const m = new THREE.Mesh(g, ground("#ffffff", 1, 0.16, "soak", 0));
     m.receiveShadow = true;
     group.add(m);
   }
