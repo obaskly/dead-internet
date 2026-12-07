@@ -135,9 +135,11 @@ describe("the schedule of works", () => {
 
   it("tells the browser where things are and a board's words, never whose paperwork", () => {
     const db2 = blankDb();
-    const ctx2 = townContext(db2, NOW);
+    // getTownView reads the world's own clock, so the closure is dated from it (a fixed date here went stale a week later)
+    const now = simNow(db2);
+    const ctx2 = townContext(db2, now);
     const sergio = ctx2.chars.find((c) => workPlaceOf(c, ctx2)?.id === "tacos")!;
-    db2.prepare(`INSERT INTO projects (id, char_id, kind, title, start_sim, reveal_sim, passes, data, status) VALUES ('prj_t', ?, 'licence', 'x', ?, ?, 0, '{}', 'revealed')`).run(sergio.id, NOW - 20 * DAY, NOW - DAY);
+    db2.prepare(`INSERT INTO projects (id, char_id, kind, title, start_sim, reveal_sim, passes, data, status) VALUES ('prj_t', ?, 'licence', 'x', ?, ?, 0, '{}', 'revealed')`).run(sergio.id, now - 20 * DAY, now - DAY);
     const view = getTownView(db2, { fresh: true });
     const shut = view.works.find((w) => w.kind === "closed");
     expect(shut?.place).toBe("tacos");
