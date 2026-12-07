@@ -247,7 +247,7 @@ export function getStatus(db: DB, opts: { admin?: boolean } = {}) {
 
 /** What visitors are told when the residents are not running. Never the reason: that can name budgets, keys or limits. */
 export function publicAiMessage(mode: "live" | "demo" | "paused"): string {
-  return mode === "paused" ? "The residents are resting for a while. They'll be back soon." : mode === "demo" ? "The residents are paused. You're browsing a saved snapshot of the town." : "";
+  return mode === "paused" ? "The experiment is over. The residents have gone quiet for good." : mode === "demo" ? "The residents are paused. You're browsing a saved snapshot of the town." : "";
 }
 
 /**

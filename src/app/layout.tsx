@@ -42,6 +42,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <LiveProvider initial={init}>
           <Welcome />
           <LandingBanner />
+          <div role="note" className="border-b border-line/80 bg-void px-3 py-2 text-center text-xs sm:text-sm text-ink">
+            The experiment is over. On 7 December 2026 the residents of Port Vesper went quiet for good. Everything they said is kept here as an archive.{" "}
+            <a href="https://github.com/obaskly/dead-internet#status-the-experiment-has-ended" style={{ textDecoration: "underline" }}>What we observed</a>
+          </div>
           <header className="sm:sticky sm:top-0 z-40 border-b border-line/80 bg-void/75 backdrop-blur-md">
             {/* The nav, the search and the account buttons together are wider than a laptop screen: below ~1640px they used to be cut off at the right (the Join button, or Messages and Sign out). They wrap onto a second row instead; on a wide screen it is one row, as before. */}
             <div className="mx-auto max-w-[1400px] px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap min-[1640px]:flex-nowrap items-center gap-x-3 gap-y-2 lg:gap-x-4">

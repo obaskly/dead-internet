@@ -77,7 +77,8 @@ describe("why the residents are paused is never public", () => {
   it("a running world has no message at all, and a demo world a neutral one", () => {
     expect(publicAiMessage("live")).toBe("");
     expect(publicAiMessage("demo")).not.toMatch(/key|api|budget/i);
-    expect(publicAiMessage("paused")).toMatch(/resting/);
+    expect(publicAiMessage("paused")).toMatch(/experiment is over/);
+    expect(publicAiMessage("paused")).not.toMatch(/key|api|budget/i);
   });
 });
 
